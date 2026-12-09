@@ -1,0 +1,60 @@
+//! Clipboard transformations shared by every platform shell.
+
+use crate::text;
+
+/// Tool applied to clipboard text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardTool {
+    Convert,
+    Transliterate,
+    Case,
+}
+
+/// Transform clipboard text. `from` is the active layout, when known.
+pub fn transform(tool: ClipboardTool, text: &str, from: Option<&str>) -> Result<String, String> {
+    match tool {
+        ClipboardTool::Convert => text::force_convert(from.unwrap_or_default(), text),
+        ClipboardTool::Transliterate => {
+            let direction = if text.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c)) {
+                "ru"
+            } else {
+                "en"
+            };
+            text::transliterate(direction, text)
+        }
+        ClipboardTool::Case => Ok(retype_core::text_tools::invert_case(text)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_layout() {
+        assert_eq!(
+            transform(ClipboardTool::Convert, "ghbdtn", Some("en")).unwrap(),
+            "привет"
+        );
+    }
+
+    #[test]
+    fn transliterates_by_script() {
+        assert_eq!(
+            transform(ClipboardTool::Transliterate, "Привет", None).unwrap(),
+            "Privet"
+        );
+        assert_eq!(
+            transform(ClipboardTool::Transliterate, "Privet", None).unwrap(),
+            "Привет"
+        );
+    }
+
+    #[test]
+    fn inverts_case() {
+        assert_eq!(
+            transform(ClipboardTool::Case, "пРИВЕТ", None).unwrap(),
+            "Привет"
+        );
+    }
+}

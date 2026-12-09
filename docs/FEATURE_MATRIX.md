@@ -40,7 +40,7 @@ Legend:
 | Number to words / currency | 🟠 | Core + `number` CLI on all shells; no hotkey |
 | Paste without formatting | ❌ | |
 | Clear formatting on copy | ❌ | |
-| Clipboard layout conversion | ❌ | |
+| Clipboard layout conversion | 🟠 | Linux CLI: `retype clipboard convert\|translit\|case`; no hotkey or UI |
 | Autocorrect snippets | ❌ | Specified in `autocorrect`; not coded |
 | Typo corrections | 🟠 | Edit-distance correction in the engine and `autocorrect` config; tray toggle is part of the UI work |
 

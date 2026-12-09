@@ -12,8 +12,9 @@ use std::time::Duration;
 
 use retype_core::layout::{english_layout, russian_layout, Layout};
 use retype_platform::{
-    AppContext, AppContextProvider, InputEvent, Key, KeyCapture, KeyEvent, LayoutController,
-    LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider, TextInjector,
+    AppContext, AppContextProvider, Clipboard, InputEvent, Key, KeyCapture, KeyEvent,
+    LayoutController, LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider,
+    TextInjector,
 };
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -914,6 +915,29 @@ impl TextInjector for X11Platform {
             self.send_key(self.keymap.backspace, false)?;
         }
         Ok(())
+    }
+}
+
+impl Clipboard for X11Platform {
+    fn get_text(&mut self) -> Result<Option<String>> {
+        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
+        match clipboard.get_text() {
+            Ok(text) => Ok(Some(text)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(error) => Err(clipboard_error(error)),
+        }
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<()> {
+        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
+        clipboard
+            .set_text(text.to_string())
+            .map_err(clipboard_error)
+    }
+
+    fn clear(&mut self) -> Result<()> {
+        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
+        clipboard.clear().map_err(clipboard_error)
     }
 }
 

@@ -232,6 +232,14 @@ pub trait TextInjector {
     fn send_backspaces(&mut self, count: usize) -> Result<()>;
 }
 
+/// Read and write the system clipboard.
+pub trait Clipboard {
+    /// Current text, or `None` when the clipboard holds no text.
+    fn get_text(&mut self) -> Result<Option<String>>;
+    fn set_text(&mut self, text: &str) -> Result<()>;
+    fn clear(&mut self) -> Result<()>;
+}
+
 /// Identify the foreground application.
 pub trait AppContextProvider {
     fn foreground(&self) -> Result<AppContext>;

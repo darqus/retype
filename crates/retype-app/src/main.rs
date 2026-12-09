@@ -24,8 +24,8 @@ use retype_config::Config;
 use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
-    AppContextProvider, Key, LayoutController, LayoutInfo, PasteShortcut, Result as PlatformResult,
-    SecureInputProvider, TextInjector,
+    AppContextProvider, Clipboard as _, Key, LayoutController, LayoutInfo, PasteShortcut,
+    Result as PlatformResult, SecureInputProvider, TextInjector,
 };
 use retype_wayland::WaylandInput;
 
@@ -42,6 +42,7 @@ enum Command {
     Translit,
     InvertCase,
     Number,
+    Clipboard,
     Config,
     InputAccess,
     AutostartEnable,
@@ -98,6 +99,7 @@ fn main() -> ExitCode {
         Command::Translit => run_tool_command("translit", &cli.positionals),
         Command::InvertCase => run_tool_command("case", &cli.positionals),
         Command::Number => run_tool_command("number", &cli.positionals),
+        Command::Clipboard => run_clipboard_command(&cli.positionals),
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::AutostartEnable => match retype_startup::enable() {
@@ -165,6 +167,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "translit" => cli.command = Command::Translit,
             "case" => cli.command = Command::InvertCase,
             "number" => cli.command = Command::Number,
+            "clipboard" => cli.command = Command::Clipboard,
             "config" => cli.command = Command::Config,
             "input-access" => cli.command = Command::InputAccess,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
@@ -188,6 +191,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::Translit
                         | Command::InvertCase
                         | Command::Number
+                        | Command::Clipboard
                         | Command::Config
                         | Command::InputAccess
                 ) =>
@@ -227,6 +231,8 @@ USAGE:
                                   transliterate
     retype case <text>            invert case
     retype number <number|N-M>     number to Russian words
+    retype clipboard convert|translit|case
+                                  transform the clipboard in place
     retype config list
     retype config get <key>
     retype config set <key> <value>
@@ -289,6 +295,58 @@ fn run_tool_command(kind: &str, args: &[String]) -> ExitCode {
             println!("{output}");
             ExitCode::SUCCESS
         }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_clipboard_command(args: &[String]) -> ExitCode {
+    use retype_agent::clipboard::{transform, ClipboardTool};
+
+    let tool = match args.first().map(String::as_str) {
+        Some("convert") => ClipboardTool::Convert,
+        Some("translit") => ClipboardTool::Transliterate,
+        Some("case") => ClipboardTool::Case,
+        _ => {
+            eprintln!("retype: clipboard needs convert, translit, or case");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut platform = match X11Platform::connect() {
+        Ok(platform) => platform,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = match platform.get_text() {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            eprintln!("retype: clipboard has no text");
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let from = platform
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    match transform(tool, &text, from.as_deref()) {
+        Ok(converted) => match platform.set_text(&converted) {
+            Ok(()) => {
+                println!("{converted}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("retype: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Err(error) => {
             eprintln!("retype: {error}");
             ExitCode::FAILURE

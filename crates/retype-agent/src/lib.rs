@@ -5,6 +5,7 @@
 //! application exclusions, and a guard against its own injected events.
 
 pub mod agent;
+pub mod clipboard;
 pub mod exclusion;
 pub mod replacement;
 pub mod synthetic;

@@ -9,9 +9,12 @@ use retype_platform::{
     AppContext, AppContextProvider, LayoutController, LayoutInfo, PlatformError, Result,
     SecureInputProvider, TextInjector,
 };
-use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ActivateKeyboardLayout, GetFocus, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL,
@@ -30,6 +33,53 @@ pub struct WindowsPlatform;
 impl WindowsPlatform {
     pub fn new() -> Self {
         Self
+    }
+
+    /// Whether the foreground window's process runs elevated.
+    pub fn foreground_is_elevated(&self) -> Result<bool> {
+        let hwnd = foreground_window();
+        if hwnd as usize == 0 {
+            return Ok(false);
+        }
+        let mut pid = 0u32;
+        unsafe {
+            GetWindowThreadProcessId(hwnd, &mut pid);
+        }
+        if pid == 0 {
+            return Ok(false);
+        }
+        process_is_elevated(pid)
+    }
+}
+
+fn process_is_elevated(pid: u32) -> Result<bool> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return Err(PlatformError::new(format!(
+                "cannot open process {pid} for elevation check"
+            )));
+        }
+        let mut token: HANDLE = std::ptr::null_mut();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        CloseHandle(process);
+        if opened == 0 {
+            return Err(PlatformError::new("OpenProcessToken failed"));
+        }
+        let mut elevation: TOKEN_ELEVATION = std::mem::zeroed();
+        let mut size = 0u32;
+        let queried = GetTokenInformation(
+            token,
+            TokenElevation,
+            &mut elevation as *mut _ as *mut std::ffi::c_void,
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut size,
+        );
+        CloseHandle(token);
+        if queried == 0 {
+            return Err(PlatformError::new("GetTokenInformation failed"));
+        }
+        Ok(elevation.TokenIsElevated != 0)
     }
 }
 

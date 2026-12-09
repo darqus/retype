@@ -67,7 +67,7 @@
 - [x] 2.1 Implement the low-level keyboard hook and `SendInput`.
 - [x] 2.2 Implement layout control and foreground-app identity.
 - [ ] 2.3 Implement UI Automation editability and password checks.
-- [ ] 2.4 Detect elevated targets and explain the limitation.
+- [x] 2.4 Detect elevated targets and explain the limitation.
 - [x] 2.5 Implement tray, hotkeys, settings, and autostart.
 - [ ] 2.6 Add Windows CI and manual test notes.
 
@@ -99,6 +99,9 @@
   `--autostart-disable`, and `--autostart-status`.
 - A Windows tray icon with a menu is implemented: toggle auto-switch and quit.
   Menu actions are delivered through the same channel as hotkeys.
+- Elevated foreground targets are detected with a process-token elevation
+  query; the shell warns once per elevated context and shows the state in
+  `--diagnose`.
 
 ## M3 - macOS agent
 

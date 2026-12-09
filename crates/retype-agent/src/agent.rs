@@ -3,10 +3,44 @@
 //! The OS adapter feeds normalized input events and applies the returned
 //! actions. All decision logic lives here so every platform behaves the same.
 
+use retype_core::buffer::is_token_terminator;
 use retype_core::prelude::*;
 use retype_platform::{AppContext, Key, KeyEvent};
 
 use crate::exclusion::ExclusionSet;
+
+/// Script of the characters typed so far in the current token.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Script {
+    #[default]
+    Unknown,
+    Latin,
+    Cyrillic,
+    Other,
+}
+
+impl Script {
+    fn of(c: char) -> Self {
+        if c.is_ascii_alphabetic() {
+            Script::Latin
+        } else if ('\u{0400}'..='\u{04ff}').contains(&c) {
+            Script::Cyrillic
+        } else if c.is_alphabetic() {
+            Script::Other
+        } else {
+            Script::Unknown
+        }
+    }
+
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Script::Unknown, other) => other,
+            (this, Script::Unknown) => this,
+            (a, b) if a == b => a,
+            _ => Script::Other,
+        }
+    }
+}
 
 /// A platform-neutral action produced by the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,6 +67,7 @@ pub struct Agent {
     auto_switch: bool,
     secure: bool,
     excluded: bool,
+    script: Script,
 }
 
 impl Agent {
@@ -47,6 +82,7 @@ impl Agent {
             auto_switch: true,
             secure: false,
             excluded: false,
+            script: Script::Unknown,
         }
     }
 
@@ -116,6 +152,7 @@ impl Agent {
     /// Process one normalized key event.
     pub fn on_key(&mut self, event: KeyEvent) -> AgentAction {
         if self.excluded || self.secure {
+            self.script = Script::Unknown;
             self.engine.reset();
             return AgentAction::None;
         }
@@ -123,12 +160,41 @@ impl Agent {
             return AgentAction::None;
         }
         if (event.ctrl || event.alt || event.meta) && !(event.ctrl && event.alt && event.meta) {
+            self.script = Script::Unknown;
             self.engine.reset();
             return AgentAction::None;
         }
         if !self.auto_switch {
+            self.script = Script::Unknown;
             self.engine.reset();
             return AgentAction::None;
+        }
+
+        let boundary = match &event.key {
+            Key::Space | Key::Enter | Key::Tab => true,
+            Key::Char(c) => is_token_terminator(*c),
+            Key::Backspace
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::ArrowUp
+            | Key::ArrowDown
+            | Key::Escape => {
+                self.script = Script::Unknown;
+                false
+            }
+            _ => false,
+        };
+
+        if let Key::Char(c) = &event.key {
+            if c.is_alphabetic() {
+                self.script = self.script.merge(Script::of(*c));
+            } else if !is_token_terminator(*c) {
+                self.script = Script::Other;
+            }
+        }
+
+        if boundary {
+            self.apply_script_layout();
         }
 
         let action = match event.key {
@@ -146,6 +212,11 @@ impl Agent {
             }
             _ => EngineAction::None,
         };
+
+        if boundary {
+            self.script = Script::Unknown;
+        }
+
         match action {
             EngineAction::None => AgentAction::None,
             EngineAction::Switch {
@@ -157,6 +228,20 @@ impl Agent {
                 typed,
                 converted,
             },
+        }
+    }
+
+    /// Prefer the script that was actually typed over a possibly stale OS
+    /// layout.
+    fn apply_script_layout(&mut self) {
+        match self.script {
+            Script::Latin => {
+                self.engine.update_active_layout("en");
+            }
+            Script::Cyrillic => {
+                self.engine.update_active_layout("ru");
+            }
+            Script::Unknown | Script::Other => {}
         }
     }
 
@@ -230,6 +315,41 @@ mod tests {
             }
         );
         assert_eq!(agent.active_layout(), "ru");
+    }
+
+    #[test]
+    fn script_overrides_a_stale_os_layout_for_latin() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("ru");
+        assert_eq!(
+            typed(&mut agent, "ghbdtn&"),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ghbdtn&".into(),
+                converted: "привет?".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn script_overrides_a_stale_os_layout_for_cyrillic() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("en");
+        assert_eq!(
+            typed(&mut agent, "руддщ&"),
+            AgentAction::Switch {
+                target_language: "en".into(),
+                typed: "руддщ&".into(),
+                converted: "hello&".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn correct_cyrillic_is_not_switched_with_a_stale_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("en");
+        assert_eq!(typed(&mut agent, "привет "), AgentAction::None);
     }
 
     #[test]

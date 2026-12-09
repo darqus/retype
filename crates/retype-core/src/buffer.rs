@@ -141,6 +141,14 @@ impl TokenBuffer {
     }
 }
 
+/// True for a non-whitespace character that ends a token (for example `&`,
+/// `,`, `!`).
+pub fn is_token_terminator(c: char) -> bool {
+    !c.is_alphanumeric()
+        && !c.is_whitespace()
+        && !matches!(c, '_' | '\'' | '-' | '@' | '.' | '/' | ':' | '\\')
+}
+
 fn starts_token(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }

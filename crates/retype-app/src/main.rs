@@ -917,9 +917,7 @@ fn refresh_tray_layout(state: &Arc<Mutex<String>>, platform: &impl LayoutControl
 fn needs_layout_sync(key: &Key) -> bool {
     match key {
         Key::Space | Key::Enter | Key::Tab => true,
-        Key::Char(c) => {
-            !c.is_alphanumeric() && !matches!(c, '_' | '\'' | '-' | '@' | '.' | '/' | ':' | '\\')
-        }
+        Key::Char(c) => retype_core::buffer::is_token_terminator(*c),
         _ => false,
     }
 }
@@ -1086,11 +1084,12 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     ReplacementExecutor::new(&mut target, ReplacementConfig::default());
                 executor.execute(&request)
             };
+            if debug_enabled() {
+                eprintln!("retype: outcome: {outcome:?}");
+            }
             if outcome == ReplacementOutcome::Replaced {
                 sound::play_switch();
-            } else if debug_enabled() {
-                eprintln!("retype: outcome: {outcome:?}");
-            } else {
+            } else if !debug_enabled() {
                 eprintln!("retype: replacement not applied: {outcome:?}");
             }
         }
@@ -1122,9 +1121,12 @@ fn apply_switch(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
+    if debug_enabled() {
+        eprintln!("retype: outcome: {outcome:?}");
+    }
     if outcome == ReplacementOutcome::Replaced {
         sound::play_switch();
-    } else {
+    } else if !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     let injected = platform.take_injected();

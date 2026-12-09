@@ -54,6 +54,15 @@ pub struct RawKey {
 pub enum X11Event {
     Key(RawKey),
     Hotkey(String),
+    IndicatorClicked,
+}
+
+#[derive(Debug)]
+struct IndicatorWindow {
+    window: Window,
+    gc: xproto::Gcontext,
+    text: String,
+    auto_switch: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -206,6 +215,7 @@ fn xerr(error: impl std::fmt::Display) -> PlatformError {
 #[derive(Debug)]
 pub struct X11Platform {
     conn: RustConnection,
+    screen_num: usize,
     root: Window,
     keymap: X11Keymap,
     /// Core layouts aligned with XKB groups.
@@ -218,6 +228,7 @@ pub struct X11Platform {
     injected: Vec<RawKey>,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
+    indicator: Option<IndicatorWindow>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +275,7 @@ impl X11Platform {
 
         Ok(Self {
             conn,
+            screen_num,
             root,
             keymap,
             layouts,
@@ -274,6 +286,7 @@ impl X11Platform {
             injected: Vec::new(),
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
+            indicator: None,
         })
     }
 
@@ -445,6 +458,7 @@ impl X11Platform {
         if let Some(raw) = raw_key(event) {
             return Some(X11Event::Key(raw));
         }
+        let indicator_window = self.indicator.as_ref().map(|indicator| indicator.window);
         match event {
             Event::KeyPress(event) => {
                 let key = (event.detail, normalize_modifiers(event.state));
@@ -460,8 +474,127 @@ impl X11Platform {
                     .remove(&(event.detail, normalize_modifiers(event.state)));
                 None
             }
+            Event::Expose(event) if Some(event.window) == indicator_window => {
+                let _ = self.draw_indicator();
+                None
+            }
+            Event::ButtonPress(event)
+                if Some(event.event) == indicator_window && event.detail == 1 =>
+            {
+                Some(X11Event::IndicatorClicked)
+            }
             _ => None,
         }
+    }
+
+    /// Create and show the floating layout indicator.
+    pub fn show_indicator(&mut self, auto_switch: bool) -> Result<()> {
+        if self.indicator.is_none() {
+            self.create_indicator()?;
+        }
+        self.update_indicator(auto_switch)
+    }
+
+    /// Redraw the indicator with the current layout and auto-switch state.
+    pub fn update_indicator(&mut self, auto_switch: bool) -> Result<()> {
+        let group = read_group(&self.conn)?;
+        let text = match self
+            .layout_infos
+            .get(group)
+            .and_then(|layout| layout.language.as_deref())
+        {
+            Some("ru") => "RU",
+            Some("en") => "EN",
+            _ => "??",
+        };
+        if let Some(indicator) = &mut self.indicator {
+            indicator.text = text.to_string();
+            indicator.auto_switch = auto_switch;
+        }
+        self.draw_indicator()
+    }
+
+    fn create_indicator(&mut self) -> Result<()> {
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let window = self.conn.generate_id().map_err(xerr)?;
+        let gc = self.conn.generate_id().map_err(xerr)?;
+        let font = self.conn.generate_id().map_err(xerr)?;
+        self.conn
+            .create_window(
+                x11rb::COPY_DEPTH_FROM_PARENT,
+                window,
+                self.root,
+                20,
+                20,
+                80,
+                32,
+                0,
+                xproto::WindowClass::INPUT_OUTPUT,
+                x11rb::COPY_FROM_PARENT,
+                &xproto::CreateWindowAux::new()
+                    .background_pixel(screen.white_pixel)
+                    .override_redirect(1)
+                    .event_mask(xproto::EventMask::EXPOSURE | xproto::EventMask::BUTTON_PRESS),
+            )
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        self.conn
+            .open_font(font, b"fixed")
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        self.conn
+            .create_gc(
+                gc,
+                window,
+                &xproto::CreateGCAux::new()
+                    .foreground(screen.black_pixel)
+                    .font(font),
+            )
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        self.conn
+            .map_window(window)
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        self.indicator = Some(IndicatorWindow {
+            window,
+            gc,
+            text: "??".into(),
+            auto_switch: true,
+        });
+        Ok(())
+    }
+
+    fn draw_indicator(&mut self) -> Result<()> {
+        let Some(indicator) = &self.indicator else {
+            return Ok(());
+        };
+        let window = indicator.window;
+        let gc = indicator.gc;
+        let text = indicator.text.clone();
+        let background = if indicator.auto_switch {
+            0x00ff_ffff
+        } else {
+            0x00cc_cccc
+        };
+        self.conn
+            .change_window_attributes(
+                window,
+                &xproto::ChangeWindowAttributesAux::new().background_pixel(background),
+            )
+            .map_err(xerr)?;
+        self.conn
+            .clear_area(false, window, 0, 0, 80, 32)
+            .map_err(xerr)?;
+        self.conn
+            .image_text8(window, gc, 34, 21, text.as_bytes())
+            .map_err(xerr)?;
+        self.conn.flush().map_err(xerr)?;
+        Ok(())
     }
 
     /// Pop one raw key event if one is queued.

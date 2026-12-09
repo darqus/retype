@@ -3,6 +3,7 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
+mod autostart;
 mod config;
 
 use std::error::Error;
@@ -25,6 +26,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 enum Command {
     Run,
     Diagnose,
+    AutostartEnable,
+    AutostartDisable,
+    AutostartStatus,
     Version,
     Help,
 }
@@ -53,6 +57,44 @@ fn main() -> ExitCode {
             }
         },
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
+        Command::AutostartEnable => match autostart::enable() {
+            Ok(path) => {
+                println!("autostart enabled: {}", path.display());
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("retype: cannot enable autostart: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::AutostartDisable => match autostart::disable() {
+            Ok(removed) => {
+                println!(
+                    "autostart {}",
+                    if removed {
+                        "disabled"
+                    } else {
+                        "was not enabled"
+                    }
+                );
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("retype: cannot disable autostart: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::AutostartStatus => {
+            println!(
+                "autostart: {}",
+                if autostart::is_enabled() {
+                    "enabled"
+                } else {
+                    "disabled"
+                }
+            );
+            ExitCode::SUCCESS
+        }
         Command::Version => {
             println!("retype {VERSION}");
             ExitCode::SUCCESS
@@ -74,6 +116,9 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
         match args[index].as_str() {
             "run" => cli.command = Command::Run,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
+            "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
+            "--autostart-disable" | "autostart-disable" => cli.command = Command::AutostartDisable,
+            "--autostart-status" | "autostart-status" => cli.command = Command::AutostartStatus,
             "--version" | "version" => cli.command = Command::Version,
             "--help" | "help" | "-h" => cli.command = Command::Help,
             "--config" => {
@@ -99,6 +144,9 @@ USAGE:
     retype --diagnose [--config PATH]
                                   print the session, layouts, config, and
                                   backend capabilities
+    retype --autostart-enable     start Retype at login (XDG autostart)
+    retype --autostart-disable    remove the autostart entry
+    retype --autostart-status     print the autostart state
     retype --version              print the version
     retype --help                 print this help
 
@@ -126,6 +174,15 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
             "available"
         } else {
             "limited"
+        }
+    );
+
+    println!(
+        "autostart: {}",
+        if autostart::is_enabled() {
+            "enabled"
+        } else {
+            "disabled"
         }
     );
 
@@ -188,6 +245,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             eprintln!("retype: hotkey `{id}` is unavailable: {error}");
         }
     }
+    if let Err(error) = platform.show_indicator(auto_switch) {
+        eprintln!("retype: indicator unavailable: {error}");
+    }
 
     let mut engine = Engine::default_ru_en();
     if let Some(language) = language_for_group(&platform, platform.active_group()?) {
@@ -213,6 +273,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     &mut auto_switch,
                     &id,
                 );
+                continue;
+            }
+            X11Event::IndicatorClicked => {
+                handle_indicator_click(&mut platform, &mut engine, auto_switch);
                 continue;
             }
         };
@@ -264,15 +328,15 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 EngineAction::None
             }
             Key::Space => {
-                sync_layout(&mut platform, &mut engine);
+                sync_layout(&mut platform, &mut engine, auto_switch);
                 engine.on_char(' ')
             }
             Key::Enter => {
-                sync_layout(&mut platform, &mut engine);
+                sync_layout(&mut platform, &mut engine, auto_switch);
                 engine.on_char('\n')
             }
             Key::Tab => {
-                sync_layout(&mut platform, &mut engine);
+                sync_layout(&mut platform, &mut engine, auto_switch);
                 engine.on_char('\t')
             }
             Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
@@ -289,6 +353,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         } = action
         {
             apply_switch(&mut platform, &mut guard, target_layout, typed, converted);
+            let _ = platform.update_indicator(auto_switch);
         }
     }
 }
@@ -321,13 +386,32 @@ fn handle_hotkey(
         }
         _ => {}
     }
+    let _ = platform.update_indicator(*auto_switch);
 }
 
-fn sync_layout(platform: &mut X11Platform, engine: &mut Engine) {
+fn handle_indicator_click(platform: &mut X11Platform, engine: &mut Engine, auto_switch: bool) {
+    let Ok(group) = platform.active_group() else {
+        return;
+    };
+    let count = platform.layouts().map(|layouts| layouts.len()).unwrap_or(0);
+    if count == 0 {
+        return;
+    }
+    let next = (group + 1) % count;
+    if platform.set_group(next).is_ok() {
+        if let Some(language) = language_for_group(platform, next) {
+            engine.update_active_layout(language);
+        }
+        let _ = platform.update_indicator(auto_switch);
+    }
+}
+
+fn sync_layout(platform: &mut X11Platform, engine: &mut Engine, auto_switch: bool) {
     if let Ok(group) = platform.refresh_group() {
         if let Some(language) = language_for_group(platform, group) {
             engine.update_active_layout(language);
         }
+        let _ = platform.update_indicator(auto_switch);
     }
 }
 

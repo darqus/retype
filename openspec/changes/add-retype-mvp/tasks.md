@@ -23,7 +23,7 @@
 - [ ] 1.6 Implement secure-input and password-field checks.
 - [x] 1.7 Implement global hotkeys.
 - [ ] 1.8 Implement the tray indicator and menu.
-- [ ] 1.9 Implement settings persistence and autostart.
+- [x] 1.9 Implement settings persistence and autostart.
 - [ ] 1.10 Detect Wayland and run in documented degraded mode.
 - [x] 1.11 Add an X11 integration test harness.
 
@@ -39,7 +39,12 @@
 - Global hotkeys are grabbed on X11: `Ctrl+Alt+Super+K` toggles automatic
   switching and `Ctrl+Alt+Super+Z` undoes the last switch.
 - Configuration is persisted in `$XDG_CONFIG_HOME/retype/config.conf`
-  (or `~/.config/retype/config.conf`); autostart is not implemented yet.
+  (or `~/.config/retype/config.conf`).
+- XDG autostart is managed with `--autostart-enable`, `--autostart-disable`,
+  and `--autostart-status`.
+- A floating X11 indicator shows the layout and dims when auto-switch is off;
+  clicking it cycles the layout. The tray menu and StatusNotifier item are
+  still missing.
 - Wayland detection is implemented; the full degraded-mode UI is not.
 - Live X11 tests are ignored by default and run with
   `cargo test -p retype-linux -- --ignored`.

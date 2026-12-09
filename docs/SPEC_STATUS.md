@@ -1,0 +1,189 @@
+# Requirement status
+
+Line-by-line status for every requirement in
+`openspec/changes/add-retype-desktop-switcher/specs/`.
+
+Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
+
+Total: 120 requirements — ✅ 40 · 🟡 2 · 🟠 42 · ❌ 36.
+
+## app-integration
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Foreground application identity | ✅ |  |
+| Exclusions by executable | ✅ |  |
+| Exclusions by window title | ✅ |  |
+| Exclusions by folder | ✅ |  |
+| Soft and hard exclusion modes | ✅ |  |
+| Per-application layout memory | ❌ |  |
+| Secure input detection | ✅ |  |
+| Password-like content protection | ✅ |  |
+| Elevated target handling on Windows | 🟠 | Detected and explained; does not restart elevated. |
+| Permission state on macOS | 🟠 |  |
+| Permission state on Linux | 🟠 |  |
+| Exclusion list management | 🟠 | Config CLI only; no UI. |
+
+## auto-switch
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Token buffering | ✅ |  |
+| Layout pair restriction | ✅ |  |
+| Plausibility-based detection | ✅ |  |
+| Early and deferred decisions | 🟠 | Detector supports it; the daemon always waits for a boundary. |
+| Conservative token shapes | ✅ |  |
+| Case and surrounding text preservation | ✅ |  |
+| Switch execution order | ✅ |  |
+| No repeated switching of the same token | ✅ |  |
+| Cancel and undo | 🟠 | Undo hotkey and arrow reset; no per-token cancel window. |
+| Rules and exceptions | ✅ |  |
+| Learning suggestions | ❌ | Not implemented. |
+| Global enable and disable | ✅ |  |
+| Deterministic evaluation | ✅ |  |
+
+## autocorrect
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Snippet matching | ❌ |  |
+| Expansion triggers | ❌ |  |
+| Cursor position in expansion | ❌ |  |
+| Case handling in snippets | ❌ |  |
+| Cross-layout snippet matching | ❌ |  |
+| Duplicated capital correction | ❌ |  |
+| Accidental Caps Lock correction | ❌ |  |
+| Abbreviation correction | ❌ |  |
+| Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. |
+| Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
+| Snippet management | ❌ |  |
+
+## hotkeys
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Global hotkey registration | ✅ |  |
+| Default binding table | 🟠 | Toggle, undo, and selection conversion only. |
+| Hotkey customization | ❌ |  |
+| Short-press layout switching | ❌ |  |
+| Supplementary directional switching | ❌ |  |
+| Hotkey suppression in sensitive contexts | ✅ |  |
+| Independence from automatic switching | 🟠 | Toggle/undo work; character conversion is reset while auto-switch is off. |
+| Hotkey feedback | 🟠 |  |
+
+## indicator-and-menu
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Tray indicator | ✅ |  |
+| Indicator click behavior | 🟠 |  |
+| Application menu | 🟠 |  |
+| Floating indicator | ✅ |  |
+| Indicator appearance | 🟠 | Text/badge; no flags, pinning, or full brightness options. |
+| Indicator accessibility and localization | ❌ |  |
+| Menu reflects real state | 🟠 | Auto-switch state yes; layout label is refreshed on layout events. |
+
+## layout-core
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Data-driven layout registry | 🟠 |  |
+| Conversion modes | ✅ |  |
+| Key-position conversion | ✅ |  |
+| Case preservation | ✅ |  |
+| Transliteration | ❌ |  |
+| Case inversion | ❌ |  |
+| Number to words | ❌ |  |
+| Manual conversion target | 🟠 |  |
+| Conversion is non-destructive on failure | ✅ |  |
+
+## performance-reliability
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Keyboard hook latency | 🟠 | Core benchmark only; no OS hook measurement. |
+| Bounded memory | ✅ |  |
+| Idle resource usage | ❌ |  |
+| Input ordering and no loss | 🟠 |  |
+| Watchdog and self-recovery | 🟠 |  |
+| Crash isolation | 🟠 |  |
+| Startup time | ❌ |  |
+| Soak and stress verification | ❌ |  |
+| Cross-platform verification | 🟠 |  |
+
+## platform-support
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Supported platform matrix | ✅ |  |
+| Windows backend behavior | 🟡 |  |
+| macOS backend behavior | 🟡 |  |
+| Linux X11 backend behavior | ✅ |  |
+| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend is experimental; needs runtime validation. |
+| Single instance | ❌ |  |
+| Command-line interface | ✅ |  |
+| Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |
+| Upgrade and update behavior | ❌ |  |
+| Packaging per platform | 🟠 | Templates and scripts exist; no signed packages. |
+
+## privacy-security
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| No network access by default | ✅ |  |
+| No typed text in logs | ✅ |  |
+| Data minimization and retention | 🟠 |  |
+| Sensitive input protection | 🟠 |  |
+| Local file protection | 🟠 |  |
+| Encryption at rest | ❌ | Diary and clipboard persistence do not exist yet. |
+| Just-in-time permission requests | 🟠 |  |
+| User data deletion | 🟠 |  |
+| Update integrity | ❌ | No updater exists yet. |
+| Documented threat model | 🟠 |  |
+| Minimal accessibility data use | 🟠 |  |
+
+## settings-and-sounds
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Settings interface | 🟠 |  |
+| Versioned configuration | 🟠 | No schema version or migration yet. |
+| Validation and defaults | ✅ |  |
+| Atomic persistence | ✅ |  |
+| Corrupt configuration recovery | 🟠 | Errors are reported; no automatic backup and reset. |
+| Apply and save semantics | 🟠 |  |
+| Export, import, and reset | ❌ |  |
+| Platform data locations | ✅ |  |
+| Autostart | ✅ |  |
+| Sound events | 🟠 | One switch sound; per-event configuration missing. |
+| Non-blocking sound playback | ✅ |  |
+
+## text-history
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Clipboard capture is opt-in | ❌ |  |
+| Bounded clipboard history | ❌ |  |
+| Clipboard entry limits | ❌ |  |
+| Clipboard privacy | ❌ |  |
+| Clipboard history actions | ❌ |  |
+| Diary is opt-in | ❌ |  |
+| Diary record rules | ❌ |  |
+| Diary retention | ❌ |  |
+| Diary protection | ❌ |  |
+| Diary viewer | ❌ |  |
+
+## text-replacement
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Delete-and-retype replacement | ✅ |  |
+| Preflight editability check | 🟠 |  |
+| Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
+| Input serialization during replacement | 🟠 |  |
+| Transaction timeout and rollback | ✅ |  |
+| Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
+| Characters not reachable from the active layout | 🟠 |  |
+| Bounded replacement size | ✅ |  |
+| Secure input refusal | ✅ |  |
+

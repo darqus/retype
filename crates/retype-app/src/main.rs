@@ -1070,6 +1070,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     paste_shortcut.as_str()
                 );
             }
+            if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+                eprintln!("retype: typed={typed:?} converted={converted:?}");
+            }
             let request = ReplacementRequest {
                 target_layout,
                 typed,
@@ -1104,6 +1107,9 @@ fn apply_switch(
     typed: String,
     converted: String,
 ) {
+    if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+        eprintln!("retype: typed={typed:?} converted={converted:?}");
+    }
     let Some(target_layout) = group_for_language(platform, &target_language) else {
         eprintln!("retype: no X11 layout for language `{target_language}`");
         return;

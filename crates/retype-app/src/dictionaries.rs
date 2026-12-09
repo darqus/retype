@@ -127,33 +127,113 @@ mod tests {
         }
     }
 
-    #[test]
-    fn full_phrase_switches_every_token() {
+    fn press(c: char) -> retype_platform::KeyEvent {
+        let key = match c {
+            ' ' => retype_platform::Key::Space,
+            '\n' => retype_platform::Key::Enter,
+            '\t' => retype_platform::Key::Tab,
+            _ => retype_platform::Key::Char(c),
+        };
+        retype_platform::KeyEvent {
+            key,
+            pressed: true,
+            ctrl: false,
+            alt: false,
+            shift: c.is_uppercase() || c == '&',
+            meta: false,
+        }
+    }
+
+    fn press_key(key: retype_platform::Key) -> retype_platform::KeyEvent {
+        retype_platform::KeyEvent {
+            key,
+            pressed: true,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: false,
+        }
+    }
+
+    fn new_agent() -> retype_agent::Agent {
         let mut agent = retype_agent::Agent::new_with_detector(
             retype_agent::ExclusionSet::default(),
             detector(),
         );
         agent.set_active_layout("en");
-        let mut converted = Vec::new();
-        for c in "ghbdtn rfr ltkf&".chars() {
-            let key = match c {
-                ' ' => retype_platform::Key::Space,
-                _ => retype_platform::Key::Char(c),
-            };
+        agent
+    }
+
+    /// Type `text` and collect every `(typed, converted)` switch.
+    fn type_text(agent: &mut retype_agent::Agent, text: &str) -> Vec<(String, String)> {
+        let mut switches = Vec::new();
+        for c in text.chars() {
             if let retype_agent::AgentAction::Switch {
-                converted: text, ..
-            } = agent.on_key(retype_platform::KeyEvent {
-                key,
-                pressed: true,
-                ctrl: false,
-                alt: false,
-                shift: c == '&',
-                meta: false,
-            }) {
-                converted.push(text);
+                typed, converted, ..
+            } = agent.on_key(press(c))
+            {
+                switches.push((typed, converted));
             }
         }
-        assert_eq!(converted, ["привет ", "как ", "дела?"]);
+        switches
+    }
+
+    #[test]
+    fn full_phrase_switches_every_token() {
+        let mut agent = new_agent();
+        assert_eq!(
+            type_text(&mut agent, "ghbdtn rfr ltkf&"),
+            [
+                ("ghbdtn ".into(), "привет ".into()),
+                ("rfr ".into(), "как ".into()),
+                ("ltkf&".into(), "дела?".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn correct_russian_is_left_alone_between_wrong_words() {
+        let mut agent = new_agent();
+        assert_eq!(
+            type_text(&mut agent, "ghbdtn привет rfr "),
+            [
+                ("ghbdtn ".into(), "привет ".into()),
+                ("rfr ".into(), "как ".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn backspace_edits_before_the_decision() {
+        let mut agent = new_agent();
+        type_text(&mut agent, "ghbdtnx");
+        agent.on_key(press_key(retype_platform::Key::Backspace));
+        assert_eq!(
+            type_text(&mut agent, " "),
+            [("ghbdtn ".into(), "привет ".into())]
+        );
+    }
+
+    #[test]
+    fn punctuation_boundaries_are_converted() {
+        let mut agent = new_agent();
+        assert_eq!(
+            type_text(&mut agent, "ghbdtn, ltkf&"),
+            [
+                ("ghbdtn,".into(), "привет,".into()),
+                ("ltkf&".into(), "дела?".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn caps_lock_signature_is_repaired() {
+        let mut agent = new_agent();
+        agent.set_active_layout("ru");
+        assert_eq!(
+            type_text(&mut agent, "пРИВЕТ "),
+            [("пРИВЕТ ".into(), "Привет ".into())]
+        );
     }
 
     #[test]

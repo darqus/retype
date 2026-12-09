@@ -264,21 +264,7 @@ impl WaylandInput {
     /// replacement. The events are left in the queue.
     pub fn pending_text_input(&mut self) -> bool {
         let events = self.take_pending();
-        let busy = events.iter().any(|raw| {
-            raw.value == 1
-                && !matches!(
-                    raw.keycode,
-                    KEY_LEFTSHIFT
-                        | KEY_RIGHTSHIFT
-                        | KEY_LEFTCTRL
-                        | KEY_RIGHTCTRL
-                        | KEY_LEFTALT
-                        | KEY_RIGHTALT
-                        | KEY_LEFTMETA
-                        | KEY_RIGHTMETA
-                        | KEY_CAPSLOCK
-                )
-        });
+        let busy = has_text_input(&events);
         self.push_back(events);
         busy
     }
@@ -615,6 +601,29 @@ impl SecureInputProvider for WaylandInput {
     }
 }
 
+/// Key codes that only change modifier state.
+fn is_modifier(keycode: u16) -> bool {
+    matches!(
+        keycode,
+        KEY_LEFTSHIFT
+            | KEY_RIGHTSHIFT
+            | KEY_LEFTCTRL
+            | KEY_RIGHTCTRL
+            | KEY_LEFTALT
+            | KEY_RIGHTALT
+            | KEY_LEFTMETA
+            | KEY_RIGHTMETA
+            | KEY_CAPSLOCK
+    )
+}
+
+/// True when any event is a non-modifier key press.
+fn has_text_input(events: &[RawKey]) -> bool {
+    events
+        .iter()
+        .any(|raw| raw.value == 1 && !is_modifier(raw.keycode))
+}
+
 /// A device is treated as a keyboard when it can produce ordinary text.
 pub fn is_keyboard(keys: &AttributeSetRef<KeyCode>) -> bool {
     keys.contains(KeyCode::KEY_A)
@@ -636,6 +645,21 @@ fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_input_ignores_modifiers() {
+        let key = |keycode: u16, value: i32| RawKey { keycode, value };
+        assert!(!has_text_input(&[]));
+        assert!(!has_text_input(&[key(KEY_LEFTSHIFT, 1)]));
+        assert!(!has_text_input(&[key(KEY_LEFTSHIFT, 0)]));
+        assert!(!has_text_input(&[
+            key(KEY_LEFTCTRL, 1),
+            key(KEY_CAPSLOCK, 1)
+        ]));
+        assert!(has_text_input(&[key(30, 1)])); // KEY_A press
+        assert!(!has_text_input(&[key(30, 0)])); // KEY_A release
+        assert!(has_text_input(&[key(KEY_LEFTSHIFT, 1), key(KEY_SPACE, 1)]));
+    }
 
     #[test]
     fn keyboard_detection_requires_text_keys() {

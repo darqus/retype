@@ -4,6 +4,8 @@ Define when Retype automatically rewrites a word typed in the wrong keyboard
 layout, how the decision can be cancelled or undone, and how user rules and
 exceptions influence it.
 
+> **Status:** Partial. Detection, rules/exceptions, undo, and enable/disable are implemented. Early switching is not wired into the daemon; learning suggestions are not implemented.
+
 ## ADDED Requirements
 
 ### Requirement: Token buffering

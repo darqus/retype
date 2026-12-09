@@ -3,6 +3,8 @@
 Define the optional clipboard history and the optional typing diary, including
 capture rules, limits, persistence, encryption, and viewer actions.
 
+> **Status:** Not implemented. Clipboard history and the diary are specified only.
+
 ## ADDED Requirements
 
 ### Requirement: Clipboard capture is opt-in

@@ -4,6 +4,8 @@ Define the privacy and security guarantees Retype makes: no telemetry, no
 network access by default, no typed text in logs, safe handling of sensitive
 input, protected local storage, and an explicit threat model.
 
+> **Status:** Partial. No network by default, no telemetry, no typed text in logs, and memory-only history are in place. Diary/clipboard encryption and the full threat-model documentation are not implemented.
+
 ## ADDED Requirements
 
 ### Requirement: No network access by default

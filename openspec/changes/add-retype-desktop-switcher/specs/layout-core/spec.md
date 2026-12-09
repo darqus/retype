@@ -4,6 +4,8 @@ Define how Retype models keyboard layouts and converts text between them,
 including the text tools that operate on selected text: case inversion,
 transliteration, and number-to-words.
 
+> **Status:** Partial. Layout conversion, case preservation, and manual text commands are implemented. Transliteration, case inversion, and number-to-words are not.
+
 ## ADDED Requirements
 
 ### Requirement: Data-driven layout registry

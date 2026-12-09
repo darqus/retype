@@ -37,7 +37,8 @@
 - Foreground application identity, exclusion matching, and daemon wiring are
   implemented. Exclusions are read from `config.conf`.
 - Global hotkeys are grabbed on X11: `Ctrl+Alt+Super+K` toggles automatic
-  switching and `Ctrl+Alt+Super+Z` undoes the last switch.
+  switching, `Ctrl+Alt+Super+Z` undoes the last switch, and `Shift+Break`
+  force-converts the selected text to the other layout.
 - Configuration is shared by all platforms through `retype-config`:
   `$XDG_CONFIG_HOME/retype/config.conf` on Linux,
   `~/Library/Application Support/Retype/config.conf` on macOS, and
@@ -46,8 +47,8 @@
   and `--autostart-status`.
 - A floating X11 indicator shows the layout and dims when auto-switch is off;
   clicking it cycles the layout.
-- A StatusNotifierItem tray is available with "Toggle auto-switch" and "Quit
-  Retype".
+- A StatusNotifierItem tray is available with pause/resume of automatic
+  switching (the icon dims while paused) and "Quit Retype".
 - Typo autocorrection and the `autocorrect` setting are implemented in the
   engine and agent. The tray switch belongs to the parallel UI work.
 - Detection now supplements the bundled models with system Hunspell

@@ -4,6 +4,8 @@ Define the minimum behavior of Retype: fix a word typed in the wrong layout,
 never touch sensitive text, stay out of the user's way, and remain fast and
 recoverable on every supported desktop.
 
+> **Status:** The MVP core and the Linux/X11 agent are implemented. Windows and macOS are compile-checked. Dictionary-backed detection and typo autocorrection are implemented; other P1/P2 features are not.
+
 ## ADDED Requirements
 
 ### Requirement: Layout conversion
@@ -168,12 +170,35 @@ Retype SHALL NOT capture, convert, or store text while secure input is active.
 
 ### Requirement: Manual conversion and hotkeys
 
-Retype SHALL convert the selection if one exists, otherwise the last word, on a configurable global hotkey.
+Retype SHALL convert the selection if one exists, otherwise the last word, on a
+configurable global hotkey. The layout conversion is forced: it does not depend
+on the plausibility detector and works while automatic switching is disabled.
 
 #### Scenario: Manual conversion
 - **GIVEN** the selected text `Ghbdtn`
 - **WHEN** the user presses the conversion hotkey
 - **THEN** the selection becomes `Привет`
+
+#### Scenario: Forced conversion ignores plausibility
+- **GIVEN** the selected text `hello` and the active layout is English
+- **WHEN** the user presses `Shift+Break`
+- **THEN** the selection becomes `руддщ`
+- **AND** the detector is not consulted
+
+#### Scenario: Opposite direction when the active layout does not apply
+- **GIVEN** the selected text `привет` and the active layout is English
+- **WHEN** the user presses `Shift+Break`
+- **THEN** the selection becomes `ghbdtn`
+
+#### Scenario: Clipboard is restored
+- **GIVEN** the clipboard contains unrelated text
+- **WHEN** a selection conversion finishes
+- **THEN** the previous clipboard content is restored
+
+#### Scenario: Secure input
+- **GIVEN** secure input is active
+- **WHEN** the conversion hotkey is pressed
+- **THEN** nothing is copied, converted, or pasted
 
 #### Scenario: Toggle automatic switching
 - **GIVEN** automatic switching is enabled

@@ -4,6 +4,8 @@ Define how Retype physically rewrites text in the focused application: deleting
 the typed token and typing the replacement, converting a selection through the
 clipboard, and protecting the user from partial or corrupted edits.
 
+> **Status:** Partial. Delete-and-retype, preflight checks, injected-event guard, timeout/rollback, and secure refusal are implemented. Selection conversion through the clipboard is not wired into the daemon.
+
 ## ADDED Requirements
 
 ### Requirement: Delete-and-retype replacement

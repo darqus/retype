@@ -3,6 +3,8 @@
 Define the latency, resource, and reliability budgets that keep Retype from
 degrading typing or losing input, and the verification required to prove them.
 
+> **Status:** Partial. Core benchmarks, bounded buffers, latency checks, and cross-target type checks exist. The 24-hour soak and runtime platform latency tests are pending.
+
 ## ADDED Requirements
 
 ### Requirement: Keyboard hook latency

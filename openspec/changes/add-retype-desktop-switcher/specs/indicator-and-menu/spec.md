@@ -3,6 +3,8 @@
 Define the tray indicator, its menu, and the optional floating layout indicator
 so the user can always see and change the current layout and application state.
 
+> **Status:** Partial. Linux tray/floating indicator, Windows tray, and macOS menu bar exist. Flag style, pinning, full accessibility/localization, and menu parity are not complete.
+
 ## ADDED Requirements
 
 ### Requirement: Tray indicator

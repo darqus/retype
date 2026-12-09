@@ -4,6 +4,8 @@ Define auto-correction: user-defined snippets that expand while typing, and
 common typo fixes for duplicated capitals, accidental Caps Lock, and
 abbreviations.
 
+> **Status:** Partial. Edit-distance typo correction is implemented. Snippets, cursor markers, cross-layout matching, and abbreviation/caps corrections are not.
+
 ## ADDED Requirements
 
 ### Requirement: Snippet matching

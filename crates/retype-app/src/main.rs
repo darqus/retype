@@ -19,7 +19,7 @@ use retype_agent::{
     ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
 use retype_config::Config;
-use retype_linux::session::SessionInfo;
+use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
     AppContextProvider, Key, LayoutController, LayoutInfo, Result as PlatformResult,
@@ -61,13 +61,23 @@ fn main() -> ExitCode {
     };
 
     match cli.command {
-        Command::Run => match run(cli.config_path.as_deref()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("retype: {error}");
-                ExitCode::FAILURE
+        Command::Run => {
+            let session = SessionInfo::detect();
+            let wayland_ready = session.display_server == DisplayServer::Wayland
+                && input_access::InputAccessStatus::detect().is_ready();
+            let result = if wayland_ready {
+                run_wayland(cli.config_path.as_deref())
+            } else {
+                run(cli.config_path.as_deref())
+            };
+            match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         Command::RunWayland => match run_wayland(cli.config_path.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
@@ -138,7 +148,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
-            "run" => cli.command = Command::Run,
+            "run" | "x11" | "--x11" => cli.command = Command::Run,
             "wayland" | "--wayland-input" => cli.command = Command::RunWayland,
             "convert" => cli.command = Command::Convert,
             "detect" => cli.command = Command::Detect,
@@ -177,9 +187,12 @@ fn print_help() {
         "retype {VERSION}
 
 USAGE:
-    retype [run] [--config PATH]   start the desktop agent
+    retype [run] [--config PATH]   start the desktop agent; on Wayland it uses
+                                  the privileged backend when access is
+                                  granted, otherwise X11/XWayland
+    retype x11 [--config PATH]     force the X11 backend
     retype wayland [--config PATH]
-                                  start the privileged evdev/uinput backend
+                                  force the privileged evdev/uinput backend
                                   (requires `input-access request`)
     retype --diagnose [--config PATH]
                                   print the session, layouts, config, and

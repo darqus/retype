@@ -179,7 +179,10 @@ impl Engine {
             .detector
             .decide(&token.core, &converted, active_lang, target_lang, is_final)
         {
-            Decision::Switch { .. } => self.commit(target_id, token.core, converted),
+            Decision::Switch { .. } => {
+                let converted_raw = splice(&token.raw, &token.core, &converted);
+                self.commit(target_id, token.raw, converted_raw)
+            }
             Decision::None => EngineAction::None,
         }
     }
@@ -201,7 +204,8 @@ impl Engine {
         if converted == token.core {
             return EngineAction::None;
         }
-        self.commit(target_id, token.core.clone(), converted)
+        let converted_raw = splice(&token.raw, &token.core, &converted);
+        self.commit(target_id, token.raw.clone(), converted_raw)
     }
 
     fn commit(&mut self, target_layout: String, typed: String, converted: String) -> EngineAction {
@@ -219,6 +223,20 @@ impl Engine {
         self.buffer.reset();
         action
     }
+}
+
+/// Replace the core of `raw` with `converted_core`, keeping surrounding
+/// punctuation and symbols.
+fn splice(raw: &str, core: &str, converted_core: &str) -> String {
+    let Some(start) = raw.find(core) else {
+        return converted_core.to_string();
+    };
+    let end = start + core.len();
+    let mut out = String::with_capacity(raw.len() - core.len() + converted_core.len());
+    out.push_str(&raw[..start]);
+    out.push_str(converted_core);
+    out.push_str(&raw[end..]);
+    out
 }
 
 #[cfg(test)]
@@ -333,15 +351,15 @@ mod tests {
     }
 
     #[test]
-    fn punctuation_flushes_and_keeps_core() {
+    fn punctuation_is_preserved_in_replacement() {
         let mut engine = Engine::default_ru_en();
         let action = type_text(&mut engine, "ghbdtn,");
         assert_eq!(
             action,
             EngineAction::Switch {
                 target_layout: "ru".into(),
-                typed: "ghbdtn".into(),
-                converted: "привет".into(),
+                typed: "ghbdtn,".into(),
+                converted: "привет,".into(),
             }
         );
     }

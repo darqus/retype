@@ -717,6 +717,11 @@ impl X11Platform {
         Some(if shifted { key.shifted } else { key.unshifted })
     }
 
+    /// Layout metadata for a group index.
+    pub fn layout_info(&self, group: usize) -> Option<LayoutInfo> {
+        self.layout_infos.get(group).cloned()
+    }
+
     /// Every X11 keycode used by the layout slots and the injector.
     pub fn all_keycodes(&self) -> Vec<Keycode> {
         let mut codes: Vec<Keycode> = self

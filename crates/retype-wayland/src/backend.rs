@@ -18,6 +18,7 @@ use retype_platform::{
 
 use crate::access::InputAccess;
 use crate::keymap::WaylandKeymap;
+use crate::layout_group;
 use crate::modifiers::{ModifierState, TrackedKey};
 
 pub const VIRTUAL_DEVICE_NAME: &str = "Retype virtual keyboard";
@@ -54,7 +55,7 @@ pub struct WaylandInput {
     keymap: WaylandKeymap,
     modifiers: ModifierState,
     group: usize,
-    events_since_group: usize,
+    last_group_check: Instant,
     pending_text: Option<String>,
     previous_clipboard: Option<String>,
     paste_shortcut: PasteShortcut,
@@ -145,7 +146,7 @@ impl WaylandInput {
             keymap,
             modifiers: ModifierState::default(),
             group,
-            events_since_group: 0,
+            last_group_check: Instant::now() - Duration::from_secs(1),
             pending_text: None,
             previous_clipboard: None,
             paste_shortcut: PasteShortcut::CtrlV,
@@ -162,13 +163,7 @@ impl WaylandInput {
                 .recv()
                 .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?;
 
-            self.events_since_group += 1;
-            if self.events_since_group >= 32 {
-                self.events_since_group = 0;
-                if let Ok(group) = self.keymap.group() {
-                    self.group = group;
-                }
-            }
+            self.refresh_group();
 
             let pressed = raw.value == 1;
             if let Some(tracked) = self.modifiers.update(raw.keycode, pressed) {
@@ -339,7 +334,11 @@ impl LayoutController for WaylandInput {
     }
 
     fn active_layout(&self) -> Result<LayoutInfo> {
-        self.keymap.x11().active_layout()
+        let group = self.current_group()?;
+        self.keymap
+            .x11()
+            .layout_info(group)
+            .ok_or_else(|| PlatformError::new(format!("unknown layout group {group}")))
     }
 
     fn set_layout(&mut self, id: &str) -> Result<()> {
@@ -359,18 +358,38 @@ impl LayoutController for WaylandInput {
 }
 
 impl WaylandInput {
+    fn refresh_group(&mut self) {
+        if self.last_group_check.elapsed() < Duration::from_millis(200) {
+            return;
+        }
+        self.last_group_check = Instant::now();
+        if let Some(group) = layout_group::current_group() {
+            self.group = group;
+        } else if let Ok(group) = self.keymap.group() {
+            self.group = group;
+        }
+    }
+
+    fn current_group(&self) -> Result<usize> {
+        if let Some(group) = layout_group::current_group() {
+            Ok(group)
+        } else {
+            self.keymap.group()
+        }
+    }
+
     fn switch_to_group(&mut self, id: &str) -> Result<()> {
         let target: usize = id
             .parse()
             .map_err(|_| PlatformError::new(format!("invalid layout id `{id}`")))?;
-        if self.keymap.group()? == target {
+        if self.current_group()? == target {
             return Ok(());
         }
         for _ in 0..3 {
             self.send_layout_shortcut()?;
             let deadline = Instant::now() + Duration::from_millis(500);
             while Instant::now() < deadline {
-                if self.keymap.group()? == target {
+                if self.current_group()? == target {
                     return Ok(());
                 }
                 thread::sleep(Duration::from_millis(20));

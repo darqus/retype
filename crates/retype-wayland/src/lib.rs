@@ -7,6 +7,7 @@
 pub mod access;
 pub mod backend;
 pub mod keymap;
+pub mod layout_group;
 pub mod modifiers;
 
 pub use access::{AccessError, InputAccess};

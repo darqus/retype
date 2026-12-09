@@ -5,6 +5,7 @@
 
 mod input_access;
 mod secure_input;
+mod sound;
 mod tray;
 
 use std::error::Error;
@@ -452,6 +453,7 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
 
 fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
+    sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
@@ -645,6 +647,7 @@ fn debug_enabled() -> bool {
 
 fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
+    sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
     let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
@@ -758,9 +761,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     ReplacementExecutor::new(&mut target, ReplacementConfig::default());
                 executor.execute(&request)
             };
-            if debug_enabled() {
+            if outcome == ReplacementOutcome::Replaced {
+                sound::play_switch();
+            } else if debug_enabled() {
                 eprintln!("retype: outcome: {outcome:?}");
-            } else if outcome != ReplacementOutcome::Replaced {
+            } else {
                 eprintln!("retype: replacement not applied: {outcome:?}");
             }
         }
@@ -792,7 +797,9 @@ fn apply_switch(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
-    if outcome != ReplacementOutcome::Replaced {
+    if outcome == ReplacementOutcome::Replaced {
+        sound::play_switch();
+    } else {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     let injected = platform.take_injected();

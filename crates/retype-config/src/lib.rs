@@ -1,8 +1,9 @@
-//! Minimal configuration for the headless agent.
+//! Cross-platform configuration for Retype.
 //!
 //! Format: one `key = value` per line, `#` comments. Unknown keys are errors
 //! so a typo never silently disables a setting.
 
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -138,17 +139,57 @@ fn parse_bool(line: usize, value: &str) -> Result<bool, ConfigError> {
     }
 }
 
-/// `$XDG_CONFIG_HOME/retype/config.conf` or `~/.config/retype/config.conf`.
+/// The configuration path for the current platform.
+#[cfg(target_os = "linux")]
 pub fn default_path() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME") {
+    linux_path(
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub fn default_path() -> Option<PathBuf> {
+    macos_path(std::env::var_os("HOME").as_deref())
+}
+
+#[cfg(target_os = "windows")]
+pub fn default_path() -> Option<PathBuf> {
+    windows_path(std::env::var_os("APPDATA").as_deref())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub fn default_path() -> Option<PathBuf> {
+    None
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn linux_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    if let Some(dir) = xdg_config_home {
         return Some(PathBuf::from(dir).join("retype").join("config.conf"));
     }
-    std::env::var_os("HOME").map(|home| {
+    home.map(|home| {
         PathBuf::from(home)
             .join(".config")
             .join("retype")
             .join("config.conf")
     })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn macos_path(home: Option<&OsStr>) -> Option<PathBuf> {
+    home.map(|home| {
+        PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Retype")
+            .join("config.conf")
+    })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn windows_path(appdata: Option<&OsStr>) -> Option<PathBuf> {
+    appdata.map(|dir| PathBuf::from(dir).join("Retype").join("config.conf"))
 }
 
 #[cfg(test)]
@@ -232,5 +273,44 @@ exclude-folder = /opt/games
         let config = Config::load(Some(&path)).unwrap();
         let _ = fs::remove_file(&path);
         assert!(!config.auto_switch);
+    }
+
+    #[test]
+    fn linux_path_prefers_xdg() {
+        let path = linux_path(Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))).unwrap();
+        assert_eq!(path, PathBuf::from("/xdg/retype/config.conf"));
+    }
+
+    #[test]
+    fn linux_path_falls_back_to_home() {
+        let path = linux_path(None, Some(OsStr::new("/home/u"))).unwrap();
+        assert_eq!(path, PathBuf::from("/home/u/.config/retype/config.conf"));
+    }
+
+    #[test]
+    fn macos_path_uses_application_support() {
+        let path = macos_path(Some(OsStr::new("/Users/u"))).unwrap();
+        assert_eq!(
+            path,
+            PathBuf::from("/Users/u/Library/Application Support/Retype/config.conf")
+        );
+    }
+
+    #[test]
+    fn windows_path_uses_appdata() {
+        let path = windows_path(Some(OsStr::new("C:\\Users\\u\\AppData\\Roaming"))).unwrap();
+        assert_eq!(
+            path,
+            PathBuf::from("C:\\Users\\u\\AppData\\Roaming")
+                .join("Retype")
+                .join("config.conf")
+        );
+    }
+
+    #[test]
+    fn no_path_without_environment() {
+        assert_eq!(linux_path(None, None), None);
+        assert_eq!(macos_path(None), None);
+        assert_eq!(windows_path(None), None);
     }
 }

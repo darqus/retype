@@ -4,7 +4,6 @@
 //! `retype-agent`, and suppress the agent's own injected events.
 
 mod autostart;
-mod config;
 mod secure_input;
 mod text_commands;
 mod tray;
@@ -16,11 +15,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use config::Config;
 use retype_agent::{
     Agent, AgentAction, ExclusionSet, KeySignature, ReplacementConfig, ReplacementExecutor,
     ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
+use retype_config::Config;
 use retype_linux::session::SessionInfo;
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{

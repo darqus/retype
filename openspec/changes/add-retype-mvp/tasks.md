@@ -38,8 +38,10 @@
   implemented. Exclusions are read from `config.conf`.
 - Global hotkeys are grabbed on X11: `Ctrl+Alt+Super+K` toggles automatic
   switching and `Ctrl+Alt+Super+Z` undoes the last switch.
-- Configuration is persisted in `$XDG_CONFIG_HOME/retype/config.conf`
-  (or `~/.config/retype/config.conf`).
+- Configuration is shared by all platforms through `retype-config`:
+  `$XDG_CONFIG_HOME/retype/config.conf` on Linux,
+  `~/Library/Application Support/Retype/config.conf` on macOS, and
+  `%APPDATA%\Retype\config.conf` on Windows.
 - XDG autostart is managed with `--autostart-enable`, `--autostart-disable`,
   and `--autostart-status`.
 - A floating X11 indicator shows the layout and dims when auto-switch is off;

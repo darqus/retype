@@ -5,6 +5,7 @@ members = [
     "crates/retype-app",
     "crates/retype-app-macos",
     "crates/retype-app-windows",
+    "crates/retype-config",
     "crates/retype-core",
     "crates/retype-linux",
     "crates/retype-macos",

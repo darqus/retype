@@ -759,6 +759,7 @@ dependencies = [
  "futures-lite",
  "ksni",
  "retype-agent",
+ "retype-config",
  "retype-core",
  "retype-linux",
  "retype-platform",
@@ -769,6 +770,7 @@ name = "retype-app-macos"
 version = "0.1.0"
 dependencies = [
  "retype-agent",
+ "retype-config",
  "retype-macos",
  "retype-platform",
 ]
@@ -778,8 +780,16 @@ name = "retype-app-windows"
 version = "0.1.0"
 dependencies = [
  "retype-agent",
+ "retype-config",
  "retype-platform",
  "retype-windows",
+]
+
+[[package]]
+name = "retype-config"
+version = "0.1.0"
+dependencies = [
+ "retype-agent",
 ]
 
 [[package]]

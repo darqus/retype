@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 retype-agent = { path = "../retype-agent" }
+retype-config = { path = "../retype-config" }
 retype-core = { path = "../retype-core" }
 retype-linux = { path = "../retype-linux" }
 retype-platform = { path = "../retype-platform" }

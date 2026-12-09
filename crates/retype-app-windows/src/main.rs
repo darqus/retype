@@ -18,9 +18,11 @@ mod app {
     use retype_windows::{WindowsKeyCapture, WindowsPlatform};
 
     pub fn run() -> Result<(), Box<dyn Error>> {
+        let config = retype_config::Config::load(None).unwrap_or_default();
+        let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
         let mut platform = WindowsPlatform::new();
         let mut capture = WindowsKeyCapture::start()?;
-        let mut agent = Agent::new(ExclusionSet::default());
+        let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
                 agent.set_active_layout(&language);

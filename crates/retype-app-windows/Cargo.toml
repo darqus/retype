@@ -12,5 +12,6 @@ path = "src/main.rs"
 
 [target.'cfg(windows)'.dependencies]
 retype-agent = { path = "../retype-agent" }
+retype-config = { path = "../retype-config" }
 retype-platform = { path = "../retype-platform" }
 retype-windows = { path = "../retype-windows" }

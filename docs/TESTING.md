@@ -1,0 +1,93 @@
+# Testing Retype
+
+The shared crates are tested on every platform. The OS backends need a real
+desktop, so this document is the manual matrix for Windows and macOS.
+
+## Automated
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
+```
+
+Cross-target type checks (no runtime):
+
+```sh
+rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin
+cargo check -p retype-app-windows --target x86_64-pc-windows-gnu
+cargo check -p retype-app-macos --target aarch64-apple-darwin
+```
+
+CI runs Linux tests plus native Windows and macOS checks.
+
+## Windows
+
+Build `retype-win`, then:
+
+1. `retype-win --diagnose`
+   - layouts are listed
+   - active layout is correct
+   - `secure input` is `inactive` in a normal window
+   - `foreground elevated` is `false` for Notepad
+2. Run `retype-win` and open Notepad.
+3. Wrong-layout switch:
+   - type `ghbdtn` and press Space
+   - expected: the text becomes `привет` and the layout becomes Russian
+4. Reverse direction:
+   - type `руддщ` and press Space
+   - expected: `hello`, layout English
+5. Correct text must not change:
+   - type `привет` in the Russian layout
+6. Punctuation:
+   - type `ghbdtn,`
+   - expected: `привет,`
+7. Password field:
+   - focus a password box in any app
+   - type `ghbdtn`
+   - expected: no switch
+8. Tray:
+   - icon is visible
+   - Toggle auto-switch changes behavior
+   - Quit exits the process
+9. Hotkeys:
+   - `Ctrl+Alt+Win+K` toggles auto-switch
+   - `Ctrl+Alt+Win+Z` undoes the last switch
+10. Elevated target:
+    - open an elevated Notepad
+    - expected: a warning that Retype must run elevated
+
+## macOS
+
+Build `retype-mac`, then:
+
+1. Grant Accessibility and Input Monitoring in System Settings.
+2. `retype-mac --diagnose`
+   - `accessibility: true`
+   - `input monitoring: true`
+   - `post events: true`
+   - layouts are listed
+3. Run `retype-mac` and open TextEdit.
+4. Repeat the wrong-layout, reverse, correct-text, and punctuation cases
+   from the Windows list.
+5. Secure input:
+   - trigger a password prompt (for example, lock the screen or use a
+     password field in a native app)
+   - expected: no switch and `secure input: active` while it lasts
+6. Hotkeys:
+   - `Ctrl+Alt+Cmd+K` toggles auto-switch
+   - `Ctrl+Alt+Cmd+Z` undoes the last switch
+7. Autostart:
+   - `retype-mac --autostart-enable`
+   - `retype-mac --autostart-status`
+
+## Linux
+
+- X11: the daemon is the reference implementation.
+- Wayland: `retype --diagnose` must report limited input, and the daemon must
+  warn. XWayland covers X11 clients only.
+
+## Reporting
+
+Include the OS version, session type, the `--diagnose` output, the exact keys
+typed, and what happened. Do not include passwords or private text.

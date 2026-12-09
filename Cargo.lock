@@ -1128,6 +1128,7 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "evdev",
+ "libc",
  "retype-agent",
  "retype-core",
  "retype-linux",

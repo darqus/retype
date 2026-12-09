@@ -1173,12 +1173,34 @@ fn apply_switch_wayland(
         converted,
     };
     let outcome = {
-        let mut target = SecuredTarget {
-            inner: &mut *input,
-            secure,
+        let grabbed = input.grab();
+        let outcome = {
+            let mut target = SecuredTarget {
+                inner: &mut *input,
+                secure,
+            };
+            let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+            executor.execute(&request)
         };
-        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
-        executor.execute(&request)
+        if grabbed {
+            // Keys pressed during the injection never reached the app. Replay
+            // them after the replacement, in order, and let the agent process
+            // them as normal input.
+            loop {
+                let held = input.take_pending();
+                if held.is_empty() {
+                    break;
+                }
+                if let Err(error) = input.replay(&held) {
+                    eprintln!("retype: cannot replay held keys: {error}");
+                    input.push_back(held);
+                    break;
+                }
+                input.push_back(held);
+            }
+        }
+        input.ungrab();
+        outcome
     };
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");

@@ -5,6 +5,7 @@
 //! device access and why it can see everything, including passwords.
 
 use std::collections::VecDeque;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -62,6 +63,8 @@ pub struct WaylandInput {
     receiver: Receiver<RawKey>,
     /// Events moved out of the channel and waiting to be processed again.
     pending: VecDeque<RawKey>,
+    /// Duplicated keyboard fds, used to grab input during a replacement.
+    grab_fds: Vec<OwnedFd>,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
     modifiers: ModifierState,
@@ -93,6 +96,7 @@ impl WaylandInput {
         let (sender, receiver) = mpsc::channel();
 
         let mut keyboards = 0usize;
+        let mut grab_fds = Vec::new();
         for (path, device) in evdev::enumerate() {
             if device.name() == Some(VIRTUAL_DEVICE_NAME) {
                 continue;
@@ -104,6 +108,14 @@ impl WaylandInput {
                 continue;
             }
             keyboards += 1;
+            // A dup shares the open file description, so grabbing through it
+            // also holds back the focused app while the reader thread keeps
+            // receiving events.
+            if let Ok(fd) =
+                unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) }.try_clone_to_owned()
+            {
+                grab_fds.push(fd);
+            }
             let sender = sender.clone();
             let mut device = device;
             thread::Builder::new()
@@ -157,6 +169,7 @@ impl WaylandInput {
         Ok(Self {
             receiver,
             pending: VecDeque::new(),
+            grab_fds,
             virtual_keyboard,
             keymap,
             modifiers: ModifierState::default(),
@@ -267,6 +280,36 @@ impl WaylandInput {
         let busy = has_text_input(&events);
         self.push_back(events);
         busy
+    }
+
+    /// Grab the physical keyboards so the focused app stops receiving keys
+    /// while a replacement is injected. Returns false when nothing was
+    /// grabbed.
+    pub fn grab(&mut self) -> bool {
+        let mut grabbed = false;
+        for fd in &self.grab_fds {
+            let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
+            grabbed |= result == 0;
+        }
+        grabbed
+    }
+
+    /// Release the keyboard grab.
+    pub fn ungrab(&mut self) {
+        for fd in &self.grab_fds {
+            unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
+        }
+    }
+
+    /// Re-emit raw events through the virtual keyboard, preserving order.
+    pub fn replay(&mut self, events: &[RawKey]) -> Result<()> {
+        for raw in events {
+            let event = InputEvent::new(EventType::KEY.0, raw.keycode, raw.value);
+            self.virtual_keyboard
+                .emit(&[event])
+                .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
+        }
+        Ok(())
     }
 
     /// Put text into the clipboard and remember the previous contents.
@@ -600,6 +643,9 @@ impl SecureInputProvider for WaylandInput {
         Ok(false)
     }
 }
+
+/// `EVIOCGRAB` from `linux/input.h`: `_IOW('E', 0x90, int)`.
+const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
 
 /// Key codes that only change modifier state.
 fn is_modifier(keycode: u16) -> bool {

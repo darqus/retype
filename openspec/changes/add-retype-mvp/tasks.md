@@ -62,7 +62,7 @@
 
 ## M2 - Windows agent
 
-- [ ] 2.1 Implement the low-level keyboard hook and `SendInput`.
+- [x] 2.1 Implement the low-level keyboard hook and `SendInput`.
 - [x] 2.2 Implement layout control and foreground-app identity.
 - [ ] 2.3 Implement UI Automation editability and password checks.
 - [ ] 2.4 Detect elevated targets and explain the limitation.
@@ -74,10 +74,15 @@
 - `retype-windows` has a first compile-checked slice:
   `cargo check -p retype-windows --target x86_64-pc-windows-gnu`.
 - Implemented: layout enumeration/switch, foreground executable/title/process,
-  Unicode text injection through `SendInput`, Backspace injection, and
-  password-style detection on the focused control.
-- Not implemented: the low-level keyboard hook, UI Automation editability
-  checks, elevated-target detection, tray/hotkeys/settings, and Windows CI.
+  Unicode text injection through `SendInput`, Backspace injection,
+  password-style detection on the focused control, and a low-level keyboard
+  hook running on its own message-pump thread.
+- The hook ignores `LLKHF_INJECTED` events and translates key codes with
+  `ToUnicodeEx`.
+- `InputEvent` and `KeyCapture` now live in `retype-platform` and are
+  implemented by both the X11 and Windows capture paths.
+- Not implemented: UI Automation editability checks, elevated-target
+  detection, tray/hotkeys/settings on Windows, and Windows CI.
 
 ## M3 - macOS agent
 

@@ -6,6 +6,10 @@
 
 #[cfg(windows)]
 mod backend;
+#[cfg(windows)]
+mod capture;
 
 #[cfg(windows)]
 pub use backend::WindowsPlatform;
+#[cfg(windows)]
+pub use capture::WindowsKeyCapture;

@@ -10,8 +10,8 @@ use std::path::PathBuf;
 
 use retype_core::layout::{english_layout, russian_layout, Layout};
 use retype_platform::{
-    AppContext, AppContextProvider, Key, KeyEvent, LayoutController, LayoutInfo, Modifier,
-    PlatformError, Result, SecureInputProvider, TextInjector,
+    AppContext, AppContextProvider, InputEvent, Key, KeyCapture, KeyEvent, LayoutController,
+    LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider, TextInjector,
 };
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -685,6 +685,16 @@ impl X11Platform {
             self.fake_key(self.keymap.shift, false)?;
         }
         Ok(())
+    }
+}
+
+impl KeyCapture for X11Platform {
+    fn next_input(&mut self) -> Result<InputEvent> {
+        match self.next_event()? {
+            X11Event::Key(raw) => Ok(InputEvent::Key(self.translate(raw))),
+            X11Event::Hotkey(id) => Ok(InputEvent::Hotkey(id)),
+            X11Event::IndicatorClicked => Ok(InputEvent::IndicatorClicked),
+        }
     }
 }
 

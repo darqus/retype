@@ -1,0 +1,221 @@
+//! Low-level keyboard capture for Windows.
+//!
+//! The hook runs on a dedicated thread with a message pump. Events are sent to
+//! the owning [`WindowsKeyCapture`] through a channel. Injected events are
+//! ignored using the `LLKHF_INJECTED` flag.
+
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Mutex;
+use std::thread::{self, JoinHandle};
+
+use retype_platform::{InputEvent, Key, KeyCapture, KeyEvent, Modifier, PlatformError, Result};
+use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyboardLayout, GetKeyboardState, ToUnicodeEx, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE,
+    VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
+    SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL,
+    WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+};
+
+static SENDER: Mutex<Option<Sender<KeyEvent>>> = Mutex::new(None);
+static MODIFIERS: AtomicU8 = AtomicU8::new(0);
+const SHIFT: u8 = 1;
+const CTRL: u8 = 2;
+const ALT: u8 = 4;
+const META: u8 = 8;
+
+/// A running low-level keyboard hook.
+pub struct WindowsKeyCapture {
+    receiver: Receiver<KeyEvent>,
+    thread_id: u32,
+    join: Option<JoinHandle<()>>,
+}
+
+impl WindowsKeyCapture {
+    /// Install the hook and start the message-pump thread.
+    pub fn start() -> Result<Self> {
+        let (sender, receiver) = mpsc::channel();
+        *SENDER
+            .lock()
+            .map_err(|_| PlatformError::new("keyboard hook state is poisoned"))? = Some(sender);
+
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let join = thread::Builder::new()
+            .name("retype-win-hook".into())
+            .spawn(move || unsafe {
+                let hook =
+                    SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), std::ptr::null_mut(), 0);
+                let thread_id = GetCurrentThreadId();
+                if hook.is_null() {
+                    let _ = ready_tx.send(None);
+                    return;
+                }
+                let _ = ready_tx.send(Some(thread_id));
+
+                let mut message: MSG = std::mem::zeroed();
+                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {}
+
+                UnhookWindowsHookEx(hook);
+            })
+            .map_err(|error| PlatformError::new(error.to_string()))?;
+
+        match ready_rx.recv() {
+            Ok(Some(thread_id)) => Ok(Self {
+                receiver,
+                thread_id,
+                join: Some(join),
+            }),
+            _ => Err(PlatformError::new(
+                "cannot install the Windows keyboard hook",
+            )),
+        }
+    }
+
+    /// Block until the next key event.
+    pub fn next_event(&self) -> Result<KeyEvent> {
+        self.receiver
+            .recv()
+            .map_err(|_| PlatformError::new("the keyboard hook stopped"))
+    }
+
+    /// Take a queued event without blocking.
+    pub fn try_next_event(&self) -> Option<KeyEvent> {
+        self.receiver.try_recv().ok()
+    }
+
+    /// Remove the hook and join the message-pump thread.
+    pub fn stop(&mut self) {
+        unsafe {
+            PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
+        }
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+        if let Ok(mut sender) = SENDER.lock() {
+            *sender = None;
+        }
+    }
+}
+
+impl KeyCapture for WindowsKeyCapture {
+    fn next_input(&mut self) -> Result<InputEvent> {
+        self.next_event().map(InputEvent::Key)
+    }
+}
+
+impl Drop for WindowsKeyCapture {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let info = &*(lparam as *const KBDLLHOOKSTRUCT);
+        if info.flags & LLKHF_INJECTED == 0 {
+            let message = wparam as u32;
+            let pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            let released = message == WM_KEYUP || message == WM_SYSKEYUP;
+            if pressed || released {
+                let vk = info.vkCode as u16;
+                update_modifiers(vk, pressed);
+                let event = make_event(vk, info.scanCode, pressed);
+                if let Ok(sender) = SENDER.lock() {
+                    if let Some(sender) = sender.as_ref() {
+                        let _ = sender.send(event);
+                    }
+                }
+            }
+        }
+    }
+    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+fn update_modifiers(vk: u16, pressed: bool) {
+    let bit = if vk == VK_SHIFT {
+        SHIFT
+    } else if vk == VK_CONTROL {
+        CTRL
+    } else if vk == VK_MENU {
+        ALT
+    } else if vk == VK_LWIN || vk == VK_RWIN {
+        META
+    } else {
+        return;
+    };
+    if pressed {
+        MODIFIERS.fetch_or(bit, Ordering::Relaxed);
+    } else {
+        MODIFIERS.fetch_and(!bit, Ordering::Relaxed);
+    }
+}
+
+fn make_event(vk: u16, scan: u32, pressed: bool) -> KeyEvent {
+    let modifiers = MODIFIERS.load(Ordering::Relaxed);
+    let key = special_key(vk).unwrap_or_else(|| {
+        if pressed {
+            char_from_key(vk, scan).map(Key::Char).unwrap_or(Key::Other)
+        } else {
+            Key::Other
+        }
+    });
+    KeyEvent {
+        key,
+        pressed,
+        ctrl: modifiers & CTRL != 0,
+        alt: modifiers & ALT != 0,
+        shift: modifiers & SHIFT != 0,
+        meta: modifiers & META != 0,
+    }
+}
+
+fn special_key(vk: u16) -> Option<Key> {
+    Some(match vk {
+        VK_BACK => Key::Backspace,
+        VK_RETURN => Key::Enter,
+        VK_TAB => Key::Tab,
+        VK_ESCAPE => Key::Escape,
+        VK_SPACE => Key::Space,
+        VK_LEFT => Key::ArrowLeft,
+        VK_RIGHT => Key::ArrowRight,
+        VK_UP => Key::ArrowUp,
+        VK_DOWN => Key::ArrowDown,
+        VK_SHIFT => Key::Modifier(Modifier::Shift),
+        VK_CONTROL => Key::Modifier(Modifier::Ctrl),
+        VK_MENU => Key::Modifier(Modifier::Alt),
+        VK_LWIN | VK_RWIN => Key::Modifier(Modifier::Meta),
+        _ => return None,
+    })
+}
+
+fn char_from_key(vk: u16, scan: u32) -> Option<char> {
+    unsafe {
+        let mut state = [0u8; 256];
+        if GetKeyboardState(state.as_mut_ptr()) == 0 {
+            return None;
+        }
+        let hwnd = GetForegroundWindow();
+        let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        let layout = GetKeyboardLayout(thread);
+        let mut buffer = [0u16; 8];
+        let count = ToUnicodeEx(
+            vk as u32,
+            scan,
+            state.as_ptr(),
+            buffer.as_mut_ptr(),
+            buffer.len() as i32,
+            0x4,
+            layout,
+        );
+        if count > 0 {
+            char::from_u32(buffer[0] as u32)
+        } else {
+            None
+        }
+    }
+}

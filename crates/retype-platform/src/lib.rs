@@ -95,6 +95,19 @@ pub struct AppContext {
     pub window_title: Option<String>,
 }
 
+/// A platform-neutral input event delivered by a backend.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InputEvent {
+    Key(KeyEvent),
+    Hotkey(String),
+    IndicatorClicked,
+}
+
+/// Capture input events from the OS.
+pub trait KeyCapture {
+    fn next_input(&mut self) -> Result<InputEvent>;
+}
+
 /// Read and change the OS keyboard layout.
 pub trait LayoutController {
     fn layouts(&self) -> Result<Vec<LayoutInfo>>;

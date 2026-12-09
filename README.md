@@ -5,8 +5,9 @@ inspired by Punto Switcher. It notices that a word was typed in the wrong
 layout and fixes it.
 
 **Status:** M0 core complete; M1 Linux/X11 MVP complete. M2 Windows has a
-first compile-checked slice: layout control, foreground app identity, Unicode
-injection, Backspace, and password-style detection. The Linux daemon loop
+compile-checked backend: low-level keyboard capture, layout control,
+foreground app identity, Unicode injection, Backspace, and password-style
+detection. The Linux daemon loop
 (capture → detect → safe replacement → injected-event suppression) works,
 with exclusions, global hotkeys, tray, floating indicator, XDG autostart,
 settings persistence, AT-SPI secure-input detection, and Wayland detection.

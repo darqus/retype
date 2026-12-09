@@ -765,6 +765,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "retype-app-macos"
+version = "0.1.0"
+dependencies = [
+ "retype-agent",
+ "retype-macos",
+ "retype-platform",
+]
+
+[[package]]
 name = "retype-app-windows"
 version = "0.1.0"
 dependencies = [
@@ -784,6 +793,13 @@ dependencies = [
  "retype-core",
  "retype-platform",
  "x11rb",
+]
+
+[[package]]
+name = "retype-macos"
+version = "0.1.0"
+dependencies = [
+ "retype-platform",
 ]
 
 [[package]]

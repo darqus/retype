@@ -4,14 +4,22 @@ A fast, privacy-first keyboard layout switcher for Windows, macOS, and Linux,
 inspired by Punto Switcher. It notices that a word was typed in the wrong
 layout and fixes it.
 
-**Status:** M0 core complete; M1 Linux/X11 MVP complete. M2 Windows has a
-compile-checked backend: low-level keyboard capture, layout control,
-foreground app identity, Unicode injection, Backspace, and password-style
-detection. The Linux daemon loop
-(capture → detect → safe replacement → injected-event suppression) works,
-with exclusions, global hotkeys, tray, floating indicator, XDG autostart,
-settings persistence, AT-SPI secure-input detection, and Wayland detection.
-Next: Windows keyboard hook and tray, then M3 macOS.
+**Status:** the shared core is complete and all three platform backends
+type-check for their targets.
+
+- **Linux/X11:** working daemon (capture → detect → safe replacement →
+  injected-event suppression), exclusions, hotkeys, tray, floating indicator,
+  autostart, settings, AT-SPI secure input, Wayland detection.
+- **Windows:** keyboard hook, layout control, foreground identity, Unicode
+  injection, Backspace, password-style detection, and a shared-Agent shell.
+  Checked with `x86_64-pc-windows-gnu`.
+- **macOS:** CGEventTap capture, TIS layout control, CGEvent injection, AX
+  foreground context, secure-input detection, and a shared-Agent shell.
+  Checked with `aarch64-apple-darwin`.
+
+Windows and macOS runtime behavior has not been tested yet. Remaining work:
+platform UI (tray/menu bar), permission guidance, hotkeys and settings on
+Windows/macOS, and runtime test matrices.
 
 ## Build and test
 
@@ -73,7 +81,9 @@ crates/
 ├── retype-linux        # X11 backend, Wayland detection
 ├── retype-windows      # Windows backend (hook, layout, injection)
 ├── retype-app          # Linux desktop agent, tray, settings
-└── retype-app-windows  # thin Windows agent shell
+├── retype-app-windows  # thin Windows agent shell
+├── retype-macos        # macOS backend (event tap, TIS, CGEvent, AX)
+└── retype-app-macos    # thin macOS agent shell
 ```
 
 The decision loop is shared: both the Linux daemon and the Windows shell drive

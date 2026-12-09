@@ -91,13 +91,25 @@
 
 ## M3 - macOS agent
 
-- [ ] 3.1 Implement the event tap for capture and injection.
+- [x] 3.1 Implement the event tap for capture and injection.
 - [ ] 3.2 Implement Accessibility permission checks and guidance.
 - [ ] 3.3 Implement Input Monitoring checks.
-- [ ] 3.4 Implement layout get/set and focused-field inspection.
-- [ ] 3.5 Implement secure-input detection.
+- [x] 3.4 Implement layout get/set and focused-field inspection.
+- [x] 3.5 Implement secure-input detection.
 - [ ] 3.6 Implement the menu bar indicator, hotkeys, settings, and login item.
 - [ ] 3.7 Add macOS CI and manual test notes.
+
+### M3 progress notes
+
+- `retype-macos` implements TIS layout enumeration/switch, CGEvent Unicode
+  injection and Backspace, AX foreground application/title/PID context,
+  `IsSecureEventInputEnabled`, and a CGEventTap capture thread.
+- `retype-app-macos` drives the same shared `Agent` and
+  `ReplacementExecutor` as Linux and Windows.
+- Verified with
+  `cargo check -p retype-app-macos --target aarch64-apple-darwin`.
+- Not implemented: permission guidance, menu bar item, hotkeys, settings,
+  login item, and runtime testing on macOS.
 
 ## M4 - Hardening
 

@@ -83,6 +83,11 @@
   implemented by both the X11 and Windows capture paths.
 - Not implemented: UI Automation editability checks, elevated-target
   detection, tray/hotkeys/settings on Windows, and Windows CI.
+- The shared `Agent` state machine now lives in `retype-agent` and is used by
+  both the Linux daemon and `retype-app-windows`.
+- `retype-app-windows` wires `WindowsKeyCapture` + `WindowsPlatform` +
+  `Agent` + `ReplacementExecutor`, and is compile-checked with
+  `cargo check -p retype-app-windows --target x86_64-pc-windows-gnu`.
 
 ## M3 - macOS agent
 

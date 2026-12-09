@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/retype-agent",
     "crates/retype-app",
+    "crates/retype-app-windows",
     "crates/retype-core",
     "crates/retype-linux",
     "crates/retype-platform",

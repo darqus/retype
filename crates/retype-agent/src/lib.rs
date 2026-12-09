@@ -4,10 +4,12 @@
 //! primitives; the agent composes them into a safe replacement transaction,
 //! application exclusions, and a guard against its own injected events.
 
+pub mod agent;
 pub mod exclusion;
 pub mod replacement;
 pub mod synthetic;
 
+pub use agent::{Agent, AgentAction};
 pub use exclusion::{ExclusionEntry, ExclusionKind, ExclusionSet};
 pub use replacement::{
     ReplacementConfig, ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SkipReason,

@@ -1,0 +1,16 @@
+[package]
+name = "retype-app-windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Windows agent shell for Retype"
+
+[[bin]]
+name = "retype-win"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+retype-agent = { path = "../retype-agent" }
+retype-platform = { path = "../retype-platform" }
+retype-windows = { path = "../retype-windows" }

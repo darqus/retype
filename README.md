@@ -67,14 +67,17 @@ comparing.
 
 ```
 crates/
-├── retype-core      # pure logic, no OS dependencies
-├── retype-platform  # platform traits and shared types
-├── retype-linux     # X11 first, Wayland detection
-├── retype-windows
-├── retype-macos
-├── retype-app       # desktop agent, tray, settings
-└── retype-cli       # diagnostics and conversion CLI
+├── retype-core         # pure logic, no OS dependencies
+├── retype-agent        # shared decisions: Agent, replacement, exclusions
+├── retype-platform     # platform traits and shared types
+├── retype-linux        # X11 backend, Wayland detection
+├── retype-windows      # Windows backend (hook, layout, injection)
+├── retype-app          # Linux desktop agent, tray, settings
+└── retype-app-windows  # thin Windows agent shell
 ```
+
+The decision loop is shared: both the Linux daemon and the Windows shell drive
+`retype_agent::Agent`. Platform crates only provide OS primitives.
 
 ## Working with the specs
 

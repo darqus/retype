@@ -18,10 +18,9 @@ use std::time::{Duration, Instant};
 
 use config::Config;
 use retype_agent::{
-    ExclusionSet, KeySignature, ReplacementConfig, ReplacementExecutor, ReplacementOutcome,
-    ReplacementRequest, SyntheticGuard,
+    Agent, AgentAction, ExclusionSet, KeySignature, ReplacementConfig, ReplacementExecutor,
+    ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
-use retype_core::prelude::*;
 use retype_linux::session::SessionInfo;
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
@@ -281,8 +280,8 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
 fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
-    let mut auto_switch = config.auto_switch;
-    let auto_switch_state = Arc::new(AtomicBool::new(auto_switch));
+    let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+    let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state)) {
         eprintln!("retype: tray unavailable: {error}");
     }
@@ -303,56 +302,61 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             eprintln!("retype: hotkey `{id}` is unavailable: {error}");
         }
     }
-    if let Err(error) = platform.show_indicator(auto_switch) {
+    if let Err(error) = platform.show_indicator(agent.auto_switch()) {
         eprintln!("retype: indicator unavailable: {error}");
     }
 
-    let mut engine = Engine::default_ru_en();
     if let Some(language) = language_for_group(&platform, platform.active_group()?) {
-        engine.set_active_layout(language);
+        agent.set_active_layout(&language);
     }
     let secure = secure_input::start_monitor();
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
-    let mut excluded = false;
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     eprintln!(
         "ready; auto-switch: {}; exclusions: {}; press Ctrl+C to stop",
-        if auto_switch { "on" } else { "off" },
+        if agent.auto_switch() { "on" } else { "off" },
         config.exclusions.len()
     );
 
     loop {
-        auto_switch = auto_switch_state.load(Ordering::Relaxed);
+        let shared = auto_switch_state.load(Ordering::Relaxed);
+        if shared != agent.auto_switch() {
+            agent.set_auto_switch(shared);
+        }
+
         let raw = match platform.next_event()? {
             X11Event::Key(raw) => raw,
             X11Event::Hotkey(id) => {
-                handle_hotkey(
-                    &mut platform,
-                    &mut engine,
-                    &mut guard,
-                    &secure,
-                    &mut auto_switch,
-                    &id,
-                );
-                auto_switch_state.store(auto_switch, Ordering::Relaxed);
+                if let AgentAction::Switch {
+                    target_language,
+                    typed,
+                    converted,
+                } = agent.on_hotkey(&id)
+                {
+                    apply_switch(
+                        &mut platform,
+                        &mut guard,
+                        &secure,
+                        target_language,
+                        typed,
+                        converted,
+                    );
+                }
+                auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
+                let _ = platform.update_indicator(agent.auto_switch());
                 continue;
             }
             X11Event::IndicatorClicked => {
-                handle_indicator_click(&mut platform, &mut engine, auto_switch);
+                let auto = agent.auto_switch();
+                handle_indicator_click(&mut platform, &mut agent, auto);
                 continue;
             }
         };
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {
             last_context_check = Instant::now();
-            match platform.foreground() {
-                Ok(app) => {
-                    excluded = exclusions.is_excluded(&app);
-                    if excluded {
-                        engine.reset();
-                    }
-                }
-                Err(_) => excluded = false,
+            if let Ok(app) = platform.foreground() {
+                agent.set_context(&app);
             }
         }
 
@@ -364,106 +368,33 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         }
 
         let event = platform.translate(raw);
-        if excluded {
-            continue;
-        }
-        if secure.get() {
-            engine.reset();
-            continue;
-        }
-        if !event.pressed {
-            continue;
-        }
-        if event.ctrl || event.alt || event.meta {
-            // The reserved Ctrl+Alt+Super chords are hotkeys; their raw
-            // events must not invalidate the undo state.
-            if !(event.ctrl && event.alt && event.meta) {
-                engine.reset();
-            }
-            continue;
-        }
-        if !auto_switch {
-            engine.reset();
-            continue;
+        agent.set_secure(secure.get());
+
+        if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
+            let auto = agent.auto_switch();
+            sync_layout(&mut platform, &mut agent, auto);
         }
 
-        let action = match event.key {
-            Key::Char(c) => engine.on_char(c),
-            Key::Backspace => {
-                engine.on_backspace();
-                EngineAction::None
-            }
-            Key::Space => {
-                sync_layout(&mut platform, &mut engine, auto_switch);
-                engine.on_char(' ')
-            }
-            Key::Enter => {
-                sync_layout(&mut platform, &mut engine, auto_switch);
-                engine.on_char('\n')
-            }
-            Key::Tab => {
-                sync_layout(&mut platform, &mut engine, auto_switch);
-                engine.on_char('\t')
-            }
-            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
-                engine.reset();
-                EngineAction::None
-            }
-            _ => EngineAction::None,
-        };
-
-        if let EngineAction::Switch {
-            target_layout,
+        if let AgentAction::Switch {
+            target_language,
             typed,
             converted,
-        } = action
+        } = agent.on_key(event)
         {
             apply_switch(
                 &mut platform,
                 &mut guard,
                 &secure,
-                target_layout,
+                target_language,
                 typed,
                 converted,
             );
-            let _ = platform.update_indicator(auto_switch);
+            let _ = platform.update_indicator(agent.auto_switch());
         }
     }
 }
 
-fn handle_hotkey(
-    platform: &mut X11Platform,
-    engine: &mut Engine,
-    guard: &mut SyntheticGuard,
-    secure: &secure_input::SharedSecureInput,
-    auto_switch: &mut bool,
-    id: &str,
-) {
-    match id {
-        "toggle-auto-switch" => {
-            *auto_switch = !*auto_switch;
-            engine.reset();
-            eprintln!(
-                "retype: auto-switch {}",
-                if *auto_switch { "on" } else { "off" }
-            );
-        }
-        "undo-conversion" => {
-            if let EngineAction::Switch {
-                target_layout,
-                typed,
-                converted,
-            } = engine.undo()
-            {
-                apply_switch(platform, guard, secure, target_layout, typed, converted);
-            }
-        }
-        _ => {}
-    }
-    let _ = platform.update_indicator(*auto_switch);
-}
-
-fn handle_indicator_click(platform: &mut X11Platform, engine: &mut Engine, auto_switch: bool) {
+fn handle_indicator_click(platform: &mut X11Platform, agent: &mut Agent, auto_switch: bool) {
     let Ok(group) = platform.active_group() else {
         return;
     };
@@ -474,16 +405,16 @@ fn handle_indicator_click(platform: &mut X11Platform, engine: &mut Engine, auto_
     let next = (group + 1) % count;
     if platform.set_group(next).is_ok() {
         if let Some(language) = language_for_group(platform, next) {
-            engine.update_active_layout(language);
+            agent.set_active_layout(&language);
         }
         let _ = platform.update_indicator(auto_switch);
     }
 }
 
-fn sync_layout(platform: &mut X11Platform, engine: &mut Engine, auto_switch: bool) {
+fn sync_layout(platform: &mut X11Platform, agent: &mut Agent, auto_switch: bool) {
     if let Ok(group) = platform.refresh_group() {
         if let Some(language) = language_for_group(platform, group) {
-            engine.update_active_layout(language);
+            agent.set_active_layout(&language);
         }
         let _ = platform.update_indicator(auto_switch);
     }

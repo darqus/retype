@@ -7,5 +7,6 @@ license.workspace = true
 description = "Platform-independent agent logic for Retype"
 
 [dependencies]
+retype-core = { path = "../retype-core" }
 retype-platform = { path = "../retype-platform" }
 unicode-segmentation = "1"

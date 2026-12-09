@@ -75,32 +75,87 @@ impl Config {
             let Some((key, value)) = line.split_once('=') else {
                 return Err(ConfigError::at(line_no, "expected `key = value`"));
             };
-            let key = key.trim();
-            let value = value.trim();
-            match key {
-                "auto-switch" => config.auto_switch = parse_bool(line_no, value)?,
-                "hard-exclusions" => config.hard_exclusions = parse_bool(line_no, value)?,
-                "exclude-exe" => {
-                    config
-                        .exclusions
-                        .push(entry(line_no, value, ExclusionKind::Executable)?)
-                }
-                "exclude-title" => {
-                    config
-                        .exclusions
-                        .push(entry(line_no, value, ExclusionKind::Title)?)
-                }
-                "exclude-folder" => {
-                    config
-                        .exclusions
-                        .push(entry(line_no, value, ExclusionKind::Folder)?)
-                }
-                other => {
-                    return Err(ConfigError::at(line_no, format!("unknown key `{other}`")));
-                }
-            }
+            config.apply(line_no, key.trim(), value.trim())?;
         }
         Ok(config)
+    }
+
+    /// Apply one `key = value` setting.
+    pub fn set(&mut self, key: &str, value: &str) -> Result<(), ConfigError> {
+        self.apply(0, key.trim(), value.trim())
+    }
+
+    fn apply(&mut self, line: usize, key: &str, value: &str) -> Result<(), ConfigError> {
+        match key {
+            "auto-switch" => self.auto_switch = parse_bool(line, value)?,
+            "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
+            "exclude-exe" => self
+                .exclusions
+                .push(entry(line, value, ExclusionKind::Executable)?),
+            "exclude-title" => self
+                .exclusions
+                .push(entry(line, value, ExclusionKind::Title)?),
+            "exclude-folder" => self
+                .exclusions
+                .push(entry(line, value, ExclusionKind::Folder)?),
+            other => {
+                return Err(ConfigError::at(line, format!("unknown key `{other}`")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Value of a scalar setting, if known.
+    pub fn get(&self, key: &str) -> Option<String> {
+        match key {
+            "auto-switch" => Some(self.auto_switch.to_string()),
+            "hard-exclusions" => Some(self.hard_exclusions.to_string()),
+            _ => None,
+        }
+    }
+
+    /// Serialize to the configuration format.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("auto-switch = {}\n", self.auto_switch));
+        out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
+        for exclusion in &self.exclusions {
+            let key = match exclusion.kind {
+                ExclusionKind::Executable => "exclude-exe",
+                ExclusionKind::Title => "exclude-title",
+                ExclusionKind::Folder => "exclude-folder",
+            };
+            out.push_str(&format!("{key} = {}\n", exclusion.pattern));
+        }
+        out
+    }
+
+    /// Save to `path` or to the platform default. The write is atomic.
+    pub fn save(&self, path: Option<&Path>) -> Result<PathBuf, ConfigError> {
+        let path = match path {
+            Some(path) => path.to_path_buf(),
+            None => default_path().ok_or_else(|| ConfigError::io("no configuration directory"))?,
+        };
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| ConfigError::io(format!("{}: {error}", parent.display())))?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            }
+        }
+        let temporary = path.with_extension("conf.tmp");
+        fs::write(&temporary, self.to_text())
+            .map_err(|error| ConfigError::io(format!("{}: {error}", temporary.display())))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600));
+        }
+        fs::rename(&temporary, &path)
+            .map_err(|error| ConfigError::io(format!("{}: {error}", path.display())))?;
+        Ok(path)
     }
 
     /// Load from `path`, or from the default location. A missing file is not
@@ -312,5 +367,48 @@ exclude-folder = /opt/games
         assert_eq!(linux_path(None, None), None);
         assert_eq!(macos_path(None), None);
         assert_eq!(windows_path(None), None);
+    }
+
+    #[test]
+    fn set_updates_scalars_and_appends_exclusions() {
+        let mut config = Config::default();
+        config.set("auto-switch", "false").unwrap();
+        config.set("exclude-exe", "keeper").unwrap();
+        assert!(!config.auto_switch);
+        assert_eq!(config.exclusions.len(), 1);
+        assert_eq!(config.get("auto-switch").as_deref(), Some("false"));
+        assert_eq!(config.get("exclude-exe"), None);
+    }
+
+    #[test]
+    fn set_rejects_bad_values_without_changing_state() {
+        let mut config = Config::default();
+        assert!(config.set("auto-switch", "maybe").is_err());
+        assert!(config.auto_switch);
+        assert!(config.set("exclude-exe", "").is_err());
+        assert!(config.exclusions.is_empty());
+        assert!(config.set("nope", "1").is_err());
+    }
+
+    #[test]
+    fn text_round_trips() {
+        let mut config = Config::default();
+        config.set("hard-exclusions", "true").unwrap();
+        config.set("exclude-title", "Банк").unwrap();
+        config.set("exclude-folder", "/opt/games").unwrap();
+        assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
+    }
+
+    #[test]
+    fn save_and_load_round_trip() {
+        let path = std::env::temp_dir().join(format!("retype-save-{}.conf", std::process::id()));
+        let _ = fs::remove_file(&path);
+        let mut config = Config::default();
+        config.set("auto-switch", "false").unwrap();
+        config.set("exclude-exe", "keeper").unwrap();
+        assert_eq!(config.save(Some(&path)).unwrap(), path);
+        assert_eq!(Config::load(Some(&path)).unwrap(), config);
+        assert!(!path.with_extension("conf.tmp").exists());
+        let _ = fs::remove_file(&path);
     }
 }

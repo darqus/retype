@@ -33,6 +33,7 @@ enum Command {
     Diagnose,
     Convert,
     Detect,
+    Config,
     AutostartEnable,
     AutostartDisable,
     AutostartStatus,
@@ -67,6 +68,7 @@ fn main() -> ExitCode {
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
         Command::Convert => run_text_command(true, &cli.positionals),
         Command::Detect => run_text_command(false, &cli.positionals),
+        Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -128,6 +130,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "run" => cli.command = Command::Run,
             "convert" => cli.command = Command::Convert,
             "detect" => cli.command = Command::Detect,
+            "config" => cli.command = Command::Config,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
             "--autostart-disable" | "autostart-disable" => cli.command = Command::AutostartDisable,
@@ -141,7 +144,12 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                     .ok_or_else(|| "`--config` needs a path".to_string())?;
                 cli.config_path = Some(PathBuf::from(path));
             }
-            other if matches!(cli.command, Command::Convert | Command::Detect) => {
+            other
+                if matches!(
+                    cli.command,
+                    Command::Convert | Command::Detect | Command::Config
+                ) =>
+            {
                 cli.positionals.push(other.to_string());
             }
             other => return Err(format!("unknown argument `{other}`")),
@@ -167,6 +175,10 @@ USAGE:
                                   convert text between layouts
     retype detect <en|ru> <text>
                                   decide whether text should switch
+    retype config list
+    retype config get <key>
+    retype config set <key> <value>
+                                  read or change settings
     retype --version              print the version
     retype --help                 print this help
 
@@ -208,6 +220,62 @@ fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
         }
         Err(error) => {
             eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            print!("{}", config.to_text());
+            ExitCode::SUCCESS
+        }
+        Some("get") => {
+            let Some(key) = args.get(1) else {
+                eprintln!("retype: `config get` needs a key");
+                return ExitCode::FAILURE;
+            };
+            match config.get(key) {
+                Some(value) => {
+                    println!("{value}");
+                    ExitCode::SUCCESS
+                }
+                None => {
+                    eprintln!("retype: `{key}` is not a scalar setting; use `config list`");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("set") => {
+            let (Some(key), Some(value)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `config set` needs a key and a value");
+                return ExitCode::FAILURE;
+            };
+            if let Err(error) = config.set(key, value) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            match config.save(path) {
+                Ok(saved) => {
+                    println!("saved: {}", saved.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown config command `{other}`");
             ExitCode::FAILURE
         }
     }

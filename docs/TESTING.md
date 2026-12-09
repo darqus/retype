@@ -86,6 +86,9 @@ Build `retype-mac`, then:
 - X11: the daemon is the reference implementation.
 - Wayland: `retype --diagnose` must report limited input, and the daemon must
   warn. XWayland covers X11 clients only.
+- `retype input-access status` explains whether input devices and uinput are
+  accessible. `retype input-access request` asks for them through polkit; this
+  is keylogger-level access and must be an explicit user choice.
 
 ## Reporting
 

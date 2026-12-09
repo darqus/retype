@@ -1,0 +1,276 @@
+//! Explicit input-access management for Wayland.
+//!
+//! Wayland does not allow global key capture. Retype can only work there if
+//! the user explicitly grants access to the input devices and `/dev/uinput`.
+//! This module reports that state and installs a scoped udev rule through
+//! polkit.
+
+use std::fmt;
+use std::fs::{self, OpenOptions};
+use std::io;
+use std::path::Path;
+use std::process::Command;
+
+/// Where the udev rule is installed.
+pub const RULE_PATH: &str = "/etc/udev/rules.d/99-retype-input.rules";
+
+/// The rule installed by `retype input-access request`.
+///
+/// It grants the active seat user access to input devices and uinput. That is
+/// effectively keylogger-level access, which is why it is never installed
+/// silently.
+pub const RULE: &str = "\
+# Retype: allow the active seat user to read input devices and write uinput.
+# Installed by `retype input-access request`. Remove this file to revoke.
+KERNEL==\"uinput\", SUBSYSTEM==\"misc\", MODE=\"0660\", TAG+=\"uaccess\"
+SUBSYSTEM==\"input\", KERNEL==\"event*\", TAG+=\"uaccess\"
+";
+
+/// Access state of one device class.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceAccess {
+    Ok,
+    Missing,
+    PermissionDenied,
+    Error(String),
+}
+
+impl DeviceAccess {
+    pub fn is_ok(&self) -> bool {
+        matches!(self, DeviceAccess::Ok)
+    }
+}
+
+impl fmt::Display for DeviceAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            DeviceAccess::Ok => f.write_str("ok"),
+            DeviceAccess::Missing => f.write_str("missing"),
+            DeviceAccess::PermissionDenied => f.write_str("permission denied"),
+            DeviceAccess::Error(error) => write!(f, "error: {error}"),
+        }
+    }
+}
+
+/// Combined input-access state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InputAccessStatus {
+    pub input_devices: DeviceAccess,
+    pub uinput: DeviceAccess,
+}
+
+impl InputAccessStatus {
+    pub fn detect() -> Self {
+        Self {
+            input_devices: detect_input_devices(),
+            uinput: detect_uinput(),
+        }
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.input_devices.is_ok() && self.uinput.is_ok()
+    }
+
+    /// Human-readable explanation suitable for `--diagnose` and errors.
+    pub fn summary(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("input devices: {}\n", self.input_devices));
+        out.push_str(&format!("uinput: {}\n", self.uinput));
+        out.push_str(&format!(
+            "wayland input access: {}\n",
+            if self.is_ready() {
+                "available"
+            } else {
+                "unavailable"
+            }
+        ));
+        if !self.is_ready() {
+            out.push_str(
+                "Without this access Retype cannot capture keys or inject text on \
+                 Wayland. X11/XWayland clients still work through the X11 backend.\n\
+                 Run `retype input-access request` to grant access (polkit prompt).\n",
+            );
+        }
+        out
+    }
+}
+
+/// Detect whether any `/dev/input/event*` node is readable.
+pub fn detect_input_devices() -> DeviceAccess {
+    let dir = Path::new("/dev/input");
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return DeviceAccess::Missing,
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            return DeviceAccess::PermissionDenied
+        }
+        Err(error) => return DeviceAccess::Error(error.to_string()),
+    };
+
+    let mut found = false;
+    let mut denied = false;
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with("event") {
+            continue;
+        }
+        found = true;
+        match OpenOptions::new().read(true).open(entry.path()) {
+            Ok(_) => return DeviceAccess::Ok,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => denied = true,
+            Err(_) => {}
+        }
+    }
+    if denied {
+        DeviceAccess::PermissionDenied
+    } else if found {
+        DeviceAccess::Error("no readable input device".into())
+    } else {
+        DeviceAccess::Missing
+    }
+}
+
+/// Detect whether `/dev/uinput` is writable.
+pub fn detect_uinput() -> DeviceAccess {
+    let path = Path::new("/dev/uinput");
+    if !path.exists() {
+        return DeviceAccess::Missing;
+    }
+    match OpenOptions::new().write(true).open(path) {
+        Ok(_) => DeviceAccess::Ok,
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            DeviceAccess::PermissionDenied
+        }
+        Err(error) => DeviceAccess::Error(error.to_string()),
+    }
+}
+
+/// An error while requesting privileges.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AccessError {
+    pub message: String,
+}
+
+impl AccessError {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for AccessError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for AccessError {}
+
+/// Install the udev rule through a polkit prompt.
+///
+/// This changes the system: the user must approve the polkit dialog. Remove
+/// `/etc/udev/rules.d/99-retype-input.rules` to revoke access.
+pub fn request() -> Result<(), AccessError> {
+    let temporary = std::env::temp_dir().join("99-retype-input.rules");
+    fs::write(&temporary, RULE).map_err(|error| AccessError::new(error.to_string()))?;
+    let script = install_script(&temporary, Path::new(RULE_PATH));
+    let status = Command::new("pkexec")
+        .args(["sh", "-c", &script])
+        .status()
+        .map_err(|error| {
+            AccessError::new(format!(
+                "cannot run pkexec: {error}. Install the rule manually:\n{script}"
+            ))
+        })?;
+    let _ = fs::remove_file(&temporary);
+    if !status.success() {
+        return Err(AccessError::new(format!(
+            "privilege request failed ({status})"
+        )));
+    }
+    Ok(())
+}
+
+fn install_script(source: &Path, target: &Path) -> String {
+    format!(
+        "install -m 0644 {} {} && udevadm control --reload-rules && udevadm trigger",
+        shell_quote(source),
+        shell_quote(target)
+    )
+}
+
+fn shell_quote(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_grants_uaccess_for_input_and_uinput() {
+        assert!(RULE.contains("KERNEL==\"uinput\""));
+        assert!(RULE.contains("KERNEL==\"event*\""));
+        assert_eq!(RULE.matches("TAG+=\"uaccess\"").count(), 2);
+    }
+
+    #[test]
+    fn install_script_quotes_paths() {
+        let script = install_script(
+            Path::new("/tmp/a b.rules"),
+            Path::new("/etc/udev/rules.d/99-retype-input.rules"),
+        );
+        assert!(script.contains("'/tmp/a b.rules'"));
+        assert!(script.contains("'/etc/udev/rules.d/99-retype-input.rules'"));
+        assert!(script.contains("udevadm control --reload-rules"));
+        assert!(script.contains("udevadm trigger"));
+    }
+
+    #[test]
+    fn shell_quote_escapes_single_quotes() {
+        assert_eq!(shell_quote(Path::new("a'b")), "'a'\\''b'");
+    }
+
+    #[test]
+    fn summary_explains_unavailable_access() {
+        let status = InputAccessStatus {
+            input_devices: DeviceAccess::PermissionDenied,
+            uinput: DeviceAccess::PermissionDenied,
+        };
+        assert!(!status.is_ready());
+        let summary = status.summary();
+        assert!(summary.contains("unavailable"));
+        assert!(summary.contains("input-access request"));
+        assert!(summary.contains("X11/XWayland"));
+    }
+
+    #[test]
+    fn summary_reports_ready_access() {
+        let status = InputAccessStatus {
+            input_devices: DeviceAccess::Ok,
+            uinput: DeviceAccess::Ok,
+        };
+        assert!(status.is_ready());
+        assert!(status.summary().contains("available"));
+    }
+
+    #[test]
+    fn detection_does_not_panic() {
+        let status = InputAccessStatus::detect();
+        let _ = status.summary();
+    }
+
+    #[test]
+    fn device_access_display() {
+        assert_eq!(DeviceAccess::Ok.to_string(), "ok");
+        assert_eq!(DeviceAccess::Missing.to_string(), "missing");
+        assert_eq!(
+            DeviceAccess::PermissionDenied.to_string(),
+            "permission denied"
+        );
+        assert!(DeviceAccess::Error("boom".into())
+            .to_string()
+            .contains("boom"));
+    }
+}

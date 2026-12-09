@@ -64,7 +64,8 @@ comparing.
   session and says so. With XWayland it can still see X11 clients, but not
   native Wayland applications.
 - A privileged `evdev`/`uinput` backend and compositor portal shortcuts are
-  planned, not part of the MVP.
+  planned, not part of the MVP. Explicit input access can be inspected or
+  requested with `retype input-access status|rules|request`.
 
 ## Platform plan
 

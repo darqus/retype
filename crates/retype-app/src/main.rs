@@ -3,6 +3,7 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
+mod input_access;
 mod secure_input;
 mod tray;
 
@@ -33,6 +34,7 @@ enum Command {
     Convert,
     Detect,
     Config,
+    InputAccess,
     AutostartEnable,
     AutostartDisable,
     AutostartStatus,
@@ -68,6 +70,7 @@ fn main() -> ExitCode {
         Command::Convert => run_text_command(true, &cli.positionals),
         Command::Detect => run_text_command(false, &cli.positionals),
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
+        Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -130,6 +133,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "convert" => cli.command = Command::Convert,
             "detect" => cli.command = Command::Detect,
             "config" => cli.command = Command::Config,
+            "input-access" => cli.command = Command::InputAccess,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
             "--autostart-disable" | "autostart-disable" => cli.command = Command::AutostartDisable,
@@ -146,7 +150,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             other
                 if matches!(
                     cli.command,
-                    Command::Convert | Command::Detect | Command::Config
+                    Command::Convert | Command::Detect | Command::Config | Command::InputAccess
                 ) =>
             {
                 cli.positionals.push(other.to_string());
@@ -178,6 +182,10 @@ USAGE:
     retype config get <key>
     retype config set <key> <value>
                                   read or change settings
+    retype input-access status
+    retype input-access rules
+    retype input-access request [--yes]
+                                  inspect or request Wayland input access
     retype --version              print the version
     retype --help                 print this help
 
@@ -280,6 +288,54 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
     }
 }
 
+fn run_input_access_command(args: &[String]) -> ExitCode {
+    match args.first().map(String::as_str) {
+        Some("status") | None => {
+            print!("{}", input_access::InputAccessStatus::detect().summary());
+            ExitCode::SUCCESS
+        }
+        Some("rules") => {
+            print!("{}", input_access::RULE);
+            ExitCode::SUCCESS
+        }
+        Some("request") => {
+            let confirmed = args.iter().any(|arg| arg == "--yes" || arg == "yes");
+            if !confirmed {
+                println!(
+                    "This will install {} and grant your user access to keyboard \
+                     input and /dev/uinput.\nThis is equivalent to keylogger-level access. \
+                     Remove the file to revoke.\nContinue? [y/N]",
+                    input_access::RULE_PATH
+                );
+                let mut answer = String::new();
+                if std::io::stdin().read_line(&mut answer).is_err() {
+                    eprintln!("retype: cannot read the confirmation");
+                    return ExitCode::FAILURE;
+                }
+                if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+                    println!("cancelled");
+                    return ExitCode::SUCCESS;
+                }
+            }
+            match input_access::request() {
+                Ok(()) => {
+                    println!("installed: {}", input_access::RULE_PATH);
+                    println!("A re-login may be required for the ACL to apply.");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown input-access command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
     let session = SessionInfo::detect();
     println!("retype {VERSION}");
@@ -294,6 +350,7 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
             "limited"
         }
     );
+    print!("{}", input_access::InputAccessStatus::detect().summary());
 
     println!(
         "autostart: {}",
@@ -358,6 +415,19 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     }
     if !session.supports_global_input() {
         eprintln!("warning: Wayland session; only X11 clients can be handled through XWayland");
+        let access = input_access::InputAccessStatus::detect();
+        if access.is_ready() {
+            eprintln!(
+                "note: input access is granted, but the experimental evdev backend is not implemented yet"
+            );
+        } else {
+            eprintln!(
+                "retype: Wayland input access is not granted; auto-switch for native Wayland apps is unavailable"
+            );
+            eprintln!(
+                "       run `retype input-access request` to grant access explicitly (polkit prompt)"
+            );
+        }
     }
 
     let mut platform = X11Platform::connect()?;

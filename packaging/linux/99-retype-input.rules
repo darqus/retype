@@ -1,0 +1,4 @@
+# Retype: allow the active seat user to read input devices and write uinput.
+# Installed by `retype input-access request`. Remove this file to revoke.
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"

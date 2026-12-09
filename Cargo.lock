@@ -1087,6 +1087,7 @@ name = "retype-config"
 version = "0.1.0"
 dependencies = [
  "retype-agent",
+ "retype-platform",
 ]
 
 [[package]]

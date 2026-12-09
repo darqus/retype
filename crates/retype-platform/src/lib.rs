@@ -95,6 +95,40 @@ pub struct AppContext {
     pub window_title: Option<String>,
 }
 
+/// The chord used to paste staged text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PasteShortcut {
+    #[default]
+    CtrlV,
+    CtrlShiftV,
+    ShiftInsert,
+}
+
+impl PasteShortcut {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PasteShortcut::CtrlV => "ctrl-v",
+            PasteShortcut::CtrlShiftV => "ctrl-shift-v",
+            PasteShortcut::ShiftInsert => "shift-insert",
+        }
+    }
+}
+
+impl std::str::FromStr for PasteShortcut {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value.trim().to_lowercase().as_str() {
+            "ctrl-v" | "ctrl+v" => Ok(PasteShortcut::CtrlV),
+            "ctrl-shift-v" | "ctrl+shift+v" => Ok(PasteShortcut::CtrlShiftV),
+            "shift-insert" | "shift+insert" => Ok(PasteShortcut::ShiftInsert),
+            other => Err(format!(
+                "unknown paste shortcut `{other}`; expected ctrl-v, ctrl-shift-v, or shift-insert"
+            )),
+        }
+    }
+}
+
 /// A platform-neutral input event delivered by a backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
@@ -117,6 +151,14 @@ pub trait LayoutController {
 
 /// Type text into the focused application.
 pub trait TextInjector {
+    /// Prepare text that will be injected next.
+    ///
+    /// Called before any text is deleted, so a failure here leaves the field
+    /// untouched. Backends that inject directly may keep the default no-op.
+    fn prepare_text(&mut self, _text: &str) -> Result<()> {
+        Ok(())
+    }
+
     fn type_text(&mut self, text: &str) -> Result<()>;
     fn send_backspaces(&mut self, count: usize) -> Result<()>;
 }

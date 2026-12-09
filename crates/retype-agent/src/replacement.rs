@@ -33,6 +33,7 @@ pub enum SkipReason {
 pub enum ReplacementOutcome {
     Replaced,
     Skipped(SkipReason),
+    PrepareFailed(PlatformError),
     LayoutReadFailed(PlatformError),
     LayoutSwitchFailed(PlatformError),
     DeleteFailed {
@@ -84,6 +85,10 @@ impl<'a> ReplacementExecutor<'a> {
         let graphemes = request.typed.graphemes(true).count();
         if graphemes > self.config.max_typed_len {
             return ReplacementOutcome::Skipped(SkipReason::TooLong);
+        }
+
+        if let Err(error) = self.target.prepare_text(&request.converted) {
+            return ReplacementOutcome::PrepareFailed(error);
         }
 
         let previous = match self.target.active_layout() {
@@ -145,10 +150,19 @@ mod tests {
         text: String,
         backspaces: usize,
         fail_backspaces: bool,
+        fail_prepare: bool,
         fail_type_calls: usize,
     }
 
     impl TextInjector for TestInjector {
+        fn prepare_text(&mut self, _text: &str) -> Result<()> {
+            if self.fail_prepare {
+                Err(PlatformError::new("no clipboard"))
+            } else {
+                Ok(())
+            }
+        }
+
         fn type_text(&mut self, text: &str) -> Result<()> {
             if self.fail_type_calls > 0 {
                 self.fail_type_calls -= 1;
@@ -200,6 +214,10 @@ mod tests {
     }
 
     impl TextInjector for TestTarget {
+        fn prepare_text(&mut self, text: &str) -> Result<()> {
+            self.injector.prepare_text(text)
+        }
+
         fn type_text(&mut self, text: &str) -> Result<()> {
             self.injector.type_text(text)
         }
@@ -299,6 +317,21 @@ mod tests {
                 layout_restored: true,
             }
         );
+        assert_eq!(target.layout.active, "en");
+    }
+
+    #[test]
+    fn prepare_failure_leaves_text_alone() {
+        let mut target = TestTarget::new();
+        target.injector.fail_prepare = true;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        let outcome = executor.execute(&request("ru", "ghbdtn", "привет"));
+        assert_eq!(
+            outcome,
+            ReplacementOutcome::PrepareFailed(PlatformError::new("no clipboard"))
+        );
+        assert_eq!(target.injector.backspaces, 0);
+        assert!(target.injector.text.is_empty());
         assert_eq!(target.layout.active, "en");
     }
 

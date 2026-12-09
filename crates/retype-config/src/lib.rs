@@ -10,12 +10,14 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use retype_agent::{ExclusionEntry, ExclusionKind};
+use retype_platform::PasteShortcut;
 
 /// Runtime configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub auto_switch: bool,
     pub hard_exclusions: bool,
+    pub paste_shortcut: PasteShortcut,
     pub exclusions: Vec<ExclusionEntry>,
 }
 
@@ -24,6 +26,7 @@ impl Default for Config {
         Self {
             auto_switch: true,
             hard_exclusions: false,
+            paste_shortcut: PasteShortcut::CtrlV,
             exclusions: Vec::new(),
         }
     }
@@ -89,6 +92,11 @@ impl Config {
         match key {
             "auto-switch" => self.auto_switch = parse_bool(line, value)?,
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
+            "paste-shortcut" => {
+                self.paste_shortcut = value
+                    .parse()
+                    .map_err(|error| ConfigError::at(line, error))?;
+            }
             "exclude-exe" => self
                 .exclusions
                 .push(entry(line, value, ExclusionKind::Executable)?),
@@ -110,6 +118,7 @@ impl Config {
         match key {
             "auto-switch" => Some(self.auto_switch.to_string()),
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
+            "paste-shortcut" => Some(self.paste_shortcut.as_str().to_string()),
             _ => None,
         }
     }
@@ -119,6 +128,10 @@ impl Config {
         let mut out = String::new();
         out.push_str(&format!("auto-switch = {}\n", self.auto_switch));
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
+        out.push_str(&format!(
+            "paste-shortcut = {}\n",
+            self.paste_shortcut.as_str()
+        ));
         for exclusion in &self.exclusions {
             let key = match exclusion.kind {
                 ExclusionKind::Executable => "exclude-exe",

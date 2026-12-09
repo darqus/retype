@@ -12,8 +12,8 @@ use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, AttributeSetRef, EventType, InputEvent, KeyCode};
 use retype_platform::{
     AppContext, AppContextProvider, InputEvent as PlatformInputEvent, Key, KeyCapture, KeyEvent,
-    LayoutController, LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider,
-    TextInjector,
+    LayoutController, LayoutInfo, Modifier, PasteShortcut, PlatformError, Result,
+    SecureInputProvider, TextInjector,
 };
 
 use crate::access::InputAccess;
@@ -48,6 +48,9 @@ pub struct WaylandInput {
     modifiers: ModifierState,
     group: usize,
     events_since_group: usize,
+    pending_text: Option<String>,
+    previous_clipboard: Option<String>,
+    paste_shortcut: PasteShortcut,
 }
 
 impl WaylandInput {
@@ -113,6 +116,9 @@ impl WaylandInput {
             modifiers: ModifierState::default(),
             group,
             events_since_group: 0,
+            pending_text: None,
+            previous_clipboard: None,
+            paste_shortcut: PasteShortcut::CtrlV,
         })
     }
 
@@ -187,27 +193,72 @@ impl WaylandInput {
         }
     }
 
-    /// Paste text through the clipboard and a synthetic Ctrl+V.
-    pub fn paste_text(&mut self, text: &str) -> Result<()> {
+    /// Put text into the clipboard and remember the previous contents.
+    ///
+    /// Called before any text is deleted, so a clipboard failure cannot
+    /// destroy the typed word.
+    pub fn stage_text(&mut self, text: &str) -> Result<()> {
         let mut clipboard = arboard::Clipboard::new()
             .map_err(|error| PlatformError::new(format!("clipboard: {error}")))?;
-        let previous = clipboard.get_text().ok();
+        self.previous_clipboard = clipboard.get_text().ok();
         clipboard
             .set_text(text.to_string())
             .map_err(|error| PlatformError::new(format!("clipboard: {error}")))?;
+        self.pending_text = Some(text.to_string());
+        Ok(())
+    }
 
-        self.key(KeyCode::KEY_LEFTCTRL, 1)?;
-        self.key(KeyCode::KEY_V, 1)?;
-        self.key(KeyCode::KEY_V, 0)?;
-        self.key(KeyCode::KEY_LEFTCTRL, 0)?;
+    /// Select the paste chord. Terminals often need `ctrl-shift-v`.
+    pub fn set_paste_shortcut(&mut self, shortcut: PasteShortcut) {
+        self.paste_shortcut = shortcut;
+    }
 
-        if let Some(previous) = previous {
+    /// Paste text through the clipboard and a synthetic paste chord.
+    pub fn paste_text(&mut self, text: &str) -> Result<()> {
+        if self.pending_text.as_deref() != Some(text) {
+            self.stage_text(text)?;
+        }
+
+        // Short delays make the chord reliable in toolkits that process
+        // press/release events asynchronously.
+        match self.paste_shortcut {
+            PasteShortcut::CtrlV => {
+                self.chord(&[KeyCode::KEY_LEFTCTRL], KeyCode::KEY_V)?;
+            }
+            PasteShortcut::CtrlShiftV => {
+                self.chord(
+                    &[KeyCode::KEY_LEFTCTRL, KeyCode::KEY_LEFTSHIFT],
+                    KeyCode::KEY_V,
+                )?;
+            }
+            PasteShortcut::ShiftInsert => {
+                self.chord(&[KeyCode::KEY_LEFTSHIFT], KeyCode::KEY_INSERT)?;
+            }
+        }
+
+        self.pending_text = None;
+        if let Some(previous) = self.previous_clipboard.take() {
             thread::spawn(move || {
-                thread::sleep(Duration::from_millis(300));
+                thread::sleep(Duration::from_millis(1500));
                 if let Ok(mut clipboard) = arboard::Clipboard::new() {
                     let _ = clipboard.set_text(previous);
                 }
             });
+        }
+        Ok(())
+    }
+
+    fn chord(&mut self, modifiers: &[KeyCode], key: KeyCode) -> Result<()> {
+        for modifier in modifiers {
+            self.key(*modifier, 1)?;
+            thread::sleep(Duration::from_millis(5));
+        }
+        self.key(key, 1)?;
+        thread::sleep(Duration::from_millis(10));
+        self.key(key, 0)?;
+        for modifier in modifiers.iter().rev() {
+            thread::sleep(Duration::from_millis(5));
+            self.key(*modifier, 0)?;
         }
         Ok(())
     }
@@ -252,6 +303,10 @@ impl LayoutController for WaylandInput {
 }
 
 impl TextInjector for WaylandInput {
+    fn prepare_text(&mut self, text: &str) -> Result<()> {
+        self.stage_text(text)
+    }
+
     fn type_text(&mut self, text: &str) -> Result<()> {
         self.paste_text(text)
     }
@@ -292,7 +347,9 @@ fn create_virtual_keyboard() -> Result<VirtualDevice> {
     for code in [
         KeyCode::KEY_BACKSPACE,
         KeyCode::KEY_LEFTCTRL,
+        KeyCode::KEY_LEFTSHIFT,
         KeyCode::KEY_V,
+        KeyCode::KEY_INSERT,
     ] {
         keys.insert(code);
     }
@@ -314,6 +371,21 @@ mod tests {
         assert!(!is_keyboard(&keys));
         keys.insert(KeyCode::KEY_ENTER);
         assert!(is_keyboard(&keys));
+    }
+
+    #[test]
+    #[ignore = "requires a graphical clipboard"]
+    fn clipboard_round_trip() {
+        let mut clipboard = arboard::Clipboard::new().unwrap();
+        let previous = clipboard.get_text().ok();
+        clipboard
+            .set_text("retype-clipboard-test".to_string())
+            .unwrap();
+        assert_eq!(clipboard.get_text().unwrap(), "retype-clipboard-test");
+        match previous {
+            Some(previous) => clipboard.set_text(previous).unwrap(),
+            None => clipboard.clear().unwrap(),
+        }
     }
 
     #[test]

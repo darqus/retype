@@ -625,6 +625,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let context_exclusions = exclusions.clone();
     let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
     let mut input = WaylandInput::open()?;
+    input.set_paste_shortcut(config.paste_shortcut);
     let secure = secure_input::start_monitor();
 
     if let Ok(active) = input.active_layout() {

@@ -129,6 +129,74 @@ impl std::str::FromStr for PasteShortcut {
     }
 }
 
+/// How converted text is delivered on a platform without layout control.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InjectionMode {
+    /// Put the text in the clipboard and send a paste chord.
+    #[default]
+    Paste,
+    /// Switch the compositor layout and type the text with uinput.
+    LayoutSwitch,
+}
+
+impl InjectionMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            InjectionMode::Paste => "paste",
+            InjectionMode::LayoutSwitch => "layout-switch",
+        }
+    }
+}
+
+impl std::str::FromStr for InjectionMode {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value.trim().to_lowercase().as_str() {
+            "paste" | "clipboard" => Ok(InjectionMode::Paste),
+            "layout-switch" | "layout" | "switch" => Ok(InjectionMode::LayoutSwitch),
+            other => Err(format!(
+                "unknown injection mode `{other}`; expected paste or layout-switch"
+            )),
+        }
+    }
+}
+
+/// The compositor shortcut used to switch keyboard layouts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LayoutSwitchShortcut {
+    #[default]
+    SuperSpace,
+    AltShift,
+    CtrlAltK,
+}
+
+impl LayoutSwitchShortcut {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LayoutSwitchShortcut::SuperSpace => "super-space",
+            LayoutSwitchShortcut::AltShift => "alt-shift",
+            LayoutSwitchShortcut::CtrlAltK => "ctrl-alt-k",
+        }
+    }
+}
+
+impl std::str::FromStr for LayoutSwitchShortcut {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        match value.trim().to_lowercase().as_str() {
+            "super-space" | "meta-space" | "win-space" => Ok(LayoutSwitchShortcut::SuperSpace),
+            "alt-shift" | "shift-alt" => Ok(LayoutSwitchShortcut::AltShift),
+            "ctrl-alt-k" | "ctrl-alt+k" => Ok(LayoutSwitchShortcut::CtrlAltK),
+            other => Err(format!(
+                "unknown layout switch shortcut `{other}`; \
+                 expected super-space, alt-shift, or ctrl-alt-k"
+            )),
+        }
+    }
+}
+
 /// A platform-neutral input event delivered by a backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {

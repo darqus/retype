@@ -6,14 +6,14 @@
 
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, AttributeSetRef, EventType, InputEvent, KeyCode};
 use retype_platform::{
-    AppContext, AppContextProvider, InputEvent as PlatformInputEvent, Key, KeyCapture, KeyEvent,
-    LayoutController, LayoutInfo, Modifier, PasteShortcut, PlatformError, Result,
-    SecureInputProvider, TextInjector,
+    AppContext, AppContextProvider, InjectionMode, InputEvent as PlatformInputEvent, Key,
+    KeyCapture, KeyEvent, LayoutController, LayoutInfo, LayoutSwitchShortcut, Modifier,
+    PasteShortcut, PlatformError, Result, SecureInputProvider, TextInjector,
 };
 
 use crate::access::InputAccess;
@@ -32,6 +32,13 @@ const KEY_LEFT: u16 = 105;
 const KEY_RIGHT: u16 = 106;
 const KEY_UP: u16 = 103;
 const KEY_DOWN: u16 = 108;
+const KEY_LEFTMETA: u16 = 125;
+const KEY_LEFTALT: u16 = 56;
+const KEY_LEFTSHIFT: u16 = 42;
+const KEY_LEFTCTRL: u16 = 29;
+const KEY_K: u16 = 37;
+const KEY_V: u16 = 47;
+const KEY_INSERT: u16 = 110;
 
 /// A key event as delivered by evdev.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +58,8 @@ pub struct WaylandInput {
     pending_text: Option<String>,
     previous_clipboard: Option<String>,
     paste_shortcut: PasteShortcut,
+    injection: InjectionMode,
+    layout_switch: LayoutSwitchShortcut,
 }
 
 impl WaylandInput {
@@ -109,9 +118,29 @@ impl WaylandInput {
             ));
         }
 
+        let mut virtual_keys: Vec<u16> = keymap
+            .x11()
+            .all_keycodes()
+            .into_iter()
+            .filter_map(|code| code.checked_sub(8))
+            .map(u16::from)
+            .collect();
+        virtual_keys.extend([
+            KEY_BACKSPACE,
+            KEY_LEFTCTRL,
+            KEY_LEFTSHIFT,
+            KEY_LEFTALT,
+            KEY_LEFTMETA,
+            KEY_V,
+            KEY_INSERT,
+            KEY_SPACE,
+            KEY_K,
+        ]);
+        let virtual_keyboard = create_virtual_keyboard(&virtual_keys)?;
+
         Ok(Self {
             receiver,
-            virtual_keyboard: create_virtual_keyboard()?,
+            virtual_keyboard,
             keymap,
             modifiers: ModifierState::default(),
             group,
@@ -119,6 +148,8 @@ impl WaylandInput {
             pending_text: None,
             previous_clipboard: None,
             paste_shortcut: PasteShortcut::CtrlV,
+            injection: InjectionMode::Paste,
+            layout_switch: LayoutSwitchShortcut::SuperSpace,
         })
     }
 
@@ -213,6 +244,16 @@ impl WaylandInput {
         self.paste_shortcut = shortcut;
     }
 
+    /// Select clipboard paste or layout-switch plus direct typing.
+    pub fn set_injection_mode(&mut self, mode: InjectionMode) {
+        self.injection = mode;
+    }
+
+    /// Select the compositor shortcut used in layout-switch mode.
+    pub fn set_layout_switch(&mut self, shortcut: LayoutSwitchShortcut) {
+        self.layout_switch = shortcut;
+    }
+
     /// Paste text through the clipboard and a synthetic paste chord.
     pub fn paste_text(&mut self, text: &str) -> Result<()> {
         if self.pending_text.as_deref() != Some(text) {
@@ -292,23 +333,100 @@ impl LayoutController for WaylandInput {
     }
 
     fn set_layout(&mut self, id: &str) -> Result<()> {
-        // The compositor owns the layout. We paste converted text instead of
-        // changing it, but we still validate the requested id.
-        if self.layouts()?.iter().any(|layout| layout.id == id) {
-            Ok(())
-        } else {
-            Err(PlatformError::new(format!("unknown layout `{id}`")))
+        match self.injection {
+            InjectionMode::Paste => {
+                // The compositor owns the layout. We paste converted text
+                // instead of changing it, but we still validate the id.
+                if self.layouts()?.iter().any(|layout| layout.id == id) {
+                    Ok(())
+                } else {
+                    Err(PlatformError::new(format!("unknown layout `{id}`")))
+                }
+            }
+            InjectionMode::LayoutSwitch => self.switch_to_group(id),
         }
+    }
+}
+
+impl WaylandInput {
+    fn switch_to_group(&mut self, id: &str) -> Result<()> {
+        let target: usize = id
+            .parse()
+            .map_err(|_| PlatformError::new(format!("invalid layout id `{id}`")))?;
+        if self.keymap.group()? == target {
+            return Ok(());
+        }
+        for _ in 0..3 {
+            self.send_layout_shortcut()?;
+            let deadline = Instant::now() + Duration::from_millis(500);
+            while Instant::now() < deadline {
+                if self.keymap.group()? == target {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Err(PlatformError::new(format!(
+            "Wayland input: could not switch to layout group {target}; \
+             check the `layout-switch` setting"
+        )))
+    }
+
+    fn send_layout_shortcut(&mut self) -> Result<()> {
+        match self.layout_switch {
+            LayoutSwitchShortcut::SuperSpace => {
+                self.chord(&[KeyCode(KEY_LEFTMETA)], KeyCode(KEY_SPACE))
+            }
+            LayoutSwitchShortcut::AltShift => {
+                self.modifier_combo(&[KeyCode(KEY_LEFTALT), KeyCode(KEY_LEFTSHIFT)])
+            }
+            LayoutSwitchShortcut::CtrlAltK => self.chord(
+                &[KeyCode(KEY_LEFTCTRL), KeyCode(KEY_LEFTALT)],
+                KeyCode(KEY_K),
+            ),
+        }
+    }
+
+    fn modifier_combo(&mut self, keys: &[KeyCode]) -> Result<()> {
+        for key in keys {
+            self.key(*key, 1)?;
+            thread::sleep(Duration::from_millis(5));
+        }
+        for key in keys.iter().rev() {
+            self.key(*key, 0)?;
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    fn type_direct(&mut self, text: &str) -> Result<()> {
+        for key in self.keymap.plan_text(text)? {
+            if key.shift {
+                self.key(KeyCode(KEY_LEFTSHIFT), 1)?;
+            }
+            self.key(KeyCode(key.keycode), 1)?;
+            self.key(KeyCode(key.keycode), 0)?;
+            if key.shift {
+                self.key(KeyCode(KEY_LEFTSHIFT), 0)?;
+            }
+        }
+        Ok(())
     }
 }
 
 impl TextInjector for WaylandInput {
     fn prepare_text(&mut self, text: &str) -> Result<()> {
-        self.stage_text(text)
+        match self.injection {
+            InjectionMode::Paste => self.stage_text(text),
+            InjectionMode::LayoutSwitch => Ok(()),
+        }
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
-        self.paste_text(text)
+        match self.injection {
+            InjectionMode::Paste => self.paste_text(text),
+            InjectionMode::LayoutSwitch => self.type_direct(text),
+        }
     }
 
     fn send_backspaces(&mut self, count: usize) -> Result<()> {
@@ -342,16 +460,10 @@ pub fn is_keyboard(keys: &AttributeSetRef<KeyCode>) -> bool {
         && keys.contains(KeyCode::KEY_ENTER)
 }
 
-fn create_virtual_keyboard() -> Result<VirtualDevice> {
+fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {
     let mut keys = AttributeSet::<KeyCode>::new();
-    for code in [
-        KeyCode::KEY_BACKSPACE,
-        KeyCode::KEY_LEFTCTRL,
-        KeyCode::KEY_LEFTSHIFT,
-        KeyCode::KEY_V,
-        KeyCode::KEY_INSERT,
-    ] {
-        keys.insert(code);
+    for code in codes {
+        keys.insert(KeyCode(*code));
     }
     VirtualDevice::builder()
         .and_then(|builder| builder.name(VIRTUAL_DEVICE_NAME).with_keys(&keys)?.build())

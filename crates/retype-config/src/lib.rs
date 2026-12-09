@@ -10,7 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use retype_agent::{ExclusionEntry, ExclusionKind};
-use retype_platform::PasteShortcut;
+use retype_platform::{InjectionMode, LayoutSwitchShortcut, PasteShortcut};
 
 /// Runtime configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub struct Config {
     pub auto_switch: bool,
     pub hard_exclusions: bool,
     pub paste_shortcut: PasteShortcut,
+    pub injection: InjectionMode,
+    pub layout_switch: LayoutSwitchShortcut,
     pub exclusions: Vec<ExclusionEntry>,
 }
 
@@ -27,6 +29,8 @@ impl Default for Config {
             auto_switch: true,
             hard_exclusions: false,
             paste_shortcut: PasteShortcut::CtrlV,
+            injection: InjectionMode::Paste,
+            layout_switch: LayoutSwitchShortcut::SuperSpace,
             exclusions: Vec::new(),
         }
     }
@@ -97,6 +101,16 @@ impl Config {
                     .parse()
                     .map_err(|error| ConfigError::at(line, error))?;
             }
+            "injection" => {
+                self.injection = value
+                    .parse()
+                    .map_err(|error| ConfigError::at(line, error))?;
+            }
+            "layout-switch" => {
+                self.layout_switch = value
+                    .parse()
+                    .map_err(|error| ConfigError::at(line, error))?;
+            }
             "exclude-exe" => self
                 .exclusions
                 .push(entry(line, value, ExclusionKind::Executable)?),
@@ -119,6 +133,8 @@ impl Config {
             "auto-switch" => Some(self.auto_switch.to_string()),
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "paste-shortcut" => Some(self.paste_shortcut.as_str().to_string()),
+            "injection" => Some(self.injection.as_str().to_string()),
+            "layout-switch" => Some(self.layout_switch.as_str().to_string()),
             _ => None,
         }
     }
@@ -131,6 +147,11 @@ impl Config {
         out.push_str(&format!(
             "paste-shortcut = {}\n",
             self.paste_shortcut.as_str()
+        ));
+        out.push_str(&format!("injection = {}\n", self.injection.as_str()));
+        out.push_str(&format!(
+            "layout-switch = {}\n",
+            self.layout_switch.as_str()
         ));
         for exclusion in &self.exclusions {
             let key = match exclusion.kind {
@@ -401,6 +422,18 @@ exclude-folder = /opt/games
         assert!(config.set("exclude-exe", "").is_err());
         assert!(config.exclusions.is_empty());
         assert!(config.set("nope", "1").is_err());
+    }
+
+    #[test]
+    fn parses_injection_settings() {
+        let config = Config::parse(
+            "injection = layout-switch\nlayout-switch = alt-shift\npaste-shortcut = ctrl-shift-v\n",
+        )
+        .unwrap();
+        assert_eq!(config.injection, InjectionMode::LayoutSwitch);
+        assert_eq!(config.layout_switch, LayoutSwitchShortcut::AltShift);
+        assert_eq!(config.paste_shortcut, PasteShortcut::CtrlShiftV);
+        assert_eq!(config.get("injection").as_deref(), Some("layout-switch"));
     }
 
     #[test]

@@ -717,6 +717,22 @@ impl X11Platform {
         Some(if shifted { key.shifted } else { key.unshifted })
     }
 
+    /// Every X11 keycode used by the layout slots and the injector.
+    pub fn all_keycodes(&self) -> Vec<Keycode> {
+        let mut codes: Vec<Keycode> = self
+            .keymap
+            .slot_keycodes
+            .iter()
+            .flatten()
+            .copied()
+            .collect();
+        codes.push(self.keymap.shift);
+        codes.push(self.keymap.backspace);
+        codes.sort_unstable();
+        codes.dedup();
+        codes
+    }
+
     /// Plan the key events needed to type `text` in the active layout.
     pub fn plan_text(&self, text: &str) -> Result<Vec<PlannedKey>> {
         let group = read_group(&self.conn)?;

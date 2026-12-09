@@ -655,6 +655,8 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     }
     let mut input = WaylandInput::open()?;
     input.set_paste_shortcut(config.paste_shortcut);
+    input.set_injection_mode(config.injection);
+    input.set_layout_switch(config.layout_switch);
     let secure = secure_input::start_monitor();
 
     if let Ok(active) = input.active_layout() {
@@ -670,8 +672,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     );
     if debug_enabled() {
         eprintln!(
-            "retype: debug on; paste shortcut: {}",
-            config.paste_shortcut.as_str()
+            "retype: debug on; injection: {}, paste: {}, layout-switch: {}",
+            config.injection.as_str(),
+            config.paste_shortcut.as_str(),
+            config.layout_switch.as_str()
         );
     }
 

@@ -430,13 +430,20 @@ impl TextInjector for X11Platform {
             .get(group)
             .ok_or_else(|| PlatformError::new(format!("X11: unknown layout group {group}")))?
             .clone();
-        for c in text.chars() {
-            let (keycode, shift) = self.keymap.lookup(&layout, c).ok_or_else(|| {
-                PlatformError::new(format!(
-                    "X11: character {c:?} is not reachable in layout `{}`",
-                    layout.name
-                ))
-            })?;
+        // Validate the whole string first so a failure happens before any
+        // key is injected.
+        let keys = text
+            .chars()
+            .map(|c| {
+                self.keymap.lookup(&layout, c).ok_or_else(|| {
+                    PlatformError::new(format!(
+                        "X11: character {c:?} is not reachable in layout `{}`",
+                        layout.name
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        for (keycode, shift) in keys {
             self.send_key(keycode, shift)?;
         }
         Ok(())

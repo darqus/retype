@@ -1,6 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/retype-core", "crates/retype-platform", "crates/retype-linux"]
+members = [
+    "crates/retype-agent",
+    "crates/retype-core",
+    "crates/retype-linux",
+    "crates/retype-platform",
+]
 
 [workspace.package]
 version = "0.1.0"

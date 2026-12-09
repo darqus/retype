@@ -1,0 +1,145 @@
+//! Guard against Retype's own injected key events.
+//!
+//! Injection is asynchronous: the backend's synthetic events come back through
+//! the capture path. The guard arms with the exact sequence it is about to
+//! inject and drops matching events. Unmatched events are user input and pass
+//! through untouched.
+
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// A platform-neutral key signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeySignature {
+    pub code: u32,
+    pub pressed: bool,
+}
+
+impl KeySignature {
+    pub fn new(code: u32, pressed: bool) -> Self {
+        Self { code, pressed }
+    }
+}
+
+/// Matches expected injected events within a time window.
+#[derive(Clone, Debug)]
+pub struct SyntheticGuard {
+    expected: VecDeque<KeySignature>,
+    deadline: Option<Instant>,
+    window: Duration,
+}
+
+impl SyntheticGuard {
+    pub fn new(window: Duration) -> Self {
+        Self {
+            expected: VecDeque::new(),
+            deadline: None,
+            window,
+        }
+    }
+
+    /// Arm the guard with the sequence that is about to be injected.
+    pub fn arm(&mut self, expected: impl IntoIterator<Item = KeySignature>, now: Instant) {
+        self.expected.clear();
+        self.expected.extend(expected);
+        self.deadline = if self.expected.is_empty() {
+            None
+        } else {
+            Some(now + self.window)
+        };
+    }
+
+    pub fn is_armed(&self) -> bool {
+        !self.expected.is_empty()
+    }
+
+    /// Drop the event if it is the next expected injected event.
+    pub fn should_drop(&mut self, key: KeySignature, now: Instant) -> bool {
+        self.expire(now);
+        match self.expected.front().copied() {
+            Some(expected) if expected == key => {
+                self.expected.pop_front();
+                if self.expected.is_empty() {
+                    self.deadline = None;
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn expire(&mut self, now: Instant) {
+        if self.deadline.is_some_and(|deadline| now >= deadline) {
+            self.expected.clear();
+            self.deadline = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(code: u32, pressed: bool) -> KeySignature {
+        KeySignature::new(code, pressed)
+    }
+
+    #[test]
+    fn drops_the_expected_sequence() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true), key(10, false)], now);
+        assert!(guard.should_drop(key(10, true), now));
+        assert!(guard.should_drop(key(10, false), now));
+        assert!(!guard.is_armed());
+    }
+
+    #[test]
+    fn passes_user_events_through() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true), key(10, false)], now);
+        assert!(!guard.should_drop(key(11, true), now));
+        assert!(guard.should_drop(key(10, true), now));
+        assert!(guard.should_drop(key(10, false), now));
+    }
+
+    #[test]
+    fn user_event_between_expected_events_does_not_break_matching() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true), key(10, false)], now);
+        assert!(guard.should_drop(key(10, true), now));
+        assert!(!guard.should_drop(key(11, true), now));
+        assert!(guard.should_drop(key(10, false), now));
+    }
+
+    #[test]
+    fn same_code_with_wrong_press_state_passes() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true)], now);
+        assert!(!guard.should_drop(key(10, false), now));
+        assert!(guard.should_drop(key(10, true), now));
+    }
+
+    #[test]
+    fn expires_after_the_window() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true)], now);
+        let later = now + Duration::from_millis(501);
+        assert!(!guard.should_drop(key(10, true), later));
+        assert!(!guard.is_armed());
+    }
+
+    #[test]
+    fn rearming_replaces_the_sequence() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true)], now);
+        guard.arm([key(20, true)], now);
+        assert!(!guard.should_drop(key(10, true), now));
+        assert!(guard.should_drop(key(20, true), now));
+    }
+}

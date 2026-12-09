@@ -1098,6 +1098,7 @@ version = "0.1.0"
 name = "retype-linux"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "retype-core",
  "retype-platform",
  "x11rb 0.14.0",

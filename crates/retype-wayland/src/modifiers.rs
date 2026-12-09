@@ -43,6 +43,11 @@ impl ModifierState {
         }
     }
 
+    /// True while any non-lock modifier is held.
+    pub fn any(&self) -> bool {
+        self.shift || self.ctrl || self.alt || self.meta
+    }
+
     /// Update state from a key event. Returns the tracked key, if any.
     ///
     /// Caps Lock toggles on press only; the other modifiers follow press and
@@ -104,6 +109,18 @@ mod tests {
         assert!(state.ctrl && state.alt && state.meta);
         state.update(KEY_LEFTCTRL, false);
         assert!(!state.ctrl);
+    }
+
+    #[test]
+    fn any_modifier_reports_held_keys() {
+        let mut state = ModifierState::default();
+        assert!(!state.any());
+        state.update(KEY_LEFTCTRL, true);
+        assert!(state.any());
+        state.update(KEY_LEFTCTRL, false);
+        assert!(!state.any());
+        state.update(KEY_CAPSLOCK, true);
+        assert!(!state.any());
     }
 
     #[test]

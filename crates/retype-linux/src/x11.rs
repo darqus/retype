@@ -7,6 +7,8 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
+use std::thread;
+use std::time::Duration;
 
 use retype_core::layout::{english_layout, russian_layout, Layout};
 use retype_platform::{
@@ -41,6 +43,7 @@ const XK_ALT_L: Keysym = 0xffe9;
 const XK_ALT_R: Keysym = 0xffea;
 const XK_SUPER_L: Keysym = 0xffeb;
 const XK_SUPER_R: Keysym = 0xffec;
+const XK_PAUSE: Keysym = 0xff13;
 
 /// A raw key event from XInput2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +154,7 @@ impl X11Keymap {
             (XK_UP, Key::ArrowUp),
             (XK_RIGHT, Key::ArrowRight),
             (XK_DOWN, Key::ArrowDown),
+            (XK_PAUSE, Key::Pause),
         ] {
             if let Some(keycode) = find(keysym) {
                 special.insert(keycode, key);
@@ -176,6 +180,12 @@ impl X11Keymap {
 
     fn keycode_for_keysym(&self, keysym: Keysym) -> Option<Keycode> {
         self.keysym_keycodes.get(&keysym).copied()
+    }
+
+    fn modifier_keycode(&self, modifier: Modifier) -> Option<Keycode> {
+        self.modifiers
+            .iter()
+            .find_map(|(keycode, candidate)| (*candidate == modifier).then_some(*keycode))
     }
 
     fn lookup(&self, layout: &Layout, c: char) -> Option<(Keycode, bool)> {
@@ -209,6 +219,10 @@ impl X11Keymap {
 
 fn xerr(error: impl std::fmt::Display) -> PlatformError {
     PlatformError::new(error.to_string())
+}
+
+fn clipboard_error(error: arboard::Error) -> PlatformError {
+    PlatformError::new(format!("X11: clipboard: {error}"))
 }
 
 /// X11 platform handle.
@@ -418,6 +432,16 @@ impl X11Platform {
         self.register_hotkey(id, key.to_ascii_lowercase() as Keysym, modifiers)
     }
 
+    /// Grab the Pause/Break key, optionally with Shift.
+    pub fn register_pause_hotkey(&mut self, id: impl Into<String>, shift: bool) -> Result<()> {
+        let modifiers = if shift {
+            xproto::ModMask::SHIFT
+        } else {
+            xproto::ModMask::from(0u8)
+        };
+        self.register_hotkey(id, XK_PAUSE, modifiers)
+    }
+
     /// Release every grabbed hotkey.
     pub fn unregister_all_hotkeys(&mut self) -> Result<()> {
         let grabs: Vec<_> = self.hotkeys.keys().copied().collect();
@@ -431,6 +455,74 @@ impl X11Platform {
         self.hotkeys.clear();
         self.active_hotkeys.clear();
         self.conn.flush().map_err(xerr)?;
+        Ok(())
+    }
+
+    /// Read the X11 PRIMARY selection, which usually holds selected text.
+    pub fn read_primary_selection(&self) -> Result<Option<String>> {
+        use arboard::GetExtLinux;
+        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
+        let text = clipboard
+            .get()
+            .clipboard(arboard::LinuxClipboardKind::Primary)
+            .text()
+            .map_err(|error| {
+                PlatformError::new(format!("X11: cannot read PRIMARY selection: {error}"))
+            })?;
+        Ok((!text.is_empty()).then_some(text))
+    }
+
+    /// Paste `text` over the current selection, restoring the clipboard later.
+    pub fn replace_selection(&mut self, text: &str, terminal: bool) -> Result<()> {
+        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
+        let previous = clipboard.get_text().ok();
+        clipboard
+            .set_text(text.to_string())
+            .map_err(clipboard_error)?;
+        self.send_paste(terminal)?;
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
+            if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                match previous {
+                    Some(previous) => {
+                        let _ = clipboard.set_text(previous);
+                    }
+                    None => {
+                        let _ = clipboard.clear();
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
+    /// Send the paste chord for the focused application.
+    pub fn send_paste(&mut self, terminal: bool) -> Result<()> {
+        let key = 'v' as Keysym;
+        if terminal {
+            self.send_chord(&[Modifier::Ctrl, Modifier::Shift], key)
+        } else {
+            self.send_chord(&[Modifier::Ctrl], key)
+        }
+    }
+
+    fn send_chord(&mut self, modifiers: &[Modifier], key: Keysym) -> Result<()> {
+        let keycode = self
+            .keymap
+            .keycode_for_keysym(key)
+            .ok_or_else(|| PlatformError::new(format!("X11: no keycode for keysym 0x{key:x}")))?;
+        let modifier_keycodes: Vec<Keycode> = modifiers
+            .iter()
+            .filter_map(|modifier| self.keymap.modifier_keycode(*modifier))
+            .collect();
+        for modifier in &modifier_keycodes {
+            self.fake_key(*modifier, true)?;
+        }
+        self.fake_key(keycode, true)?;
+        self.fake_key(keycode, false)?;
+        for modifier in modifier_keycodes.iter().rev() {
+            self.fake_key(*modifier, false)?;
+        }
         Ok(())
     }
 

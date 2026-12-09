@@ -68,6 +68,7 @@ pub enum Key {
     Tab,
     Escape,
     Space,
+    Pause,
     ArrowLeft,
     ArrowRight,
     ArrowUp,

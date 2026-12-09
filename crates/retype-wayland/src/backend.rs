@@ -33,6 +33,7 @@ const KEY_LEFT: u16 = 105;
 const KEY_RIGHT: u16 = 106;
 const KEY_UP: u16 = 103;
 const KEY_DOWN: u16 = 108;
+const KEY_PAUSE: u16 = 119;
 const KEY_LEFTMETA: u16 = 125;
 const KEY_LEFTALT: u16 = 56;
 const KEY_LEFTSHIFT: u16 = 42;
@@ -195,6 +196,7 @@ impl WaylandInput {
                 KEY_RIGHT => Key::ArrowRight,
                 KEY_UP => Key::ArrowUp,
                 KEY_DOWN => Key::ArrowDown,
+                KEY_PAUSE => Key::Pause,
                 _ => match self.keymap.char_for(
                     raw.keycode,
                     self.modifiers.shift,
@@ -292,6 +294,43 @@ impl WaylandInput {
             });
         }
         Ok(())
+    }
+
+    /// Block until every held modifier is released.
+    ///
+    /// Key events read while waiting are discarded. This is used after a
+    /// chord is pressed so the injected paste is not modified by a still-held
+    /// Shift.
+    pub fn wait_modifiers_released(&mut self) -> Result<()> {
+        while self.modifiers.any() {
+            let raw = self
+                .receiver
+                .recv()
+                .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?;
+            self.modifiers.update(raw.keycode, raw.value == 1);
+        }
+        Ok(())
+    }
+
+    /// Read the primary selection, which usually holds selected text.
+    pub fn read_primary_selection(&self) -> Result<Option<String>> {
+        use arboard::GetExtLinux;
+        let mut clipboard = arboard::Clipboard::new()
+            .map_err(|error| PlatformError::new(format!("clipboard: {error}")))?;
+        let text = clipboard
+            .get()
+            .clipboard(arboard::LinuxClipboardKind::Primary)
+            .text()
+            .map_err(|error| {
+                PlatformError::new(format!("cannot read the primary selection: {error}"))
+            })?;
+        Ok((!text.is_empty()).then_some(text))
+    }
+
+    /// Paste `text` over the current selection and restore the clipboard.
+    pub fn replace_selection(&mut self, text: &str) -> Result<()> {
+        self.stage_text(text)?;
+        self.paste_text(text)
     }
 
     fn chord(&mut self, modifiers: &[KeyCode], key: KeyCode) -> Result<()> {

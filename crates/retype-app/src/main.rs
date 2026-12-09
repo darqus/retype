@@ -30,6 +30,8 @@ use retype_platform::{
 use retype_wayland::WaylandInput;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Upper bound for manual selection conversion.
+const MAX_SELECTION_CHARS: usize = 4096;
 
 enum Command {
     Run,
@@ -456,6 +458,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+    let hotkey_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
         .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
@@ -495,6 +498,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             eprintln!("retype: hotkey `{id}` is unavailable: {error}");
         }
     }
+    if let Err(error) = platform.register_pause_hotkey("convert-selection", true) {
+        eprintln!("retype: hotkey `convert-selection` is unavailable: {error}");
+    }
     if let Err(error) = platform.show_indicator(agent.auto_switch()) {
         eprintln!("retype: indicator unavailable: {error}");
     }
@@ -504,6 +510,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     }
     let secure = secure_input::start_monitor();
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+    let mut pending_selection_conversion = false;
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     eprintln!(
         "ready; auto-switch: {}; exclusions: {}; press Ctrl+C to stop",
@@ -521,6 +528,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         let raw = match platform.next_event()? {
             X11Event::Key(raw) => raw,
             X11Event::Hotkey(id) => {
+                if id == "convert-selection" {
+                    pending_selection_conversion = true;
+                    continue;
+                }
                 if let AgentAction::Switch {
                     target_language,
                     typed,
@@ -557,6 +568,15 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             }
         }
 
+        if pending_selection_conversion {
+            let event = platform.translate(raw);
+            if !event.ctrl && !event.alt && !event.shift && !event.meta {
+                pending_selection_conversion = false;
+                convert_selected_text(&mut platform, &secure, &hotkey_exclusions);
+            }
+            continue;
+        }
+
         if guard.should_drop(
             KeySignature::new(raw.keycode as u32, raw.pressed),
             Instant::now(),
@@ -565,6 +585,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         }
 
         let event = platform.translate(raw);
+        let shared = auto_switch_state.load(Ordering::Relaxed);
+        if shared != agent.auto_switch() {
+            agent.set_auto_switch(shared);
+            let _ = platform.update_indicator(shared);
+        }
         agent.set_secure(secure.get());
 
         if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
@@ -588,6 +613,98 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             );
             let _ = platform.update_indicator(agent.auto_switch());
             refresh_tray_layout(&layout_state, &platform);
+        }
+    }
+}
+
+/// Convert the selection to the other layout, or return `None` to do nothing.
+fn converted_selection(selection: Option<String>, from: Option<String>) -> Option<String> {
+    let selection = selection?;
+    if selection.chars().count() > MAX_SELECTION_CHARS {
+        eprintln!("retype: selection is too long (limit {MAX_SELECTION_CHARS} characters)");
+        return None;
+    }
+    let converted =
+        match retype_agent::text::force_convert(from.as_deref().unwrap_or_default(), &selection) {
+            Ok(converted) => converted,
+            Err(error) => {
+                eprintln!("retype: {error}");
+                return None;
+            }
+        };
+    (converted != selection).then_some(converted)
+}
+
+/// Forcibly convert the selected text to the other layout and paste it back.
+fn convert_selected_text(
+    platform: &mut X11Platform,
+    secure: &secure_input::SharedSecureInput,
+    exclusions: &ExclusionSet,
+) {
+    if secure.get() {
+        return;
+    }
+    if exclusions.hard() {
+        if let Ok(app) = platform.foreground() {
+            if exclusions.is_excluded(&app) {
+                return;
+            }
+        }
+    }
+    let selection = match platform.read_primary_selection() {
+        Ok(selection) => selection,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return;
+        }
+    };
+    let from = platform
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    if let Some(converted) = converted_selection(selection, from) {
+        if let Err(error) = platform.replace_selection(&converted, secure.is_terminal()) {
+            eprintln!("retype: cannot replace selection: {error}");
+        }
+    }
+}
+
+/// Wayland variant of [`convert_selected_text`].
+fn convert_selected_text_wayland(
+    input: &mut WaylandInput,
+    secure: &secure_input::SharedSecureInput,
+    exclusions: &ExclusionSet,
+    config: &Config,
+) {
+    if secure.get() {
+        return;
+    }
+    if exclusions.hard() {
+        if let Ok(app) = input.foreground() {
+            if exclusions.is_excluded(&app) {
+                return;
+            }
+        }
+    }
+    let selection = match input.read_primary_selection() {
+        Ok(selection) => selection,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return;
+        }
+    };
+    let from = input
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    if let Some(converted) = converted_selection(selection, from) {
+        input.set_paste_shortcut(if secure.is_terminal() {
+            PasteShortcut::CtrlShiftV
+        } else {
+            config.paste_shortcut
+        });
+        if let Err(error) = input.replace_selection(&converted) {
+            eprintln!("retype: cannot replace selection: {error}");
         }
     }
 }
@@ -724,6 +841,21 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         agent.set_secure(secure.get());
         if secure.get() {
             continue;
+        }
+
+        if event.key == Key::Pause {
+            if event.shift {
+                // Wait for Shift to be released so the paste chord is clean.
+                input.wait_modifiers_released()?;
+                convert_selected_text_wayland(&mut input, &secure, &context_exclusions, &config);
+                refresh_tray_layout(&layout_state, &input);
+            }
+            continue;
+        }
+
+        let shared = auto_switch_state.load(Ordering::Relaxed);
+        if shared != agent.auto_switch() {
+            agent.set_auto_switch(shared);
         }
 
         if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {

@@ -38,7 +38,8 @@
   implemented. Exclusions are read from `config.conf`.
 - Global hotkeys are grabbed on X11: `Ctrl+Alt+Super+K` toggles automatic
   switching, `Ctrl+Alt+Super+Z` undoes the last switch, and `Shift+Break`
-  force-converts the selected text to the other layout.
+  force-converts the selected text to the other layout. The privileged
+  Wayland backend recognizes the same `Shift+Break` chord from evdev.
 - Configuration is shared by all platforms through `retype-config`:
   `$XDG_CONFIG_HOME/retype/config.conf` on Linux,
   `~/Library/Application Support/Retype/config.conf` on macOS, and

@@ -18,7 +18,7 @@ Legend:
 | Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries only |
 | Early switch before the word ends | ❌ | `Detector` supports it; the daemon always waits for a boundary |
 | Manual conversion of the last word | ❌ | CLI `convert` exists; no global hotkey |
-| Manual conversion of the selection | ❌ | CLI `convert` exists; no selection hotkey |
+| Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check |
 | Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |
 | Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |
 | Replace the OS layout shortcut | ❌ | |
@@ -57,6 +57,7 @@ Legend:
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Tray indicator | ✅ | Linux StatusNotifier; Windows native tray |
+| Temporarily pause auto-switch | ✅ | Tray action, inactive tray icon, `Ctrl+Alt+Super+K`; not persisted |
 | Floating indicator | ✅ | X11 only |
 | Flag-style indicator | ❌ | Text/badge label |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
@@ -82,7 +83,8 @@ Legend:
 
 ## What is still required for a full Punto equivalent
 
-1. Manual conversion hotkeys and selection handling.
+1. Last-word conversion and selection handling on Wayland, Windows, and macOS
+   (Linux/X11 has `Shift+Break`).
 2. Autocorrect snippets and typo correction.
 3. Transliteration, case inversion, number-to-words.
 4. Clipboard history and the diary.

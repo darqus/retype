@@ -14,6 +14,40 @@ pub fn convert(from: &str, text: &str) -> Result<String, String> {
         .ok_or_else(|| format!("cannot convert from `{from}`"))
 }
 
+/// Forcibly convert `text` to the other layout of the default pair.
+///
+/// `from` is the layout the text was typed in, usually the active one. When it
+/// is not part of the pair the layout is inferred from the script. If the
+/// conversion from `from` changes nothing, the opposite direction is tried, so
+/// text that was already switched still converts.
+pub fn force_convert(from: &str, text: &str) -> Result<String, String> {
+    let pair = default_pair();
+    let source = if pair.layout(from).is_some() {
+        from
+    } else if text.chars().any(is_cyrillic) {
+        "ru"
+    } else {
+        "en"
+    };
+    let target = pair
+        .other(source)
+        .ok_or_else(|| format!("layout `{source}` has no pair"))?;
+    let converted = pair
+        .convert_from(text, source, ConversionMode::Text)
+        .ok_or_else(|| format!("cannot convert from `{source}`"))?;
+    if converted == text {
+        Ok(pair
+            .convert_from(text, target.id.as_str(), ConversionMode::Text)
+            .unwrap_or(converted))
+    } else {
+        Ok(converted)
+    }
+}
+
+fn is_cyrillic(character: char) -> bool {
+    matches!(character, '\u{0400}'..='\u{04ff}')
+}
+
 /// Parse text-command arguments and return the output line.
 pub fn run(convert: bool, args: &[String]) -> Result<String, String> {
     let Some(from) = args.first() else {
@@ -113,5 +147,24 @@ mod tests {
     fn run_rejects_missing_arguments() {
         assert!(run(true, &[]).is_err());
         assert!(run(true, &["en".to_string()]).is_err());
+    }
+
+    #[test]
+    fn force_convert_uses_the_active_layout() {
+        assert_eq!(force_convert("en", "ghbdtn").unwrap(), "привет");
+        assert_eq!(force_convert("ru", "привет").unwrap(), "ghbdtn");
+    }
+
+    #[test]
+    fn force_convert_falls_back_to_the_opposite_direction() {
+        // The text is already Russian while the active layout is English.
+        assert_eq!(force_convert("en", "привет").unwrap(), "ghbdtn");
+        assert_eq!(force_convert("ru", "ghbdtn").unwrap(), "привет");
+    }
+
+    #[test]
+    fn force_convert_infers_the_layout_from_the_script() {
+        assert_eq!(force_convert("de", "привет").unwrap(), "ghbdtn");
+        assert_eq!(force_convert("", "ghbdtn").unwrap(), "привет");
     }
 }

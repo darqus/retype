@@ -12,10 +12,12 @@ use std::time::Duration;
 
 use retype_core::layout::{english_layout, russian_layout, Layout};
 use retype_platform::{
-    AppContext, AppContextProvider, Clipboard, InputEvent, Key, KeyCapture, KeyEvent,
-    LayoutController, LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider,
+    restore_clipboard, AppContext, AppContextProvider, Clipboard, InputEvent, Key, KeyCapture,
+    KeyEvent, LayoutController, LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider,
     TextInjector,
 };
+
+use crate::clipboard::SystemClipboard;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _, NameDetail};
@@ -246,6 +248,10 @@ pub struct X11Platform {
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
+    /// Text Retype last staged in the clipboard for a paste.
+    clipboard_staged: Option<String>,
+    /// Clipboard text from before the first staging, restored after the paste.
+    clipboard_previous: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -304,6 +310,8 @@ impl X11Platform {
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
+            clipboard_staged: None,
+            clipboard_previous: None,
         })
     }
 
@@ -492,23 +500,23 @@ impl X11Platform {
 
     /// Paste `text` over the current selection, restoring the clipboard later.
     pub fn replace_selection(&mut self, text: &str, terminal: bool) -> Result<()> {
-        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
-        let previous = clipboard.get_text().ok();
-        clipboard
-            .set_text(text.to_string())
-            .map_err(clipboard_error)?;
+        let mut clipboard = SystemClipboard::open()?;
+        let current = clipboard.get_text().ok().flatten();
+        // A previous stage may still be waiting for its restore; keep the
+        // original clipboard text instead of saving our own staged text.
+        if self.clipboard_staged.as_deref() != current.as_deref() {
+            self.clipboard_previous = current;
+        }
+        clipboard.set_text(text)?;
+        self.clipboard_staged = Some(text.to_string());
         self.send_paste(terminal)?;
+
+        let staged = text.to_string();
+        let previous = self.clipboard_previous.clone();
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(1500));
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                match previous {
-                    Some(previous) => {
-                        let _ = clipboard.set_text(previous);
-                    }
-                    None => {
-                        let _ = clipboard.clear();
-                    }
-                }
+            if let Ok(mut clipboard) = SystemClipboard::open() {
+                let _ = restore_clipboard(&mut clipboard, &staged, previous.as_deref());
             }
         });
         Ok(())
@@ -945,24 +953,15 @@ impl TextInjector for X11Platform {
 
 impl Clipboard for X11Platform {
     fn get_text(&mut self) -> Result<Option<String>> {
-        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
-        match clipboard.get_text() {
-            Ok(text) => Ok(Some(text)),
-            Err(arboard::Error::ContentNotAvailable) => Ok(None),
-            Err(error) => Err(clipboard_error(error)),
-        }
+        SystemClipboard::open()?.get_text()
     }
 
     fn set_text(&mut self, text: &str) -> Result<()> {
-        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
-        clipboard
-            .set_text(text.to_string())
-            .map_err(clipboard_error)
+        SystemClipboard::open()?.set_text(text)
     }
 
     fn clear(&mut self) -> Result<()> {
-        let mut clipboard = arboard::Clipboard::new().map_err(clipboard_error)?;
-        clipboard.clear().map_err(clipboard_error)
+        SystemClipboard::open()?.clear()
     }
 }
 

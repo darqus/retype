@@ -240,6 +240,43 @@ pub trait Clipboard {
     fn clear(&mut self) -> Result<()>;
 }
 
+/// What [`restore_clipboard`] did with the clipboard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipboardRestore {
+    /// The previous text was put back.
+    Restored,
+    /// The staged text was cleared because there was nothing to restore.
+    Cleared,
+    /// The clipboard no longer holds the staged text, so it was left alone.
+    Skipped,
+}
+
+/// Put the clipboard back after Retype staged text for a paste.
+///
+/// Only acts when the clipboard still contains exactly `staged`. A screenshot
+/// or other text copied in the meantime must never be overwritten by a delayed
+/// restore.
+pub fn restore_clipboard(
+    clipboard: &mut impl Clipboard,
+    staged: &str,
+    previous: Option<&str>,
+) -> Result<ClipboardRestore> {
+    match clipboard.get_text() {
+        Ok(Some(current)) if current == staged => {}
+        _ => return Ok(ClipboardRestore::Skipped),
+    }
+    match previous {
+        Some(previous) => {
+            clipboard.set_text(previous)?;
+            Ok(ClipboardRestore::Restored)
+        }
+        None => {
+            clipboard.clear()?;
+            Ok(ClipboardRestore::Cleared)
+        }
+    }
+}
+
 /// Identify the foreground application.
 pub trait AppContextProvider {
     fn foreground(&self) -> Result<AppContext>;
@@ -339,6 +376,49 @@ pub mod testing {
             Ok(self.secure)
         }
     }
+
+    /// In-memory clipboard. `text: None` stands for empty or non-text content
+    /// such as an image.
+    #[derive(Clone, Debug, Default)]
+    pub struct FakeClipboard {
+        pub text: Option<String>,
+        pub fail_read: bool,
+        pub fail_write: bool,
+    }
+
+    impl FakeClipboard {
+        pub fn with_text(text: impl Into<String>) -> Self {
+            Self {
+                text: Some(text.into()),
+                ..Self::default()
+            }
+        }
+    }
+
+    impl Clipboard for FakeClipboard {
+        fn get_text(&mut self) -> Result<Option<String>> {
+            if self.fail_read {
+                return Err(PlatformError::new("clipboard unavailable"));
+            }
+            Ok(self.text.clone())
+        }
+
+        fn set_text(&mut self, text: &str) -> Result<()> {
+            if self.fail_write {
+                return Err(PlatformError::new("clipboard unavailable"));
+            }
+            self.text = Some(text.to_string());
+            Ok(())
+        }
+
+        fn clear(&mut self) -> Result<()> {
+            if self.fail_write {
+                return Err(PlatformError::new("clipboard unavailable"));
+            }
+            self.text = None;
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -375,5 +455,62 @@ mod tests {
     fn fake_secure_input() {
         let secure = FakeSecureInput { secure: true };
         assert!(secure.is_secure().unwrap());
+    }
+
+    #[test]
+    fn restore_puts_the_previous_text_back() {
+        let mut clipboard = FakeClipboard::with_text("привет");
+        assert_eq!(
+            restore_clipboard(&mut clipboard, "привет", Some("previous")).unwrap(),
+            ClipboardRestore::Restored
+        );
+        assert_eq!(clipboard.text.as_deref(), Some("previous"));
+    }
+
+    #[test]
+    fn restore_clears_when_there_was_no_previous_text() {
+        let mut clipboard = FakeClipboard::with_text("привет");
+        assert_eq!(
+            restore_clipboard(&mut clipboard, "привет", None).unwrap(),
+            ClipboardRestore::Cleared
+        );
+        assert_eq!(clipboard.text, None);
+    }
+
+    #[test]
+    fn restore_does_not_overwrite_new_text() {
+        let mut clipboard = FakeClipboard::with_text("something the user copied later");
+        assert_eq!(
+            restore_clipboard(&mut clipboard, "привет", Some("previous")).unwrap(),
+            ClipboardRestore::Skipped
+        );
+        assert_eq!(
+            clipboard.text.as_deref(),
+            Some("something the user copied later")
+        );
+    }
+
+    #[test]
+    fn restore_does_not_overwrite_a_screenshot() {
+        // An image in the clipboard reads as "no text".
+        let mut clipboard = FakeClipboard::default();
+        assert_eq!(
+            restore_clipboard(&mut clipboard, "привет", Some("previous")).unwrap(),
+            ClipboardRestore::Skipped
+        );
+        assert_eq!(clipboard.text, None);
+    }
+
+    #[test]
+    fn restore_skips_when_the_clipboard_cannot_be_read() {
+        let mut clipboard = FakeClipboard {
+            fail_read: true,
+            ..FakeClipboard::with_text("привет")
+        };
+        assert_eq!(
+            restore_clipboard(&mut clipboard, "привет", Some("previous")).unwrap(),
+            ClipboardRestore::Skipped
+        );
+        assert_eq!(clipboard.text.as_deref(), Some("привет"));
     }
 }

@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, AttributeSetRef, EventType, InputEvent, KeyCode};
+use retype_linux::clipboard::SystemClipboard;
 use retype_platform::{
-    AppContext, AppContextProvider, InjectionMode, InputEvent as PlatformInputEvent, Key,
-    KeyCapture, KeyEvent, LayoutController, LayoutInfo, LayoutSwitchShortcut, Modifier,
-    PasteShortcut, PlatformError, Result, SecureInputProvider, TextInjector,
+    restore_clipboard, AppContext, AppContextProvider, Clipboard as _, InjectionMode,
+    InputEvent as PlatformInputEvent, Key, KeyCapture, KeyEvent, LayoutController, LayoutInfo,
+    LayoutSwitchShortcut, Modifier, PasteShortcut, PlatformError, Result, SecureInputProvider,
+    TextInjector,
 };
 
 use crate::access::InputAccess;
@@ -58,6 +60,9 @@ pub struct WaylandInput {
     group: usize,
     last_group_check: Instant,
     pending_text: Option<String>,
+    /// Text Retype last staged in the clipboard for a paste.
+    staged_text: Option<String>,
+    /// Clipboard text from before the first staging, restored after the paste.
     previous_clipboard: Option<String>,
     paste_shortcut: PasteShortcut,
     injection: InjectionMode,
@@ -149,6 +154,7 @@ impl WaylandInput {
             group,
             last_group_check: Instant::now() - Duration::from_secs(1),
             pending_text: None,
+            staged_text: None,
             previous_clipboard: None,
             paste_shortcut: PasteShortcut::CtrlV,
             injection: InjectionMode::Paste,
@@ -227,12 +233,15 @@ impl WaylandInput {
     /// Called before any text is deleted, so a clipboard failure cannot
     /// destroy the typed word.
     pub fn stage_text(&mut self, text: &str) -> Result<()> {
-        let mut clipboard = arboard::Clipboard::new()
-            .map_err(|error| PlatformError::new(format!("clipboard: {error}")))?;
-        self.previous_clipboard = clipboard.get_text().ok();
-        clipboard
-            .set_text(text.to_string())
-            .map_err(|error| PlatformError::new(format!("clipboard: {error}")))?;
+        let mut clipboard = SystemClipboard::open()?;
+        let current = clipboard.get_text().ok().flatten();
+        // A previous stage may still be waiting for its restore; keep the
+        // original clipboard text instead of saving our own staged text.
+        if self.staged_text.as_deref() != current.as_deref() {
+            self.previous_clipboard = current;
+        }
+        clipboard.set_text(text)?;
+        self.staged_text = Some(text.to_string());
         self.pending_text = Some(text.to_string());
         Ok(())
     }
@@ -285,14 +294,14 @@ impl WaylandInput {
         }
 
         self.pending_text = None;
-        if let Some(previous) = self.previous_clipboard.take() {
-            thread::spawn(move || {
-                thread::sleep(Duration::from_millis(1500));
-                if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                    let _ = clipboard.set_text(previous);
-                }
-            });
-        }
+        let staged = text.to_string();
+        let previous = self.previous_clipboard.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(1500));
+            if let Ok(mut clipboard) = SystemClipboard::open() {
+                let _ = restore_clipboard(&mut clipboard, &staged, previous.as_deref());
+            }
+        });
         Ok(())
     }
 

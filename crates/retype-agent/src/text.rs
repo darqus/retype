@@ -32,6 +32,11 @@ pub fn run(convert: bool, args: &[String]) -> Result<String, String> {
 
 /// Decide whether `text` should be switched, without touching the OS.
 pub fn detect(from: &str, text: &str) -> Result<String, String> {
+    detect_with(&Detector::default_ru_en(), from, text)
+}
+
+/// Like [`detect`] but with a caller-provided detector.
+pub fn detect_with(detector: &Detector, from: &str, text: &str) -> Result<String, String> {
     let pair = default_pair();
     let source = pair
         .layout(from)
@@ -42,7 +47,6 @@ pub fn detect(from: &str, text: &str) -> Result<String, String> {
     let converted = pair
         .convert_from(text, from, ConversionMode::Text)
         .ok_or_else(|| format!("cannot convert from `{from}`"))?;
-    let detector = Detector::default_ru_en();
     let active = detector
         .lang_index(&source.language)
         .ok_or_else(|| format!("no model for language `{}`", source.language))?;

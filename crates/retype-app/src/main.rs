@@ -3,6 +3,7 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
+mod dictionaries;
 mod input_access;
 mod secure_input;
 mod sound;
@@ -247,7 +248,7 @@ fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
     let result = if convert {
         retype_agent::text::convert(from, &text)
     } else {
-        retype_agent::text::detect(from, &text)
+        retype_agent::text::detect_with(&dictionaries::detector(), from, &text)
     };
     match result {
         Ok(output) => {
@@ -455,7 +456,8 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
-    let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+    let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
+        .with_auto_switch(config.auto_switch);
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
@@ -512,6 +514,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
+            let _ = platform.update_indicator(shared);
         }
 
         let raw = match platform.next_event()? {
@@ -535,6 +538,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
                 let _ = platform.update_indicator(agent.auto_switch());
                 refresh_tray_layout(&layout_state, &platform);
+                tray::refresh();
                 continue;
             }
             X11Event::IndicatorClicked => {
@@ -622,8 +626,15 @@ fn sync_layout(
 fn refresh_tray_layout(state: &Arc<Mutex<String>>, platform: &impl LayoutController) {
     if let Ok(layout) = platform.active_layout() {
         let label = layout.language.unwrap_or(layout.name).to_uppercase();
-        if let Ok(mut current) = state.lock() {
+        let changed = if let Ok(mut current) = state.lock() {
+            let changed = *current != label;
             *current = label;
+            changed
+        } else {
+            false
+        };
+        if changed {
+            tray::refresh();
         }
     }
 }
@@ -650,7 +661,8 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
-    let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+    let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
+        .with_auto_switch(config.auto_switch);
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {

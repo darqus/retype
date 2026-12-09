@@ -5,9 +5,24 @@
 //! the floating indicator.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use ksni::blocking::TrayMethods;
+use ksni::blocking::{Handle, TrayMethods};
+
+const ICON_SIZE: i32 = 32;
+const GLYPH_WIDTH: i32 = 5;
+const GLYPH_HEIGHT: i32 = 7;
+const GLYPH_SCALE: i32 = 2;
+const GLYPH_GAP: i32 = 2;
+const CORNER_RADIUS: i32 = 7;
+
+const BADGE_BACKGROUND: (u8, u8, u8) = (0x31, 0x36, 0x3b);
+const BADGE_FOREGROUND: (u8, u8, u8) = (0xf2, 0xf4, 0xf8);
+const BADGE_BACKGROUND_INACTIVE: (u8, u8, u8) = (0x4a, 0x4f, 0x56);
+const BADGE_FOREGROUND_INACTIVE: (u8, u8, u8) = (0x9a, 0xa0, 0xa8);
+const INACTIVE_ALPHA: f32 = 0.45;
+
+static TRAY: OnceLock<Handle<RetypeTray>> = OnceLock::new();
 
 #[derive(Debug)]
 struct RetypeTray {
@@ -19,6 +34,17 @@ impl RetypeTray {
     fn toggle(&self) {
         let next = !self.auto_switch.load(Ordering::Relaxed);
         self.auto_switch.store(next, Ordering::Relaxed);
+    }
+
+    fn auto_switch(&self) -> bool {
+        self.auto_switch.load(Ordering::Relaxed)
+    }
+
+    fn layout_label(&self) -> String {
+        self.layout
+            .lock()
+            .map(|layout| layout.clone())
+            .unwrap_or_else(|_| "?".into())
     }
 }
 
@@ -32,7 +58,26 @@ impl ksni::Tray for RetypeTray {
     }
 
     fn icon_name(&self) -> String {
-        "input-keyboard".into()
+        // The letter badge is drawn by `icon_pixmap`; leave the themed icon
+        // empty so hosts do not fall back to a generic keyboard glyph.
+        String::new()
+    }
+
+    fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+        vec![render_badge(
+            &short_label(&self.layout_label()),
+            self.auto_switch(),
+        )]
+    }
+
+    fn tool_tip(&self) -> ksni::ToolTip {
+        let layout = self.layout_label();
+        let auto_switch = if self.auto_switch() { "on" } else { "paused" };
+        ksni::ToolTip {
+            title: "Retype".into(),
+            description: format!("Layout: {layout} · Auto-switch: {auto_switch}"),
+            ..Default::default()
+        }
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
@@ -40,23 +85,21 @@ impl ksni::Tray for RetypeTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
-        let layout = self
-            .layout
-            .lock()
-            .map(|layout| layout.clone())
-            .unwrap_or_else(|_| "?".into());
+        use ksni::menu::{MenuItem, StandardItem};
+        let layout = self.layout_label();
+        let (auto_switch_label, auto_switch_icon) = auto_switch_action(self.auto_switch());
         vec![
             StandardItem {
                 label: format!("Layout: {layout}"),
                 enabled: false,
+                icon_name: "input-keyboard".into(),
                 ..Default::default()
             }
             .into(),
             MenuItem::Separator,
-            CheckmarkItem {
-                label: "Auto-switch".into(),
-                checked: self.auto_switch.load(Ordering::Relaxed),
+            StandardItem {
+                label: auto_switch_label.into(),
+                icon_name: auto_switch_icon.into(),
                 activate: Box::new(|tray: &mut Self| tray.toggle()),
                 ..Default::default()
             }
@@ -73,16 +116,265 @@ impl ksni::Tray for RetypeTray {
     }
 }
 
-/// Spawn the tray service. The handle is kept for the process lifetime.
+/// Spawn the tray service. The handle is kept for the process lifetime so the
+/// icon and menu can be refreshed when the active layout changes.
 ///
-/// `layout` is read whenever the menu is opened, so callers can update it
-/// without talking to the tray thread.
+/// `layout` is read whenever the tray is updated, so callers can update it
+/// without talking to the tray thread directly.
 pub fn spawn(auto_switch: Arc<AtomicBool>, layout: Arc<Mutex<String>>) -> Result<(), String> {
     let tray = RetypeTray {
         auto_switch,
         layout,
     };
     let handle = tray.spawn().map_err(|error| error.to_string())?;
-    std::mem::forget(handle);
+    let _ = TRAY.set(handle);
     Ok(())
+}
+
+/// Ask the tray to re-read its state (layout label, icon and menu).
+pub fn refresh() {
+    if let Some(handle) = TRAY.get() {
+        handle.update(|_| {});
+    }
+}
+
+/// Menu action and icon for the current auto-switch state.
+fn auto_switch_action(active: bool) -> (&'static str, &'static str) {
+    if active {
+        ("Pause auto-switch", "media-playback-pause")
+    } else {
+        ("Resume auto-switch", "media-playback-start")
+    }
+}
+
+/// First two letters of a layout label, e.g. `en` -> `EN`, `English` -> `EN`.
+fn short_label(layout: &str) -> String {
+    let mut letters = layout
+        .chars()
+        .filter(|character| character.is_ascii_alphabetic())
+        .map(|character| character.to_ascii_uppercase());
+    match (letters.next(), letters.next()) {
+        (Some(first), Some(second)) => format!("{first}{second}"),
+        (Some(first), None) => first.to_string(),
+        _ => "??".into(),
+    }
+}
+
+/// Draw a rounded dark badge with the two-letter layout code in a bitmap font.
+///
+/// When auto-switch is paused the badge is faded and desaturated so the tray
+/// icon reads as inactive while still showing the active layout.
+fn render_badge(label: &str, active: bool) -> ksni::Icon {
+    let mut pixels = vec![0u8; (ICON_SIZE * ICON_SIZE * 4) as usize];
+    let (background, foreground) = if active {
+        (BADGE_BACKGROUND, BADGE_FOREGROUND)
+    } else {
+        (BADGE_BACKGROUND_INACTIVE, BADGE_FOREGROUND_INACTIVE)
+    };
+
+    for y in 0..ICON_SIZE {
+        for x in 0..ICON_SIZE {
+            let alpha = fade_alpha(badge_alpha(x, y), active);
+            if alpha > 0 {
+                let (red, green, blue) = background;
+                put_pixel(&mut pixels, x, y, alpha, red, green, blue);
+            }
+        }
+    }
+
+    let characters: Vec<char> = label.chars().take(2).collect();
+    let count = characters.len() as i32;
+    let text_width = count * GLYPH_WIDTH * GLYPH_SCALE + (count - 1).max(0) * GLYPH_GAP;
+    let text_height = GLYPH_HEIGHT * GLYPH_SCALE;
+    let mut origin_x = (ICON_SIZE - text_width) / 2;
+    let origin_y = (ICON_SIZE - text_height) / 2;
+
+    for character in characters {
+        draw_glyph(
+            &mut pixels,
+            origin_x,
+            origin_y,
+            character,
+            foreground,
+            active,
+        );
+        origin_x += GLYPH_WIDTH * GLYPH_SCALE + GLYPH_GAP;
+    }
+
+    ksni::Icon {
+        width: ICON_SIZE,
+        height: ICON_SIZE,
+        data: pixels,
+    }
+}
+
+/// Anti-aliased coverage of the rounded-square background at `(x, y)`.
+fn badge_alpha(x: i32, y: i32) -> u8 {
+    let radius = CORNER_RADIUS as f32;
+    let dx = if x < CORNER_RADIUS {
+        (CORNER_RADIUS - x) as f32
+    } else if x >= ICON_SIZE - CORNER_RADIUS {
+        (x - (ICON_SIZE - CORNER_RADIUS - 1)) as f32
+    } else {
+        0.0
+    };
+    let dy = if y < CORNER_RADIUS {
+        (CORNER_RADIUS - y) as f32
+    } else if y >= ICON_SIZE - CORNER_RADIUS {
+        (y - (ICON_SIZE - CORNER_RADIUS - 1)) as f32
+    } else {
+        0.0
+    };
+    let distance = (dx * dx + dy * dy).sqrt();
+    ((radius - distance + 0.5).clamp(0.0, 1.0) * 255.0) as u8
+}
+
+fn draw_glyph(
+    pixels: &mut [u8],
+    origin_x: i32,
+    origin_y: i32,
+    character: char,
+    foreground: (u8, u8, u8),
+    active: bool,
+) {
+    let rows = glyph(character);
+    let alpha = fade_alpha(255, active);
+    for (row, bits) in rows.iter().enumerate() {
+        for column in 0..GLYPH_WIDTH {
+            if bits & (1 << (GLYPH_WIDTH - 1 - column)) == 0 {
+                continue;
+            }
+            for scale_y in 0..GLYPH_SCALE {
+                for scale_x in 0..GLYPH_SCALE {
+                    let x = origin_x + column * GLYPH_SCALE + scale_x;
+                    let y = origin_y + row as i32 * GLYPH_SCALE + scale_y;
+                    let (red, green, blue) = foreground;
+                    put_pixel(pixels, x, y, alpha, red, green, blue);
+                }
+            }
+        }
+    }
+}
+
+fn fade_alpha(alpha: u8, active: bool) -> u8 {
+    if active {
+        alpha
+    } else {
+        (f32::from(alpha) * INACTIVE_ALPHA) as u8
+    }
+}
+
+fn put_pixel(pixels: &mut [u8], x: i32, y: i32, alpha: u8, red: u8, green: u8, blue: u8) {
+    if !(0..ICON_SIZE).contains(&x) || !(0..ICON_SIZE).contains(&y) {
+        return;
+    }
+    let index = ((y * ICON_SIZE + x) * 4) as usize;
+    // StatusNotifierItem expects ARGB32 in network byte order.
+    pixels[index] = alpha;
+    pixels[index + 1] = red;
+    pixels[index + 2] = green;
+    pixels[index + 3] = blue;
+}
+
+/// A minimal 5x7 bitmap font for the characters layout codes can contain.
+#[rustfmt::skip]
+fn glyph(character: char) -> [u8; 7] {
+    match character.to_ascii_uppercase() {
+        'A' => [0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'B' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110],
+        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
+        'D' => [0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110],
+        'E' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111],
+        'F' => [0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000],
+        'G' => [0b01110, 0b10001, 0b10000, 0b10111, 0b10001, 0b10001, 0b01111],
+        'H' => [0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001],
+        'I' => [0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        'J' => [0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100],
+        'K' => [0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001],
+        'L' => [0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111],
+        'M' => [0b10001, 0b11011, 0b10101, 0b10101, 0b10001, 0b10001, 0b10001],
+        'N' => [0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001],
+        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'P' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000],
+        'Q' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101],
+        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
+        'S' => [0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110],
+        'T' => [0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
+        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
+        'V' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100],
+        'W' => [0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b10101, 0b01010],
+        'X' => [0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001],
+        'Y' => [0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100],
+        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
+        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b01000, 0b11111],
+        '3' => [0b11111, 0b00010, 0b00100, 0b00010, 0b00001, 0b10001, 0b01110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b00110, 0b01000, 0b10000, 0b11110, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
+        _ => [0b01110, 0b10001, 0b00001, 0b00010, 0b00100, 0b00000, 0b00100],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_label_keeps_two_letters() {
+        assert_eq!(short_label("en"), "EN");
+        assert_eq!(short_label("Russian"), "RU");
+        assert_eq!(short_label("ru"), "RU");
+    }
+
+    #[test]
+    fn short_label_handles_unknown() {
+        assert_eq!(short_label("?"), "??");
+        assert_eq!(short_label(""), "??");
+    }
+
+    #[test]
+    fn dump_badge_for_inspection() {
+        let icon = render_badge("EN", true);
+        std::fs::write("/tmp/opencode/badge.argb", &icon.data).unwrap();
+    }
+
+    #[test]
+    fn badge_is_argb32() {
+        let icon = render_badge("EN", true);
+        assert_eq!(icon.width, ICON_SIZE);
+        assert_eq!(icon.height, ICON_SIZE);
+        assert_eq!(icon.data.len(), (ICON_SIZE * ICON_SIZE * 4) as usize);
+        // Center pixels are the opaque badge, not transparent padding.
+        let center = ((ICON_SIZE / 2 * ICON_SIZE + ICON_SIZE / 2) * 4) as usize;
+        assert_eq!(icon.data[center], 255);
+        // Corners are transparent outside the rounded rectangle.
+        assert_eq!(icon.data[0], 0);
+    }
+
+    #[test]
+    fn paused_badge_is_faded() {
+        let active = render_badge("EN", true);
+        let paused = render_badge("EN", false);
+        let center = ((ICON_SIZE / 2 * ICON_SIZE + ICON_SIZE / 2) * 4) as usize;
+        assert_eq!(active.data[center], 255);
+        assert!(paused.data[center] > 0);
+        assert!(paused.data[center] < active.data[center]);
+    }
+
+    #[test]
+    fn auto_switch_action_reflects_state() {
+        assert_eq!(
+            auto_switch_action(true),
+            ("Pause auto-switch", "media-playback-pause")
+        );
+        assert_eq!(
+            auto_switch_action(false),
+            ("Resume auto-switch", "media-playback-start")
+        );
+    }
 }

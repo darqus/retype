@@ -37,8 +37,12 @@ pub struct Agent {
 
 impl Agent {
     pub fn new(exclusions: ExclusionSet) -> Self {
+        Self::new_with_detector(exclusions, Detector::default_ru_en())
+    }
+
+    pub fn new_with_detector(exclusions: ExclusionSet, detector: Detector) -> Self {
         Self {
-            engine: Engine::default_ru_en(),
+            engine: Engine::new(default_pair(), RuleSet::default(), detector, "en"),
             exclusions,
             auto_switch: true,
             secure: false,

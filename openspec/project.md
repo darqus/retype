@@ -21,6 +21,17 @@ can be changed before release.
   instead of failing silently.
 - Provide a Rust workspace that can be packaged for Windows, macOS, and Linux.
 
+## Implementation status
+
+The current implementation covers the MVP core and the Linux/X11 agent, plus
+compile-checked Windows and macOS backends. It is **not** a full Punto
+Switcher equivalent: manual conversion hotkeys, autocorrect, transliteration,
+number-to-words, clipboard history, the diary, and several UI features are
+specified but not implemented.
+
+See [`docs/FEATURE_MATRIX.md`](../docs/FEATURE_MATRIX.md) for the per-feature
+status.
+
 ## Current scope
 
 The active MVP is `openspec/changes/add-retype-mvp/`. It covers the core engine

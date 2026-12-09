@@ -50,19 +50,34 @@ impl Default for DetectorConfig {
 /// Compares a token against its converted form using two language models.
 #[derive(Clone, Debug)]
 pub struct Detector {
-    models: Vec<&'static LanguageModel>,
+    models: Vec<LanguageModel>,
     config: DetectorConfig,
 }
 
 impl Detector {
-    pub fn new(models: Vec<&'static LanguageModel>, config: DetectorConfig) -> Self {
+    pub fn new(models: Vec<LanguageModel>, config: DetectorConfig) -> Self {
         Self { models, config }
     }
 
     /// Detector with the built-in English and Russian models.
     pub fn default_ru_en() -> Self {
         Self::new(
-            vec![english_model(), russian_model()],
+            vec![english_model().clone(), russian_model().clone()],
+            DetectorConfig::default(),
+        )
+    }
+
+    /// Detector with extra dictionary words for English and Russian.
+    pub fn with_extra_words(
+        english: impl IntoIterator<Item = String>,
+        russian: impl IntoIterator<Item = String>,
+    ) -> Self {
+        let mut english_model = english_model().clone();
+        english_model.extend_words(english);
+        let mut russian_model = russian_model().clone();
+        russian_model.extend_words(russian);
+        Self::new(
+            vec![english_model, russian_model],
             DetectorConfig::default(),
         )
     }
@@ -71,7 +86,7 @@ impl Detector {
         &self.config
     }
 
-    pub fn models(&self) -> &[&'static LanguageModel] {
+    pub fn models(&self) -> &[LanguageModel] {
         &self.models
     }
 
@@ -225,6 +240,21 @@ mod tests {
     #[test]
     fn switches_short_good_example() {
         assert_eq!(decide("пщщв", "ru", "en", true), switch("en"));
+    }
+
+    #[test]
+    fn switches_to_plausible_inflected_candidate() {
+        let converted = default_pair()
+            .convert_from("ltkf", "en", ConversionMode::Text)
+            .unwrap();
+        assert_eq!(converted, "дела");
+        let detector = Detector::with_extra_words(std::iter::empty(), ["дела".to_string()]);
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+        assert_eq!(
+            detector.decide("ltkf", &converted, en, ru, true),
+            Decision::Switch { target: ru }
+        );
     }
 
     #[test]

@@ -1,0 +1,91 @@
+# Feature matrix: Punto Switcher → Retype
+
+Status of every documented Punto behavior against this repository. The
+long-form behavior is in `openspec/changes/add-retype-desktop-switcher/`; the
+active MVP is `openspec/changes/add-retype-mvp/`.
+
+Legend:
+
+- ✅ implemented and exercised on Linux
+- 🟡 implemented and type-checked for Windows/macOS, not runtime-tested
+- 🟠 partial or heuristic
+- ❌ specified but not implemented yet
+
+## Switching and text replacement
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries only |
+| Early switch before the word ends | ❌ | `Detector` supports it; the daemon always waits for a boundary |
+| Manual conversion of the last word | ❌ | CLI `convert` exists; no global hotkey |
+| Manual conversion of the selection | ❌ | CLI `convert` exists; no selection hotkey |
+| Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |
+| Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |
+| Replace the OS layout shortcut | ❌ | |
+| Rules and exceptions | 🟠 | Engine and rule matching exist; no rule editor |
+| Learning suggestions after repeated undo | ❌ | |
+| Per-application layout memory | ❌ | |
+| Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
+| Password/secure-field protection | 🟠 | AT-SPI on Linux, `ES_PASSWORD` on Windows, secure input on macOS |
+| Elevated target handling | 🟠 | Windows detects and warns; does not restart elevated |
+| Caps Lock and double-capital correction | ❌ | |
+| Abbreviation correction | ❌ | |
+
+## Text tools
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Transliteration RU↔EN | ❌ | Specified in `layout-core`; not coded |
+| Case inversion | ❌ | Specified; not coded |
+| Number to words / currency | ❌ | Specified; not coded |
+| Paste without formatting | ❌ | |
+| Clear formatting on copy | ❌ | |
+| Clipboard layout conversion | ❌ | |
+| Autocorrect snippets | ❌ | Specified in `autocorrect`; not coded |
+| Typo corrections | ❌ | |
+
+## Data and history
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Clipboard history | ❌ | Specified in `text-history` |
+| Diary | ❌ | Specified in `text-history` |
+| Diary password / encryption | ❌ | |
+
+## UI and system integration
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| Tray indicator | ✅ | Linux StatusNotifier; Windows native tray |
+| Floating indicator | ✅ | X11 only |
+| Flag-style indicator | ❌ | Text/badge label |
+| Menu bar item | ✅ | macOS, Objective-C runtime |
+| Configurable global hotkeys | 🟠 | Fixed defaults; no UI |
+| Settings UI | 🟠 | CLI/config file and tray toggles; no window |
+| Sound on switch | ✅ | Linux; `sound = true` |
+| Per-event sounds | ❌ | |
+| Autostart | ✅ | Shared `retype-startup` |
+| Search selected text | ❌ | |
+| Multi-user mode | ❌ | Single user by design |
+
+## Wayland and platforms
+
+| Feature | Status | Notes |
+| --- | --- | --- |
+| X11 backend | ✅ | Reference implementation |
+| Wayland privileged evdev/uinput backend | 🟠 | `retype wayland`; starts with granted access, end-to-end conversion not verified |
+| Wayland without privileges | 🟠 | Detected and explained; XWayland clients only |
+| Windows backend | 🟡 | Hook, layout, injection, tray, hotkeys, autostart, elevation check |
+| macOS backend | 🟡 | Event tap, TIS, CGEvent, AX, secure input, hotkeys, menu bar |
+| Runtime tests on Windows/macOS | ❌ | Needs real machines |
+| 24-hour soak test | ❌ | |
+
+## What is still required for a full Punto equivalent
+
+1. Manual conversion hotkeys and selection handling.
+2. Autocorrect snippets and typo correction.
+3. Transliteration, case inversion, number-to-words.
+4. Clipboard history and the diary.
+5. Rules/learning UI and per-app layout memory.
+6. Multi-language detection beyond the RU/EN pair.
+7. Runtime verification on Windows and macOS.

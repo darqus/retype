@@ -40,6 +40,9 @@ pub struct LanguageModel {
     alphabet: HashSet<char>,
     forbidden_prefixes: Vec<String>,
     forbidden_bigrams: HashSet<(char, char)>,
+    /// Trigrams that occur in at least one dictionary word. Used to recognize
+    /// inflected forms that are not listed verbatim.
+    plausible_trigrams: HashSet<u64>,
     /// Sorted and deduplicated.
     words: Vec<String>,
 }
@@ -129,13 +132,16 @@ impl LanguageModel {
         forbidden_prefixes.sort();
         forbidden_prefixes.dedup();
 
-        Ok(Self {
+        let mut model = Self {
             id: id.into(),
             alphabet,
             forbidden_prefixes,
             forbidden_bigrams,
+            plausible_trigrams: HashSet::new(),
             words,
-        })
+        };
+        model.rebuild_trigrams();
+        Ok(model)
     }
 
     pub fn alphabet_len(&self) -> usize {
@@ -144,6 +150,32 @@ impl LanguageModel {
 
     pub fn word_count(&self) -> usize {
         self.words.len()
+    }
+
+    /// Add words and keep the list sorted and unique.
+    pub fn extend_words(&mut self, words: impl IntoIterator<Item = String>) {
+        self.words.extend(words);
+        self.words.sort_unstable();
+        self.words.dedup();
+        self.rebuild_trigrams();
+    }
+
+    fn rebuild_trigrams(&mut self) {
+        self.plausible_trigrams.clear();
+        for word in &self.words {
+            let chars: Vec<char> = word.chars().collect();
+            for window in chars.windows(3) {
+                self.plausible_trigrams
+                    .insert(encode_trigram(window[0], window[1], window[2]));
+            }
+        }
+    }
+
+    fn all_trigrams_plausible(&self, chars: &[char]) -> bool {
+        chars.windows(3).all(|window| {
+            self.plausible_trigrams
+                .contains(&encode_trigram(window[0], window[1], window[2]))
+        })
     }
 
     pub fn has_word(&self, word: &str) -> bool {
@@ -239,12 +271,19 @@ impl LanguageModel {
             score += 120;
         } else if self.has_prefix_lower(&lower) {
             score += 30;
+        } else if len >= 4 && self.all_trigrams_plausible(chars) {
+            // Likely an inflected form of a known word.
+            score += 80;
         } else if len >= 4 {
             score -= 5;
         }
 
         score
     }
+}
+
+fn encode_trigram(a: char, b: char, c: char) -> u64 {
+    ((a as u64) << 42) | ((b as u64) << 21) | (c as u64)
 }
 
 fn lower_char(c: char) -> char {
@@ -348,6 +387,15 @@ back
         assert!(russian_model().word_count() > 10);
         assert!(english_model().has_word("hello"));
         assert!(russian_model().has_word("привет"));
+    }
+
+    #[test]
+    fn extend_words_updates_lookup_and_trigrams() {
+        let mut model = english_model().clone();
+        assert!(!model.has_word("qqzz"));
+        model.extend_words(["qqzz".to_string()]);
+        assert!(model.has_word("qqzz"));
+        assert!(model.all_trigrams_plausible(&['q', 'q', 'z', 'z']));
     }
 
     #[test]

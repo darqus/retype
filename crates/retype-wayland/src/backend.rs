@@ -424,7 +424,21 @@ impl LayoutController for WaylandInput {
                     Err(PlatformError::new(format!("unknown layout `{id}`")))
                 }
             }
-            InjectionMode::LayoutSwitch => self.switch_to_group(id),
+            InjectionMode::LayoutSwitch => match self.switch_to_group(id) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    // The compositor ignored the synthetic shortcut. Clipboard
+                    // paste does not depend on the layout, so degrade instead
+                    // of failing every conversion for the rest of the session.
+                    self.injection = InjectionMode::Paste;
+                    eprintln!("retype: layout switch unavailable; falling back to clipboard paste");
+                    if self.layouts()?.iter().any(|layout| layout.id == id) {
+                        Ok(())
+                    } else {
+                        Err(error)
+                    }
+                }
+            },
         }
     }
 }

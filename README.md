@@ -63,11 +63,12 @@ comparing.
 - On Wayland, global key capture is restricted by design. Retype detects the
   session and says so. With XWayland it can still see X11 clients, but not
   native Wayland applications.
-- A privileged `evdev`/`uinput` backend and compositor portal shortcuts are
-  planned, not part of the MVP. Explicit input access can be inspected,
-  requested, or revoked with
+- An experimental privileged `evdev`/`uinput` backend is available with
+  `retype wayland` after explicit access is granted. Explicit input access can
+  be inspected, requested, or revoked with
   `retype input-access status|rules|request|revoke`, or with
   `packaging/linux/retype-input-access.sh install|uninstall|status`.
+- Compositor portal shortcuts are still future work.
 
 ## Platform plan
 

@@ -25,11 +25,13 @@ use retype_platform::{
     AppContextProvider, Key, LayoutController, LayoutInfo, Result as PlatformResult,
     SecureInputProvider, TextInjector,
 };
+use retype_wayland::WaylandInput;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 enum Command {
     Run,
+    RunWayland,
     Diagnose,
     Convert,
     Detect,
@@ -60,6 +62,13 @@ fn main() -> ExitCode {
 
     match cli.command {
         Command::Run => match run(cli.config_path.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("retype: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::RunWayland => match run_wayland(cli.config_path.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("retype: {error}");
@@ -130,6 +139,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
     while index < args.len() {
         match args[index].as_str() {
             "run" => cli.command = Command::Run,
+            "wayland" | "--wayland-input" => cli.command = Command::RunWayland,
             "convert" => cli.command = Command::Convert,
             "detect" => cli.command = Command::Detect,
             "config" => cli.command = Command::Config,
@@ -168,6 +178,9 @@ fn print_help() {
 
 USAGE:
     retype [run] [--config PATH]   start the desktop agent
+    retype wayland [--config PATH]
+                                  start the privileged evdev/uinput backend
+                                  (requires `input-access request`)
     retype --diagnose [--config PATH]
                                   print the session, layouts, config, and
                                   backend capabilities
@@ -580,17 +593,100 @@ fn sync_layout(platform: &mut X11Platform, agent: &mut Agent, auto_switch: bool)
     }
 }
 
-fn language_for_group(platform: &X11Platform, group: usize) -> Option<String> {
+fn language_for_group(platform: &impl LayoutController, group: usize) -> Option<String> {
     platform.layouts().ok()?.get(group)?.language.clone()
 }
 
-fn group_for_language(platform: &X11Platform, language: &str) -> Option<String> {
+fn group_for_language(platform: &impl LayoutController, language: &str) -> Option<String> {
     platform
         .layouts()
         .ok()?
         .into_iter()
         .find(|layout| layout.language.as_deref() == Some(language))
         .map(|layout| layout.id)
+}
+
+fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let config = Config::load(config_path)?;
+    let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+    let context_exclusions = exclusions.clone();
+    let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+    let mut input = WaylandInput::open()?;
+    let secure = secure_input::start_monitor();
+
+    if let Ok(active) = input.active_layout() {
+        if let Some(language) = active.language {
+            agent.set_active_layout(&language);
+        }
+    }
+    eprintln!("retype {VERSION}: privileged Wayland input (evdev/uinput)");
+    eprintln!(
+        "warning: this mode can observe every keystroke; \
+         revoke access with `retype input-access revoke`"
+    );
+
+    let mut last_context_check = Instant::now() - Duration::from_secs(1);
+    let mut excluded = false;
+    loop {
+        let event = input.next_key()?;
+
+        if last_context_check.elapsed() >= Duration::from_millis(250) {
+            last_context_check = Instant::now();
+            match input.foreground() {
+                Ok(app) => {
+                    excluded = context_exclusions.is_excluded(&app);
+                    if excluded {
+                        agent.reset();
+                    }
+                }
+                Err(_) => excluded = false,
+            }
+        }
+        if excluded {
+            continue;
+        }
+
+        agent.set_secure(secure.get());
+        if secure.get() {
+            continue;
+        }
+
+        if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
+            if let Ok(active) = input.active_layout() {
+                if let Some(language) = active.language {
+                    agent.set_active_layout(&language);
+                }
+            }
+        }
+
+        if let AgentAction::Switch {
+            target_language,
+            typed,
+            converted,
+        } = agent.on_key(event)
+        {
+            let Some(target_layout) = group_for_language(&input, &target_language) else {
+                continue;
+            };
+            let request = ReplacementRequest {
+                target_layout,
+                typed,
+                converted,
+            };
+            let outcome = {
+                let mut target = SecuredTarget {
+                    inner: &mut input,
+                    secure: &secure,
+                };
+                let mut executor =
+                    ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+                executor.execute(&request)
+            };
+            if outcome != ReplacementOutcome::Replaced {
+                eprintln!("retype: replacement not applied: {outcome:?}");
+            }
+        }
+    }
 }
 
 fn apply_switch(
@@ -611,8 +707,8 @@ fn apply_switch(
         converted,
     };
     let outcome = {
-        let mut target = DaemonTarget {
-            platform: &mut *platform,
+        let mut target = SecuredTarget {
+            inner: &mut *platform,
             secure,
         };
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
@@ -630,38 +726,38 @@ fn apply_switch(
     );
 }
 
-/// One object that satisfies `ReplacementTarget`: the X11 backend plus the
+/// One object that satisfies `ReplacementTarget`: a backend plus the
 /// secure-input state from the AT-SPI monitor.
-struct DaemonTarget<'a> {
-    platform: &'a mut X11Platform,
+struct SecuredTarget<'a, T: ?Sized> {
+    inner: &'a mut T,
     secure: &'a secure_input::SharedSecureInput,
 }
 
-impl LayoutController for DaemonTarget<'_> {
+impl<T: LayoutController + ?Sized> LayoutController for SecuredTarget<'_, T> {
     fn layouts(&self) -> PlatformResult<Vec<LayoutInfo>> {
-        self.platform.layouts()
+        self.inner.layouts()
     }
 
     fn active_layout(&self) -> PlatformResult<LayoutInfo> {
-        self.platform.active_layout()
+        self.inner.active_layout()
     }
 
     fn set_layout(&mut self, id: &str) -> PlatformResult<()> {
-        self.platform.set_layout(id)
+        self.inner.set_layout(id)
     }
 }
 
-impl TextInjector for DaemonTarget<'_> {
+impl<T: TextInjector + ?Sized> TextInjector for SecuredTarget<'_, T> {
     fn type_text(&mut self, text: &str) -> PlatformResult<()> {
-        self.platform.type_text(text)
+        self.inner.type_text(text)
     }
 
     fn send_backspaces(&mut self, count: usize) -> PlatformResult<()> {
-        self.platform.send_backspaces(count)
+        self.inner.send_backspaces(count)
     }
 }
 
-impl SecureInputProvider for DaemonTarget<'_> {
+impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
     fn is_secure(&self) -> PlatformResult<bool> {
         self.secure.is_secure()
     }

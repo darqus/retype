@@ -688,6 +688,56 @@ impl X11Platform {
     }
 }
 
+/// A key Retype would send to produce one character.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlannedKey {
+    pub keycode: Keycode,
+    pub shift: bool,
+}
+
+impl X11Platform {
+    /// Character produced by a keycode in a layout group.
+    ///
+    /// `caps_lock` inverts shift for alphabetic keys, matching X11 behavior.
+    pub fn character_for_keycode(
+        &self,
+        keycode: Keycode,
+        shift: bool,
+        caps_lock: bool,
+        group: usize,
+    ) -> Option<char> {
+        let layout = self.layouts.get(group)?;
+        let slot = *self.keymap.keycode_to_slot.get(&keycode)?;
+        let key = layout.keys.get(slot)?;
+        let shifted = if key.unshifted.is_alphabetic() {
+            shift ^ caps_lock
+        } else {
+            shift
+        };
+        Some(if shifted { key.shifted } else { key.unshifted })
+    }
+
+    /// Plan the key events needed to type `text` in the active layout.
+    pub fn plan_text(&self, text: &str) -> Result<Vec<PlannedKey>> {
+        let group = read_group(&self.conn)?;
+        let layout = self
+            .layouts
+            .get(group)
+            .ok_or_else(|| PlatformError::new(format!("X11: unknown layout group {group}")))?;
+        text.chars()
+            .map(|c| {
+                let (keycode, shift) = self.keymap.lookup(layout, c).ok_or_else(|| {
+                    PlatformError::new(format!(
+                        "X11: character {c:?} is not reachable in layout `{}`",
+                        layout.name
+                    ))
+                })?;
+                Ok(PlannedKey { keycode, shift })
+            })
+            .collect()
+    }
+}
+
 impl KeyCapture for X11Platform {
     fn next_input(&mut self) -> Result<InputEvent> {
         match self.next_event()? {

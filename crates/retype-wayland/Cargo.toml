@@ -1,0 +1,15 @@
+[package]
+name = "retype-wayland"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Experimental privileged Wayland input backend for Retype"
+
+[dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+evdev = "0.13"
+retype-agent = { path = "../retype-agent" }
+retype-core = { path = "../retype-core" }
+retype-linux = { path = "../retype-linux" }
+retype-platform = { path = "../retype-platform" }

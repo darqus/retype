@@ -1,0 +1,15 @@
+//! Experimental privileged input backend for Wayland.
+//!
+//! Wayland does not provide global key capture. This crate reads physical
+//! keyboards through `evdev` and injects through a `uinput` virtual keyboard.
+//! It requires explicit user-granted access to `/dev/input` and `/dev/uinput`.
+
+pub mod access;
+pub mod backend;
+pub mod keymap;
+pub mod modifiers;
+
+pub use access::{AccessError, InputAccess};
+pub use backend::WaylandInput;
+pub use keymap::WaylandKeymap;
+pub use modifiers::{ModifierState, TrackedKey};

@@ -53,8 +53,14 @@
   touch text while it is set. X11 itself has no standard secure-input signal,
   so password-like token heuristics and exclusions remain as additional
   protection.
+- An experimental privileged Wayland backend is implemented in
+  `retype-wayland` and runs with `retype wayland`: evdev capture, uinput
+  injection, clipboard paste, modifier/Caps Lock tracking, AT-SPI secure input,
+  and best-effort XWayland foreground context. It requires
+  `retype input-access request` and a re-login. It cannot be runtime-tested
+  here because the current user has no device access.
 - M1 is complete for the Linux/X11 MVP. Remaining platform work is M2
-  (Windows) and M3 (macOS); a full Wayland backend is outside the MVP.
+  (Windows) and M3 (macOS).
 - Wayland detection is implemented; the full degraded-mode UI is not.
 - Live X11 tests are ignored by default and run with
   `cargo test -p retype-linux -- --ignored`.

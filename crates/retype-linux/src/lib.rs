@@ -7,4 +7,4 @@ pub mod session;
 pub mod x11;
 
 pub use session::{DisplayServer, SessionInfo};
-pub use x11::{X11Event, X11Platform};
+pub use x11::{PlannedKey, X11Event, X11Platform};

@@ -338,12 +338,6 @@ mod tests {
     }
 
     #[test]
-    fn dump_badge_for_inspection() {
-        let icon = render_badge("EN", true);
-        std::fs::write("/tmp/opencode/badge.argb", &icon.data).unwrap();
-    }
-
-    #[test]
     fn badge_is_argb32() {
         let icon = render_badge("EN", true);
         assert_eq!(icon.width, ICON_SIZE);

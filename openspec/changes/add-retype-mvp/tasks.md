@@ -92,9 +92,10 @@ Measured 2026-12-09 on Linux x86_64, rustc 1.100.1, release profile:
 
 | Benchmark | Result |
 | --- | --- |
-| Layout conversion | 279 ns/op |
-| Detection | 1.98 µs/op |
-| Full engine token | 2.45 µs/op |
+| Layout conversion | ~163 ns/op |
+| Detection | ~1.15 µs/op |
+| Full engine token | ~1.59 µs/op |
 
 The hook budget is 5 ms at p99, so the core decision path is far below it.
-Re-measure after detector or platform changes.
+Numbers vary with CPU frequency and load; re-measure after detector or
+platform changes.

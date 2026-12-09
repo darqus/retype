@@ -19,8 +19,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -p retype-core --example bench
 ```
 
-Measured on Linux x86_64 (release): layout conversion 279 ns/op, detection
-1.98 µs/op, full engine token 2.45 µs/op. The hook budget is 5 ms p99.
+Measured on Linux x86_64 (release): layout conversion ~163 ns/op, detection
+~1.15 µs/op, full engine token ~1.59 µs/op. The hook budget is 5 ms p99.
+Numbers vary with CPU frequency and load; re-run the benchmark before
+comparing.
 
 ## Read this first
 

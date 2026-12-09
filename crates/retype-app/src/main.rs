@@ -698,7 +698,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         }
         agent.set_secure(secure.get());
 
-        if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
+        if needs_layout_sync(&event.key) {
             let auto = agent.auto_switch();
             sync_layout(&mut platform, &mut agent, auto, &layout_state);
         }
@@ -902,6 +902,18 @@ fn refresh_tray_layout(state: &Arc<Mutex<String>>, platform: &impl LayoutControl
     }
 }
 
+/// Whether this key ends a token or changes context, so the active layout
+/// must be refreshed before the agent evaluates it.
+fn needs_layout_sync(key: &Key) -> bool {
+    match key {
+        Key::Space | Key::Enter | Key::Tab => true,
+        Key::Char(c) => {
+            !c.is_alphanumeric() && !matches!(c, '_' | '\'' | '-' | '@' | '.' | '/' | ':' | '\\')
+        }
+        _ => false,
+    }
+}
+
 fn language_for_group(platform: &impl LayoutController, group: usize) -> Option<String> {
     platform.layouts().ok()?.get(group)?.language.clone()
 }
@@ -1010,7 +1022,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             agent.set_auto_switch(shared);
         }
 
-        if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
+        if needs_layout_sync(&event.key) {
             if let Ok(active) = input.active_layout() {
                 if let Some(language) = active.language {
                     agent.set_active_layout(&language);
@@ -1143,5 +1155,22 @@ impl<T: TextInjector + ?Sized> TextInjector for SecuredTarget<'_, T> {
 impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
     fn is_secure(&self) -> PlatformResult<bool> {
         self.secure.is_secure()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn syncs_layout_on_token_terminators() {
+        assert!(needs_layout_sync(&Key::Space));
+        assert!(needs_layout_sync(&Key::Enter));
+        assert!(needs_layout_sync(&Key::Tab));
+        assert!(needs_layout_sync(&Key::Char('&')));
+        assert!(needs_layout_sync(&Key::Char(',')));
+        assert!(!needs_layout_sync(&Key::Char('a')));
+        assert!(!needs_layout_sync(&Key::Char(':')));
+        assert!(!needs_layout_sync(&Key::Backspace));
     }
 }

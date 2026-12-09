@@ -649,6 +649,11 @@ unsafe extern "C" fn tap_callback(
     event
 }
 
+/// Send a hotkey action to the agent. Used by the menu bar.
+pub(crate) fn send_hotkey(id: &str) {
+    send_event(InputEvent::Hotkey(id.to_string()));
+}
+
 fn send_event(event: InputEvent) {
     if let Ok(sender) = SENDER.lock() {
         if let Some(sender) = sender.as_ref() {

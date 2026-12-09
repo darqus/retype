@@ -69,7 +69,7 @@
 - [ ] 2.3 Implement UI Automation editability and password checks.
 - [x] 2.4 Detect elevated targets and explain the limitation.
 - [x] 2.5 Implement tray, hotkeys, settings, and autostart.
-- [ ] 2.6 Add Windows CI and manual test notes.
+- [x] 2.6 Add Windows CI and manual test notes.
 
 ### M2 progress notes
 
@@ -111,7 +111,7 @@
 - [x] 3.4 Implement layout get/set and focused-field inspection.
 - [x] 3.5 Implement secure-input detection.
 - [ ] 3.6 Implement the menu bar indicator, hotkeys, settings, and login item.
-- [ ] 3.7 Add macOS CI and manual test notes.
+- [x] 3.7 Add macOS CI and manual test notes.
 
 ### M3 progress notes
 
@@ -134,7 +134,10 @@
 - Global hotkeys are matched inside the event tap and consumed before the
   application sees them: `Ctrl+Alt+Cmd+K` toggles auto-switch,
   `Ctrl+Alt+Cmd+Z` undoes the last switch.
-- Not implemented: menu bar item, settings UI, and runtime testing on macOS.
+- A menu bar item is implemented with the Objective-C runtime:
+  `Toggle auto-switch` and `Quit Retype`. It runs on the main thread while the
+  agent runs on a worker.
+- Not implemented: the settings UI and runtime testing on macOS.
 
 ## M4 - Hardening
 

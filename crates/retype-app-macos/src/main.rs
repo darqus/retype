@@ -169,7 +169,18 @@ mod app {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
-        None | Some("run") => app::run(),
+        None | Some("run") => {
+            std::thread::spawn(|| {
+                if let Err(error) = app::run() {
+                    eprintln!("retype: {error}");
+                    std::process::exit(1);
+                }
+            });
+            match retype_macos::menu_bar::run() {
+                Ok(()) => Ok(()),
+                Err(error) => Err(std::io::Error::other(error).into()),
+            }
+        }
         Some("--diagnose") | Some("diagnose") => app::diagnose(),
         Some("convert") | Some("detect") => {
             let convert = args.first().map(String::as_str) == Some("convert");

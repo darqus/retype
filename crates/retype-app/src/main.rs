@@ -9,11 +9,13 @@ mod secure_input;
 mod sound;
 mod tray;
 
+use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use retype_agent::{
@@ -625,6 +627,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         config.exclusions.len()
     );
 
+    let mut queued: VecDeque<X11Event> = VecDeque::new();
     loop {
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
@@ -632,7 +635,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             let _ = platform.update_indicator(shared);
         }
 
-        let raw = match platform.next_event()? {
+        let event = match queued.pop_front() {
+            Some(event) => event,
+            None => platform.next_event()?,
+        };
+        let raw = match event {
             X11Event::Key(raw) => raw,
             X11Event::Hotkey(id) => {
                 if let Some(tool) = selection_tool(&id) {
@@ -733,6 +740,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             layout_changed,
         } = agent.on_key(event)
         {
+            if !x11_input_is_quiet(&mut platform, &mut queued) {
+                if debug_enabled() {
+                    eprintln!("retype: more input arrived; replacement skipped");
+                }
+                agent.cancel_last_action();
+                continue;
+            }
             apply_switch(
                 &mut platform,
                 &mut guard,
@@ -746,6 +760,21 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             refresh_tray_layout(&layout_state, &platform);
         }
     }
+}
+
+/// True when no key press is already queued in the X11 connection.
+///
+/// A replacement deletes text at the caret, so it must not run while newer
+/// keystrokes are waiting: the backspaces would delete them instead.
+fn x11_input_is_quiet(platform: &mut X11Platform, queued: &mut VecDeque<X11Event>) -> bool {
+    while let Ok(Some(event)) = platform.poll_event() {
+        queued.push_back(event);
+    }
+    !queued.iter().any(|event| match event {
+        X11Event::Key(raw) => raw.pressed,
+        X11Event::Hotkey(_) => true,
+        X11Event::IndicatorClicked | X11Event::LayoutChanged(_) => false,
+    })
 }
 
 /// Tool applied to the selected text.
@@ -1071,6 +1100,13 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             layout_changed,
         } = action
         {
+            if !input_is_quiet(&mut input) {
+                if debug_enabled() {
+                    eprintln!("retype: more input arrived; replacement skipped");
+                }
+                agent.cancel_last_action();
+                continue;
+            }
             apply_switch_wayland(
                 &mut input,
                 &secure,
@@ -1082,6 +1118,19 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             );
         }
     }
+}
+
+/// True when no key press arrives in a short window.
+///
+/// A replacement deletes text at the caret, so it must not run while the user
+/// is still typing: the backspaces would delete the newer characters.
+fn input_is_quiet(input: &mut WaylandInput) -> bool {
+    let mut pending = input.take_pending();
+    thread::sleep(Duration::from_millis(12));
+    pending.extend(input.take_pending());
+    let busy = pending.iter().any(|raw| raw.value == 1);
+    input.push_back(pending);
+    !busy
 }
 
 fn apply_switch_wayland(
@@ -1118,6 +1167,7 @@ fn apply_switch_wayland(
     if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
     }
+    let layout_before = input.active_layout().map(|layout| layout.id).ok();
     let request = ReplacementRequest {
         target_layout,
         typed,
@@ -1134,8 +1184,18 @@ fn apply_switch_wayland(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
-    if outcome == ReplacementOutcome::Replaced && layout_changed {
+    let layout_after = input.active_layout().map(|layout| layout.id).ok();
+    // The engine's target may differ from the OS layout, but the backend can
+    // decline to switch (for example paste injection on Wayland, where the
+    // compositor owns the layout). Only signal a switch that really happened.
+    let layout_actually_changed = match (layout_before, layout_after) {
+        (Some(before), Some(after)) => before != after,
+        _ => true,
+    };
+    if outcome == ReplacementOutcome::Replaced && layout_changed && layout_actually_changed {
         sound::play_switch();
+    } else if outcome == ReplacementOutcome::Replaced && layout_changed && debug_enabled() {
+        eprintln!("retype: layout did not change; switch sound suppressed");
     } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
@@ -1157,6 +1217,7 @@ fn apply_switch(
         eprintln!("retype: no X11 layout for language `{target_language}`");
         return;
     };
+    let layout_before = platform.active_layout().map(|layout| layout.id).ok();
     let request = ReplacementRequest {
         target_layout,
         typed,
@@ -1173,8 +1234,15 @@ fn apply_switch(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
-    if outcome == ReplacementOutcome::Replaced && layout_changed {
+    let layout_after = platform.active_layout().map(|layout| layout.id).ok();
+    let layout_actually_changed = match (layout_before, layout_after) {
+        (Some(before), Some(after)) => before != after,
+        _ => true,
+    };
+    if outcome == ReplacementOutcome::Replaced && layout_changed && layout_actually_changed {
         sound::play_switch();
+    } else if outcome == ReplacementOutcome::Replaced && layout_changed && debug_enabled() {
+        eprintln!("retype: layout did not change; switch sound suppressed");
     } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }

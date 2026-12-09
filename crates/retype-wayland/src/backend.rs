@@ -4,6 +4,7 @@
 //! and emits through a virtual keyboard. That is why it requires explicit
 //! device access and why it can see everything, including passwords.
 
+use std::collections::VecDeque;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -54,6 +55,8 @@ pub struct RawKey {
 /// Privileged Wayland input backend.
 pub struct WaylandInput {
     receiver: Receiver<RawKey>,
+    /// Events moved out of the channel and waiting to be processed again.
+    pending: VecDeque<RawKey>,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
     modifiers: ModifierState,
@@ -148,6 +151,7 @@ impl WaylandInput {
 
         Ok(Self {
             receiver,
+            pending: VecDeque::new(),
             virtual_keyboard,
             keymap,
             modifiers: ModifierState::default(),
@@ -165,10 +169,13 @@ impl WaylandInput {
     /// Block until the next translated key event.
     pub fn next_key(&mut self) -> Result<KeyEvent> {
         loop {
-            let raw = self
-                .receiver
-                .recv()
-                .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?;
+            let raw = match self.pending.pop_front() {
+                Some(raw) => raw,
+                None => self
+                    .receiver
+                    .recv()
+                    .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?,
+            };
 
             self.refresh_group();
 
@@ -225,6 +232,23 @@ impl WaylandInput {
             alt: self.modifiers.alt,
             shift: self.modifiers.shift,
             meta: self.modifiers.meta,
+        }
+    }
+
+    /// Move queued raw events out of the channel so the caller can inspect
+    /// them before injecting anything.
+    pub fn take_pending(&mut self) -> Vec<RawKey> {
+        let mut events = Vec::new();
+        while let Ok(raw) = self.receiver.try_recv() {
+            events.push(raw);
+        }
+        events
+    }
+
+    /// Put inspected events back in front of the queue.
+    pub fn push_back(&mut self, events: Vec<RawKey>) {
+        for raw in events.into_iter().rev() {
+            self.pending.push_front(raw);
         }
     }
 

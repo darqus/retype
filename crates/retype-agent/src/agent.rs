@@ -250,6 +250,14 @@ impl Agent {
         }
     }
 
+    /// Roll back the last engine action without executing it.
+    ///
+    /// Used when the platform layer decides the replacement is no longer safe
+    /// (for example, more input arrived and the caret moved).
+    pub fn cancel_last_action(&mut self) {
+        let _ = self.engine.undo();
+    }
+
     /// Process a registered global hotkey by id.
     pub fn on_hotkey(&mut self, id: &str) -> AgentAction {
         match id {

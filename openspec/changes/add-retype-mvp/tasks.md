@@ -18,7 +18,7 @@
 - [x] 1.1 Define the platform traits.
 - [x] 1.2 Implement X11 key capture and injection.
 - [x] 1.3 Implement XKB layout get/set.
-- [ ] 1.4 Implement the replacement transaction and injected-event guard.
+- [x] 1.4 Implement the replacement transaction and injected-event guard.
 - [ ] 1.5 Implement foreground-app identity and exclusions.
 - [ ] 1.6 Implement secure-input and password-field checks.
 - [ ] 1.7 Implement global hotkeys.
@@ -29,7 +29,13 @@
 
 ## M1 progress notes
 
-- Foreground application identity is implemented; exclusion matching is not.
+- The headless daemon loop is implemented in `retype-app`: raw capture →
+  `Engine` → safe replacement → injected-event suppression.
+- Replacement includes the triggering space so the caret does not delete it.
+  Enter and Tab boundaries do not trigger a switch because they can have side
+  effects.
+- Foreground application identity and exclusion matching are implemented as
+  libraries; the daemon does not consult exclusions yet.
 - Wayland detection is implemented; the full degraded-mode UI is not.
 - Live X11 tests are ignored by default and run with
   `cargo test -p retype-linux -- --ignored`.

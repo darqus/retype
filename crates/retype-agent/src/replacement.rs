@@ -4,7 +4,7 @@
 //! text, deletes by grapheme cluster, types the replacement, and attempts a
 //! rollback if a step fails.
 
-use retype_platform::{LayoutController, PlatformError, SecureInputProvider, TextInjector};
+use retype_platform::{PlatformError, ReplacementTarget};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// What to replace and where.
@@ -60,29 +60,17 @@ impl Default for ReplacementConfig {
 
 /// Performs one replacement using platform primitives.
 pub struct ReplacementExecutor<'a> {
-    layout: &'a mut dyn LayoutController,
-    injector: &'a mut dyn TextInjector,
-    secure_input: &'a dyn SecureInputProvider,
+    target: &'a mut dyn ReplacementTarget,
     config: ReplacementConfig,
 }
 
 impl<'a> ReplacementExecutor<'a> {
-    pub fn new(
-        layout: &'a mut dyn LayoutController,
-        injector: &'a mut dyn TextInjector,
-        secure_input: &'a dyn SecureInputProvider,
-        config: ReplacementConfig,
-    ) -> Self {
-        Self {
-            layout,
-            injector,
-            secure_input,
-            config,
-        }
+    pub fn new(target: &'a mut dyn ReplacementTarget, config: ReplacementConfig) -> Self {
+        Self { target, config }
     }
 
     pub fn execute(&mut self, request: &ReplacementRequest) -> ReplacementOutcome {
-        match self.secure_input.is_secure() {
+        match self.target.is_secure() {
             Ok(true) => return ReplacementOutcome::Skipped(SkipReason::SecureInput),
             Err(_) => return ReplacementOutcome::Skipped(SkipReason::SecureInputUnknown),
             Ok(false) => {}
@@ -98,25 +86,25 @@ impl<'a> ReplacementExecutor<'a> {
             return ReplacementOutcome::Skipped(SkipReason::TooLong);
         }
 
-        let previous = match self.layout.active_layout() {
+        let previous = match self.target.active_layout() {
             Ok(layout) => layout.id,
             Err(error) => return ReplacementOutcome::LayoutReadFailed(error),
         };
-        if let Err(error) = self.layout.set_layout(&request.target_layout) {
+        if let Err(error) = self.target.set_layout(&request.target_layout) {
             return ReplacementOutcome::LayoutSwitchFailed(error);
         }
 
-        if let Err(error) = self.injector.send_backspaces(graphemes) {
-            let layout_restored = self.layout.set_layout(&previous).is_ok();
+        if let Err(error) = self.target.send_backspaces(graphemes) {
+            let layout_restored = self.target.set_layout(&previous).is_ok();
             return ReplacementOutcome::DeleteFailed {
                 error,
                 layout_restored,
             };
         }
 
-        if let Err(error) = self.injector.type_text(&request.converted) {
-            let layout_restored = self.layout.set_layout(&previous).is_ok();
-            let text_restored = self.injector.type_text(&request.typed).is_ok();
+        if let Err(error) = self.target.type_text(&request.converted) {
+            let layout_restored = self.target.set_layout(&previous).is_ok();
+            let text_restored = self.target.type_text(&request.typed).is_ok();
             return ReplacementOutcome::TypeFailed {
                 error,
                 layout_restored,
@@ -131,8 +119,10 @@ impl<'a> ReplacementExecutor<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use retype_platform::testing::{FakeLayout, FakeSecureInput, RecordingInjector};
-    use retype_platform::{LayoutInfo, Result};
+    use retype_platform::testing::FakeLayout;
+    use retype_platform::{
+        LayoutController, LayoutInfo, Result, SecureInputProvider, TextInjector,
+    };
 
     fn layout(id: &str) -> LayoutInfo {
         LayoutInfo {
@@ -150,66 +140,116 @@ mod tests {
         }
     }
 
-    fn fake_layout() -> FakeLayout {
-        FakeLayout::new([layout("en"), layout("ru")], "en")
+    #[derive(Default)]
+    struct TestInjector {
+        text: String,
+        backspaces: usize,
+        fail_backspaces: bool,
+        fail_type_calls: usize,
+    }
+
+    impl TextInjector for TestInjector {
+        fn type_text(&mut self, text: &str) -> Result<()> {
+            if self.fail_type_calls > 0 {
+                self.fail_type_calls -= 1;
+                return Err(PlatformError::new("boom"));
+            }
+            self.text.push_str(text);
+            Ok(())
+        }
+
+        fn send_backspaces(&mut self, count: usize) -> Result<()> {
+            if self.fail_backspaces {
+                return Err(PlatformError::new("no backspace"));
+            }
+            self.backspaces += count;
+            Ok(())
+        }
+    }
+
+    struct TestTarget {
+        layout: FakeLayout,
+        injector: TestInjector,
+        secure: bool,
+        secure_error: bool,
+    }
+
+    impl TestTarget {
+        fn new() -> Self {
+            Self {
+                layout: FakeLayout::new([layout("en"), layout("ru")], "en"),
+                injector: TestInjector::default(),
+                secure: false,
+                secure_error: false,
+            }
+        }
+    }
+
+    impl LayoutController for TestTarget {
+        fn layouts(&self) -> Result<Vec<LayoutInfo>> {
+            self.layout.layouts()
+        }
+
+        fn active_layout(&self) -> Result<LayoutInfo> {
+            self.layout.active_layout()
+        }
+
+        fn set_layout(&mut self, id: &str) -> Result<()> {
+            self.layout.set_layout(id)
+        }
+    }
+
+    impl TextInjector for TestTarget {
+        fn type_text(&mut self, text: &str) -> Result<()> {
+            self.injector.type_text(text)
+        }
+
+        fn send_backspaces(&mut self, count: usize) -> Result<()> {
+            self.injector.send_backspaces(count)
+        }
+    }
+
+    impl SecureInputProvider for TestTarget {
+        fn is_secure(&self) -> Result<bool> {
+            if self.secure_error {
+                Err(PlatformError::new("no idea"))
+            } else {
+                Ok(self.secure)
+            }
+        }
     }
 
     #[test]
     fn successful_replacement() {
-        let mut layout = fake_layout();
-        let mut injector = RecordingInjector::default();
-        let secure = FakeSecureInput::default();
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         let outcome = executor.execute(&request("ru", "ghbdtn", "привет"));
         assert_eq!(outcome, ReplacementOutcome::Replaced);
-        assert_eq!(injector.backspaces, 6);
-        assert_eq!(injector.text, "привет");
-        assert_eq!(layout.active, "ru");
+        assert_eq!(target.injector.backspaces, 6);
+        assert_eq!(target.injector.text, "привет");
+        assert_eq!(target.layout.active, "ru");
     }
 
     #[test]
     fn secure_input_skips_everything() {
-        let mut layout = fake_layout();
-        let mut injector = RecordingInjector::default();
-        let secure = FakeSecureInput { secure: true };
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        target.secure = true;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         let outcome = executor.execute(&request("ru", "ghbdtn", "привет"));
         assert_eq!(
             outcome,
             ReplacementOutcome::Skipped(SkipReason::SecureInput)
         );
-        assert_eq!(injector.backspaces, 0);
-        assert!(injector.text.is_empty());
-        assert_eq!(layout.active, "en");
+        assert_eq!(target.injector.backspaces, 0);
+        assert!(target.injector.text.is_empty());
+        assert_eq!(target.layout.active, "en");
     }
 
     #[test]
     fn unknown_secure_state_fails_closed() {
-        struct BrokenSecure;
-        impl SecureInputProvider for BrokenSecure {
-            fn is_secure(&self) -> Result<bool> {
-                Err(PlatformError::new("no idea"))
-            }
-        }
-        let mut layout = fake_layout();
-        let mut injector = RecordingInjector::default();
-        let secure = BrokenSecure;
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        target.secure_error = true;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         assert_eq!(
             executor.execute(&request("ru", "ghbdtn", "привет")),
             ReplacementOutcome::Skipped(SkipReason::SecureInputUnknown)
@@ -218,58 +258,20 @@ mod tests {
 
     #[test]
     fn layout_switch_failure_leaves_text_alone() {
-        let mut layout = fake_layout();
-        let mut injector = RecordingInjector::default();
-        let secure = FakeSecureInput::default();
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         let outcome = executor.execute(&request("de", "ghbdtn", "привет"));
         assert!(matches!(outcome, ReplacementOutcome::LayoutSwitchFailed(_)));
-        assert_eq!(injector.backspaces, 0);
-        assert!(injector.text.is_empty());
-        assert_eq!(layout.active, "en");
+        assert_eq!(target.injector.backspaces, 0);
+        assert!(target.injector.text.is_empty());
+        assert_eq!(target.layout.active, "en");
     }
 
     #[test]
     fn type_failure_restores_layout_and_text() {
-        struct FlakyInjector {
-            fail_type_calls: usize,
-            text: String,
-            backspaces: usize,
-        }
-        impl TextInjector for FlakyInjector {
-            fn type_text(&mut self, text: &str) -> Result<()> {
-                if self.fail_type_calls > 0 {
-                    self.fail_type_calls -= 1;
-                    return Err(PlatformError::new("boom"));
-                }
-                self.text.push_str(text);
-                Ok(())
-            }
-
-            fn send_backspaces(&mut self, count: usize) -> Result<()> {
-                self.backspaces += count;
-                Ok(())
-            }
-        }
-
-        let mut layout = fake_layout();
-        let mut injector = FlakyInjector {
-            fail_type_calls: 1,
-            text: String::new(),
-            backspaces: 0,
-        };
-        let secure = FakeSecureInput::default();
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        target.injector.fail_type_calls = 1;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         let outcome = executor.execute(&request("ru", "ghbdtn", "привет"));
         assert_eq!(
             outcome,
@@ -279,33 +281,16 @@ mod tests {
                 text_restored: true,
             }
         );
-        assert_eq!(injector.backspaces, 6);
-        assert_eq!(injector.text, "ghbdtn");
-        assert_eq!(layout.active, "en");
+        assert_eq!(target.injector.backspaces, 6);
+        assert_eq!(target.injector.text, "ghbdtn");
+        assert_eq!(target.layout.active, "en");
     }
 
     #[test]
     fn delete_failure_restores_layout() {
-        struct FailingBackspace;
-        impl TextInjector for FailingBackspace {
-            fn type_text(&mut self, _text: &str) -> Result<()> {
-                Ok(())
-            }
-
-            fn send_backspaces(&mut self, _count: usize) -> Result<()> {
-                Err(PlatformError::new("no backspace"))
-            }
-        }
-
-        let mut layout = fake_layout();
-        let mut injector = FailingBackspace;
-        let secure = FakeSecureInput::default();
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        target.injector.fail_backspaces = true;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         let outcome = executor.execute(&request("ru", "ghbdtn", "привет"));
         assert_eq!(
             outcome,
@@ -314,20 +299,13 @@ mod tests {
                 layout_restored: true,
             }
         );
-        assert_eq!(layout.active, "en");
+        assert_eq!(target.layout.active, "en");
     }
 
     #[test]
     fn no_change_and_empty_are_skipped() {
-        let mut layout = fake_layout();
-        let mut injector = RecordingInjector::default();
-        let secure = FakeSecureInput::default();
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         assert_eq!(
             executor.execute(&request("ru", "ghbdtn", "ghbdtn")),
             ReplacementOutcome::Skipped(SkipReason::NoChange)
@@ -340,37 +318,24 @@ mod tests {
 
     #[test]
     fn too_long_is_skipped() {
-        let mut layout = fake_layout();
-        let mut injector = RecordingInjector::default();
-        let secure = FakeSecureInput::default();
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig { max_typed_len: 3 },
-        );
+        let mut target = TestTarget::new();
+        let mut executor =
+            ReplacementExecutor::new(&mut target, ReplacementConfig { max_typed_len: 3 });
         assert_eq!(
             executor.execute(&request("ru", "abcdef", "x")),
             ReplacementOutcome::Skipped(SkipReason::TooLong)
         );
-        assert_eq!(injector.backspaces, 0);
+        assert_eq!(target.injector.backspaces, 0);
     }
 
     #[test]
     fn counts_grapheme_clusters_not_chars() {
-        let mut layout = fake_layout();
-        let mut injector = RecordingInjector::default();
-        let secure = FakeSecureInput::default();
-        let mut executor = ReplacementExecutor::new(
-            &mut layout,
-            &mut injector,
-            &secure,
-            ReplacementConfig::default(),
-        );
+        let mut target = TestTarget::new();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         let family = "👩‍👩‍👧‍👦";
         assert!(family.chars().count() > 1);
         let outcome = executor.execute(&request("ru", family, "x"));
         assert_eq!(outcome, ReplacementOutcome::Replaced);
-        assert_eq!(injector.backspaces, 1);
+        assert_eq!(target.injector.backspaces, 1);
     }
 }

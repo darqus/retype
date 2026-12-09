@@ -95,14 +95,23 @@ impl Engine {
         self.buffer.len()
     }
 
-    /// Set the active layout. Returns false for a layout outside the pair.
+    /// Set the active layout and reset the buffer. Returns false for a layout
+    /// outside the pair.
     pub fn set_active_layout(&mut self, layout: impl Into<String>) -> bool {
+        if !self.update_active_layout(layout) {
+            return false;
+        }
+        self.reset();
+        true
+    }
+
+    /// Set the active layout without discarding the current token.
+    pub fn update_active_layout(&mut self, layout: impl Into<String>) -> bool {
         let layout = layout.into();
         if self.pair.layout(&layout).is_none() {
             return false;
         }
         self.active_layout = layout;
-        self.reset();
         true
     }
 
@@ -144,6 +153,13 @@ impl Engine {
         if !token.is_usable() {
             return EngineAction::None;
         }
+        // A space can be safely deleted and retyped with the word. Other
+        // whitespace (Enter, Tab) can have side effects and is not replaced.
+        let suffix = match token.terminator {
+            Some(' ') => " ",
+            Some(_) => return EngineAction::None,
+            None => "",
+        };
 
         match self.rules.decide(&token.raw) {
             Some(RuleAction::DoNotConvert) => return EngineAction::None,
@@ -181,7 +197,11 @@ impl Engine {
         {
             Decision::Switch { .. } => {
                 let converted_raw = splice(&token.raw, &token.core, &converted);
-                self.commit(target_id, token.raw, converted_raw)
+                self.commit(
+                    target_id,
+                    format!("{}{suffix}", token.raw),
+                    format!("{converted_raw}{suffix}"),
+                )
             }
             Decision::None => EngineAction::None,
         }
@@ -191,6 +211,11 @@ impl Engine {
         if !token.core.chars().all(char::is_alphabetic) {
             return EngineAction::None;
         }
+        let suffix = match token.terminator {
+            Some(' ') => " ",
+            Some(_) => return EngineAction::None,
+            None => "",
+        };
         let Some(target) = self.pair.other(&self.active_layout) else {
             return EngineAction::None;
         };
@@ -205,7 +230,11 @@ impl Engine {
             return EngineAction::None;
         }
         let converted_raw = splice(&token.raw, &token.core, &converted);
-        self.commit(target_id, token.raw.clone(), converted_raw)
+        self.commit(
+            target_id,
+            format!("{}{suffix}", token.raw),
+            format!("{converted_raw}{suffix}"),
+        )
     }
 
     fn commit(&mut self, target_layout: String, typed: String, converted: String) -> EngineAction {
@@ -271,8 +300,8 @@ mod tests {
             action,
             EngineAction::Switch {
                 target_layout: "ru".into(),
-                typed: "ghbdtn".into(),
-                converted: "привет".into(),
+                typed: "ghbdtn ".into(),
+                converted: "привет ".into(),
             }
         );
         assert_eq!(engine.active_layout(), "ru");
@@ -294,8 +323,8 @@ mod tests {
             undo,
             EngineAction::Switch {
                 target_layout: "en".into(),
-                typed: "привет".into(),
-                converted: "ghbdtn".into(),
+                typed: "привет ".into(),
+                converted: "ghbdtn ".into(),
             }
         );
         assert_eq!(engine.active_layout(), "en");
@@ -338,8 +367,8 @@ mod tests {
             action,
             EngineAction::Switch {
                 target_layout: "en".into(),
-                typed: "внж".into(),
-                converted: "dy;".into(),
+                typed: "внж ".into(),
+                converted: "dy; ".into(),
             }
         );
     }
@@ -362,6 +391,13 @@ mod tests {
                 converted: "привет,".into(),
             }
         );
+    }
+
+    #[test]
+    fn enter_and_tab_do_not_trigger_a_switch() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(type_text(&mut engine, "ghbdtn\n"), EngineAction::None);
+        assert_eq!(type_text(&mut engine, "ghbdtn\t"), EngineAction::None);
     }
 
     #[test]

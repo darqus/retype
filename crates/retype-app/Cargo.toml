@@ -1,0 +1,17 @@
+[package]
+name = "retype-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Retype desktop agent"
+
+[[bin]]
+name = "retype"
+path = "src/main.rs"
+
+[dependencies]
+retype-agent = { path = "../retype-agent" }
+retype-core = { path = "../retype-core" }
+retype-linux = { path = "../retype-linux" }
+retype-platform = { path = "../retype-platform" }

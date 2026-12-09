@@ -118,6 +118,11 @@ pub trait SecureInputProvider {
     fn is_secure(&self) -> Result<bool>;
 }
 
+/// Everything the replacement executor needs from one platform object.
+pub trait ReplacementTarget: LayoutController + TextInjector + SecureInputProvider {}
+
+impl<T: LayoutController + TextInjector + SecureInputProvider> ReplacementTarget for T {}
+
 /// Fakes for tests and for the platform-independent application tests.
 pub mod testing {
     use super::*;

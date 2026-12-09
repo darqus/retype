@@ -197,6 +197,7 @@ pub struct X11Platform {
     group: usize,
     modifiers: ModifierState,
     atoms: Atoms,
+    injected: Vec<RawKey>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -250,12 +251,18 @@ impl X11Platform {
             group,
             modifiers: ModifierState::default(),
             atoms,
+            injected: Vec::new(),
         })
     }
 
     /// The root window.
     pub fn root(&self) -> Window {
         self.root
+    }
+
+    /// Drain the key events injected since the last call.
+    pub fn take_injected(&mut self) -> Vec<RawKey> {
+        std::mem::take(&mut self.injected)
     }
 
     /// Re-read the active XKB group into the capture cache.
@@ -374,7 +381,7 @@ impl X11Platform {
         }
     }
 
-    fn fake_key(&self, keycode: Keycode, press: bool) -> Result<()> {
+    fn fake_key(&mut self, keycode: Keycode, press: bool) -> Result<()> {
         let event_type = if press {
             xproto::KEY_PRESS_EVENT
         } else {
@@ -385,10 +392,14 @@ impl X11Platform {
             .map_err(xerr)?
             .check()
             .map_err(xerr)?;
+        self.injected.push(RawKey {
+            keycode,
+            pressed: press,
+        });
         Ok(())
     }
 
-    fn send_key(&self, keycode: Keycode, shift: bool) -> Result<()> {
+    fn send_key(&mut self, keycode: Keycode, shift: bool) -> Result<()> {
         if shift {
             self.fake_key(self.keymap.shift, true)?;
         }

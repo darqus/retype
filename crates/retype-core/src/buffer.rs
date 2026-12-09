@@ -16,6 +16,9 @@ pub struct Token {
     pub core: String,
     /// True when the token exceeded the buffer limit and was truncated.
     pub overflowed: bool,
+    /// Whitespace that ended the token, if any. Terminating punctuation is
+    /// already part of `raw`.
+    pub terminator: Option<char>,
 }
 
 impl Token {
@@ -63,7 +66,7 @@ impl TokenBuffer {
     /// Returns `Some(token)` when the character ended the token.
     pub fn push(&mut self, c: char) -> Option<Token> {
         if c.is_whitespace() {
-            return self.flush();
+            return self.flush_with(Some(c));
         }
 
         if self.raw.is_empty() {
@@ -110,6 +113,10 @@ impl TokenBuffer {
 
     /// Flush the current token, if any, and clear the buffer.
     pub fn flush(&mut self) -> Option<Token> {
+        self.flush_with(None)
+    }
+
+    fn flush_with(&mut self, terminator: Option<char>) -> Option<Token> {
         if self.raw.is_empty() {
             return None;
         }
@@ -122,6 +129,7 @@ impl TokenBuffer {
             raw,
             core,
             overflowed,
+            terminator,
         })
     }
 
@@ -162,6 +170,7 @@ mod tests {
         let token = buffer.push(' ').unwrap();
         assert_eq!(token.raw, "ghbdtn");
         assert_eq!(token.core, "ghbdtn");
+        assert_eq!(token.terminator, Some(' '));
         assert!(!token.overflowed);
         assert!(buffer.is_empty());
     }

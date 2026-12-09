@@ -49,6 +49,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "retype-app"
+version = "0.1.0"
+dependencies = [
+ "retype-agent",
+ "retype-core",
+ "retype-linux",
+ "retype-platform",
+]
+
+[[package]]
 name = "retype-core"
 version = "0.1.0"
 

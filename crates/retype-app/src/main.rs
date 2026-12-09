@@ -4,7 +4,6 @@
 //! `retype-agent`, and suppress the agent's own injected events.
 
 mod secure_input;
-mod text_commands;
 mod tray;
 
 use std::error::Error;
@@ -209,9 +208,9 @@ fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let result = if convert {
-        text_commands::convert(from, &text)
+        retype_agent::text::convert(from, &text)
     } else {
-        text_commands::detect(from, &text)
+        retype_agent::text::detect(from, &text)
     };
     match result {
         Ok(output) => {

@@ -8,6 +8,7 @@ pub mod agent;
 pub mod exclusion;
 pub mod replacement;
 pub mod synthetic;
+pub mod text;
 
 pub use agent::{Agent, AgentAction};
 pub use exclusion::{ExclusionEntry, ExclusionKind, ExclusionSet};

@@ -181,6 +181,18 @@ fn main() {
     let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
         None | Some("run") => app::run(),
         Some("--diagnose") | Some("diagnose") => app::diagnose(),
+        Some("convert") | Some("detect") => {
+            let convert = args.first().map(String::as_str) == Some("convert");
+            match retype_agent::text::run(convert, &args[1..]) {
+                Ok(output) => {
+                    println!("{output}");
+                    Ok(())
+                }
+                Err(error) => {
+                    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error).into())
+                }
+            }
+        }
         Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -242,6 +254,8 @@ fn print_help() {
 USAGE:
     retype-win [run]                start the Windows agent
     retype-win --diagnose           print layouts, config, and permissions
+    retype-win convert <en|ru> <text>
+    retype-win detect <en|ru> <text>
     retype-win --autostart-enable   start at login
     retype-win --autostart-disable  remove the login entry
     retype-win --autostart-status   print the login entry state

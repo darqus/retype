@@ -14,6 +14,22 @@ pub fn convert(from: &str, text: &str) -> Result<String, String> {
         .ok_or_else(|| format!("cannot convert from `{from}`"))
 }
 
+/// Parse text-command arguments and return the output line.
+pub fn run(convert: bool, args: &[String]) -> Result<String, String> {
+    let Some(from) = args.first() else {
+        return Err("expected a layout (en or ru) and text".into());
+    };
+    let text = args[1..].join(" ");
+    if text.is_empty() {
+        return Err("expected text".into());
+    }
+    if convert {
+        self::convert(from, &text)
+    } else {
+        detect(from, &text)
+    }
+}
+
 /// Decide whether `text` should be switched, without touching the OS.
 pub fn detect(from: &str, text: &str) -> Result<String, String> {
     let pair = default_pair();
@@ -80,5 +96,18 @@ mod tests {
     fn keeps_correct_text() {
         assert!(detect("ru", "привет").unwrap().starts_with("keep"));
         assert!(detect("en", "hello").unwrap().starts_with("keep"));
+    }
+
+    #[test]
+    fn run_parses_arguments() {
+        let args = vec!["en".to_string(), "ghbdtn".to_string()];
+        assert_eq!(run(true, &args).unwrap(), "привет");
+        assert!(run(false, &args).unwrap().starts_with("switch to ru"));
+    }
+
+    #[test]
+    fn run_rejects_missing_arguments() {
+        assert!(run(true, &[]).is_err());
+        assert!(run(true, &["en".to_string()]).is_err());
     }
 }

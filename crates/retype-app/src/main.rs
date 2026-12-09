@@ -727,16 +727,20 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             let Some(target_layout) = group_for_language(&input, &target_language) else {
                 continue;
             };
+            // Terminals do not paste with Ctrl+V.
             let paste_shortcut = if secure.is_terminal() {
                 PasteShortcut::CtrlShiftV
             } else {
                 config.paste_shortcut
             };
             input.set_paste_shortcut(paste_shortcut);
+            input.set_layout_switch(config.layout_switch);
+            input.set_injection_mode(config.injection);
             if debug_enabled() {
                 eprintln!(
                     "retype: replacing {typed:?} with {converted:?} in layout {target_layout:?} \
-                     (paste: {})",
+                     (injection: {}, paste: {})",
+                    config.injection.as_str(),
                     paste_shortcut.as_str()
                 );
             }

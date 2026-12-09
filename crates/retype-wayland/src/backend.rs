@@ -135,6 +135,7 @@ impl WaylandInput {
             KEY_INSERT,
             KEY_SPACE,
             KEY_K,
+            KEY_RIGHT,
         ]);
         let virtual_keyboard = create_virtual_keyboard(&virtual_keys)?;
 
@@ -277,6 +278,15 @@ impl WaylandInput {
             }
         }
 
+        // Terminal paste shortcuts often leave the pasted text selected.
+        // Right collapses a selection to its end and is a no-op at end of line.
+        if matches!(
+            self.paste_shortcut,
+            PasteShortcut::CtrlShiftV | PasteShortcut::ShiftInsert
+        ) {
+            self.tap(KeyCode(KEY_RIGHT))?;
+        }
+
         self.pending_text = None;
         if let Some(previous) = self.previous_clipboard.take() {
             thread::spawn(move || {
@@ -375,26 +385,43 @@ impl WaylandInput {
     fn send_layout_shortcut(&mut self) -> Result<()> {
         match self.layout_switch {
             LayoutSwitchShortcut::SuperSpace => {
-                self.chord(&[KeyCode(KEY_LEFTMETA)], KeyCode(KEY_SPACE))
+                self.layout_chord(&[KeyCode(KEY_LEFTMETA)], KeyCode(KEY_SPACE))
             }
             LayoutSwitchShortcut::AltShift => {
                 self.modifier_combo(&[KeyCode(KEY_LEFTALT), KeyCode(KEY_LEFTSHIFT)])
             }
-            LayoutSwitchShortcut::CtrlAltK => self.chord(
+            LayoutSwitchShortcut::CtrlAltK => self.layout_chord(
                 &[KeyCode(KEY_LEFTCTRL), KeyCode(KEY_LEFTALT)],
                 KeyCode(KEY_K),
             ),
         }
     }
 
+    /// Slower chord for compositor shortcuts, which expect a human-like hold.
+    fn layout_chord(&mut self, modifiers: &[KeyCode], key: KeyCode) -> Result<()> {
+        for modifier in modifiers {
+            self.key(*modifier, 1)?;
+            thread::sleep(Duration::from_millis(30));
+        }
+        self.key(key, 1)?;
+        thread::sleep(Duration::from_millis(60));
+        self.key(key, 0)?;
+        thread::sleep(Duration::from_millis(30));
+        for modifier in modifiers.iter().rev() {
+            self.key(*modifier, 0)?;
+            thread::sleep(Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
     fn modifier_combo(&mut self, keys: &[KeyCode]) -> Result<()> {
         for key in keys {
             self.key(*key, 1)?;
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_millis(30));
         }
         for key in keys.iter().rev() {
             self.key(*key, 0)?;
-            thread::sleep(Duration::from_millis(5));
+            thread::sleep(Duration::from_millis(30));
         }
         Ok(())
     }

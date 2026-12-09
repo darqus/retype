@@ -326,6 +326,10 @@ impl LanguageModel {
             .count();
         score -= (bad_bigrams as i32) * 25;
 
+        if is_vowel_heavy(chars) {
+            score -= 40;
+        }
+
         // Penalize implausible vowel/consonant runs.
         let mut run = 0usize;
         let mut previous_vowel: Option<bool> = None;
@@ -370,6 +374,18 @@ fn encode_trigram(a: char, b: char, c: char) -> u64 {
 
 fn lower_char(c: char) -> char {
     c.to_lowercase().next().unwrap_or(c)
+}
+
+fn is_vowel_heavy(chars: &[char]) -> bool {
+    let vowels = chars
+        .iter()
+        .filter(|c| c.is_alphabetic() && is_vowel(**c))
+        .count();
+    let consonants = chars
+        .iter()
+        .filter(|c| c.is_alphabetic() && !is_vowel(**c))
+        .count();
+    vowels > consonants + 1
 }
 
 fn is_vowel(c: char) -> bool {
@@ -500,6 +516,13 @@ back
         assert!(!english_model().in_alphabet('п'));
         assert!(russian_model().in_alphabet('П'));
         assert!(!russian_model().in_alphabet('a'));
+    }
+
+    #[test]
+    fn vowel_heavy_words_are_flagged() {
+        assert!(is_vowel_heavy(&['у', 'е', 'т', 'а']));
+        assert!(!is_vowel_heavy(&['д', 'е', 'л', 'а']));
+        assert!(!is_vowel_heavy(&['п', 'р', 'и', 'в', 'е', 'т']));
     }
 
     #[test]

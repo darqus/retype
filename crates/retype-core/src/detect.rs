@@ -274,6 +274,29 @@ mod tests {
     }
 
     #[test]
+    fn rejects_vowel_heavy_conversion_but_keeps_real_words() {
+        let russian = LanguageModel::from_text(
+            "ru",
+            "[alphabet]\nабвгдеёжзийклмнопрстуфхцчшщъыьэюя\n[words]\nдует\nконфета\nделать\n",
+        )
+        .unwrap();
+        let detector = Detector::new(
+            vec![english_model().clone(), russian],
+            DetectorConfig::default(),
+        );
+        let en = 0;
+        let ru = 1;
+        assert_eq!(
+            detector.decide("etnf", "уета", en, ru, true),
+            Decision::None
+        );
+        assert_eq!(
+            detector.decide("ltkf", "дела", en, ru, true),
+            Decision::Switch { target: ru }
+        );
+    }
+
+    #[test]
     fn keeps_ambiguous_both_low() {
         assert_eq!(decide("zzzz", "en", "ru", true), Decision::None);
     }

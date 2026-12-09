@@ -663,6 +663,17 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 refresh_tray_layout(&layout_state, &platform);
                 continue;
             }
+            X11Event::LayoutChanged(group) => {
+                if let Some(language) = language_for_group(&platform, group) {
+                    if debug_enabled() {
+                        eprintln!("retype: layout changed to {language:?}");
+                    }
+                    agent.set_active_layout(&language);
+                }
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
+                continue;
+            }
         };
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {

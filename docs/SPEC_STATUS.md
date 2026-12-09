@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 40 · 🟡 2 · 🟠 42 · ❌ 36.
+Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 
 ## app-integration
 
@@ -81,7 +81,7 @@ Total: 120 requirements — ✅ 40 · 🟡 2 · 🟠 42 · ❌ 36.
 | Floating indicator | ✅ |  |
 | Indicator appearance | 🟠 | Text/badge; no flags, pinning, or full brightness options. |
 | Indicator accessibility and localization | ❌ |  |
-| Menu reflects real state | 🟠 | Auto-switch state yes; layout label is refreshed on layout events. |
+| Menu reflects real state | ✅ | Auto-switch state and layout label follow XKB state changes. |
 
 ## layout-core
 

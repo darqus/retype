@@ -59,6 +59,8 @@ pub enum X11Event {
     Key(RawKey),
     Hotkey(String),
     IndicatorClicked,
+    /// The XKB group changed to the given index in the installed layouts.
+    LayoutChanged(usize),
 }
 
 #[derive(Debug)]
@@ -352,7 +354,7 @@ impl X11Platform {
         Ok(())
     }
 
-    /// Select raw key press/release events on the root window.
+    /// Select raw key press/release and layout state events on the root window.
     pub fn select_raw_keys(&self) -> Result<()> {
         self.conn
             .xinput_xi_query_version(2, 0)
@@ -365,6 +367,21 @@ impl X11Platform {
         };
         self.conn
             .xinput_xi_select_events(self.root, &[mask])
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        self.conn
+            .xkb_select_events(
+                XKB_CORE_KEYBOARD,
+                xkb::EventType::default(),
+                xkb::EventType::default(),
+                xkb::MapPart::default(),
+                xkb::MapPart::default(),
+                &xkb::SelectEventsAux::new().state_notify(xkb::SelectEventsAuxStateNotify {
+                    affect_state: xkb::StatePart::GROUP_STATE,
+                    state_details: xkb::StatePart::GROUP_STATE,
+                }),
+            )
             .map_err(xerr)?
             .check()
             .map_err(xerr)?;
@@ -575,6 +592,11 @@ impl X11Platform {
                 if Some(event.event) == indicator_window && event.detail == 1 =>
             {
                 Some(X11Event::IndicatorClicked)
+            }
+            Event::XkbStateNotify(event) => {
+                let group = u8::from(event.group) as usize;
+                self.group = group;
+                Some(X11Event::LayoutChanged(group))
             }
             _ => None,
         }
@@ -854,10 +876,13 @@ impl X11Platform {
 
 impl KeyCapture for X11Platform {
     fn next_input(&mut self) -> Result<InputEvent> {
-        match self.next_event()? {
-            X11Event::Key(raw) => Ok(InputEvent::Key(self.translate(raw))),
-            X11Event::Hotkey(id) => Ok(InputEvent::Hotkey(id)),
-            X11Event::IndicatorClicked => Ok(InputEvent::IndicatorClicked),
+        loop {
+            match self.next_event()? {
+                X11Event::Key(raw) => return Ok(InputEvent::Key(self.translate(raw))),
+                X11Event::Hotkey(id) => return Ok(InputEvent::Hotkey(id)),
+                X11Event::IndicatorClicked => return Ok(InputEvent::IndicatorClicked),
+                X11Event::LayoutChanged(_) => continue,
+            }
         }
     }
 }
@@ -1190,5 +1215,35 @@ mod tests {
             return;
         }
         assert_eq!(pressed, vec![a_code, b_code]);
+    }
+
+    #[test]
+    #[ignore = "requires a running X server"]
+    fn live_group_change_is_reported() {
+        use std::time::{Duration, Instant};
+
+        let mut platform = X11Platform::connect().expect("X server");
+        platform.select_raw_keys().unwrap();
+        if platform.layouts.len() < 2 {
+            return;
+        }
+        let original = platform.group;
+        let target = (original + 1) % platform.layouts.len();
+        platform.set_group(target).unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut observed = false;
+        while Instant::now() < deadline {
+            match platform.poll_event().unwrap() {
+                Some(X11Event::LayoutChanged(group)) if group == target => {
+                    observed = true;
+                    break;
+                }
+                Some(_) => continue,
+                None => std::thread::sleep(Duration::from_millis(2)),
+            }
+        }
+        platform.set_group(original).unwrap();
+        assert!(observed, "no layout change event for group {target}");
     }
 }

@@ -33,7 +33,7 @@ pub const HOTKEY_MOD_SHIFT: u32 = 0x0004;
 /// Windows modifier flag for a hotkey.
 pub const HOTKEY_MOD_WIN: u32 = 0x0008;
 
-static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
+pub(crate) static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
 static MODIFIERS: AtomicU8 = AtomicU8::new(0);
 const SHIFT: u8 = 1;
 const CTRL: u8 = 2;

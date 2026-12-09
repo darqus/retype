@@ -76,6 +76,9 @@ mod app {
             ),
         ];
         let mut capture = WindowsKeyCapture::start_with_hotkeys(hotkeys)?;
+        if let Err(error) = retype_windows::start_tray() {
+            eprintln!("retype: tray unavailable: {error}");
+        }
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
@@ -88,6 +91,9 @@ mod app {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
                 InputEvent::Hotkey(id) => {
+                    if id == "quit" {
+                        return Ok(());
+                    }
                     if let AgentAction::Switch {
                         target_language,
                         typed,

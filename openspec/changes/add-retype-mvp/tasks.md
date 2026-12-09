@@ -68,7 +68,7 @@
 - [x] 2.2 Implement layout control and foreground-app identity.
 - [ ] 2.3 Implement UI Automation editability and password checks.
 - [ ] 2.4 Detect elevated targets and explain the limitation.
-- [ ] 2.5 Implement tray, hotkeys, settings, and autostart.
+- [x] 2.5 Implement tray, hotkeys, settings, and autostart.
 - [ ] 2.6 Add Windows CI and manual test notes.
 
 ### M2 progress notes
@@ -96,8 +96,9 @@
 - Settings are shared through `retype-config`.
 - Autostart is shared through `retype-startup` (per-user `Run` registry key on
   Windows). The Windows shell exposes `--diagnose`, `--autostart-enable`,
-  `--autostart-disable`, and `--autostart-status`. The tray on Windows is
-  still missing.
+  `--autostart-disable`, and `--autostart-status`.
+- A Windows tray icon with a menu is implemented: toggle auto-switch and quit.
+  Menu actions are delivered through the same channel as hotkeys.
 
 ## M3 - macOS agent
 

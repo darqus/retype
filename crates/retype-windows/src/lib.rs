@@ -8,6 +8,8 @@
 mod backend;
 #[cfg(windows)]
 mod capture;
+#[cfg(windows)]
+mod tray;
 
 #[cfg(windows)]
 pub use backend::WindowsPlatform;
@@ -15,3 +17,5 @@ pub use backend::WindowsPlatform;
 pub use capture::{
     WindowsKeyCapture, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,
 };
+#[cfg(windows)]
+pub use tray::start as start_tray;

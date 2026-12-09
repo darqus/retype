@@ -783,6 +783,7 @@ dependencies = [
  "retype-agent",
  "retype-config",
  "retype-platform",
+ "retype-startup",
  "retype-windows",
 ]
 

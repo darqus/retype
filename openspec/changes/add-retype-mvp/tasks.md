@@ -95,7 +95,9 @@
   `Ctrl+Alt+Win+Z` undoes the last switch.
 - Settings are shared through `retype-config`.
 - Autostart is shared through `retype-startup` (per-user `Run` registry key on
-  Windows). The tray on Windows is still missing.
+  Windows). The Windows shell exposes `--diagnose`, `--autostart-enable`,
+  `--autostart-disable`, and `--autostart-status`. The tray on Windows is
+  still missing.
 
 ## M3 - macOS agent
 

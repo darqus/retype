@@ -19,6 +19,46 @@ mod app {
         WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_WIN,
     };
 
+    pub fn diagnose() -> Result<(), Box<dyn Error>> {
+        println!("retype-win {}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "autostart: {}",
+            if retype_startup::is_enabled() {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
+        let config = retype_config::Config::load(None)?;
+        println!(
+            "config: auto-switch={} exclusions={}",
+            config.auto_switch,
+            config.exclusions.len()
+        );
+        let platform = WindowsPlatform::new();
+        for layout in platform.layouts()? {
+            println!(
+                "layout {}: {} [{}]",
+                layout.id,
+                layout.name,
+                layout.language.as_deref().unwrap_or("?")
+            );
+        }
+        match platform.active_layout() {
+            Ok(layout) => println!("active layout: {} ({})", layout.name, layout.id),
+            Err(error) => println!("active layout: error: {error}"),
+        }
+        println!(
+            "secure input: {}",
+            match platform.is_secure() {
+                Ok(true) => "active",
+                Ok(false) => "inactive",
+                Err(_) => "unknown",
+            }
+        );
+        Ok(())
+    }
+
     pub fn run() -> Result<(), Box<dyn Error>> {
         let config = retype_config::Config::load(None).unwrap_or_default();
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -116,10 +156,78 @@ mod app {
 
 #[cfg(windows)]
 fn main() {
-    if let Err(error) = app::run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
+        None | Some("run") => app::run(),
+        Some("--diagnose") | Some("diagnose") => app::diagnose(),
+        Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
+            Ok(location) => {
+                println!("autostart enabled: {location}");
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        },
+        Some("--autostart-disable") | Some("autostart-disable") => {
+            match retype_startup::disable() {
+                Ok(removed) => {
+                    println!(
+                        "autostart {}",
+                        if removed {
+                            "disabled"
+                        } else {
+                            "was not enabled"
+                        }
+                    );
+                    Ok(())
+                }
+                Err(error) => Err(error.into()),
+            }
+        }
+        Some("--autostart-status") | Some("autostart-status") => {
+            println!(
+                "autostart: {}",
+                if retype_startup::is_enabled() {
+                    "enabled"
+                } else {
+                    "disabled"
+                }
+            );
+            Ok(())
+        }
+        Some("--version") | Some("version") => {
+            println!("retype-win {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Some("--help") | Some("help") | Some("-h") => {
+            print_help();
+            Ok(())
+        }
+        Some(other) => {
+            eprintln!("retype-win: unknown argument `{other}`");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = result {
         eprintln!("retype: {error}");
         std::process::exit(1);
     }
+}
+
+#[cfg(windows)]
+fn print_help() {
+    println!(
+        "retype-win {}
+
+USAGE:
+    retype-win [run]                start the Windows agent
+    retype-win --diagnose           print layouts, config, and permissions
+    retype-win --autostart-enable   start at login
+    retype-win --autostart-disable  remove the login entry
+    retype-win --autostart-status   print the login entry state
+    retype-win --version
+    retype-win --help",
+        env!("CARGO_PKG_VERSION")
+    );
 }
 
 #[cfg(not(windows))]

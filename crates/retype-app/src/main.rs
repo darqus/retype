@@ -1166,6 +1166,9 @@ fn apply_switch_wayland(
     };
     let outcome = {
         let grabbed = input.grab();
+        if grabbed && debug_enabled() {
+            eprintln!("retype: input grabbed for replacement");
+        }
         let outcome = {
             let mut target = SecuredTarget {
                 inner: &mut *input,
@@ -1178,6 +1181,7 @@ fn apply_switch_wayland(
             // Keys pressed during the injection never reached the app. Replay
             // them after the replacement, in order, and let the agent process
             // them as normal input.
+            let mut replayed = 0usize;
             loop {
                 let held = input.take_pending();
                 if held.is_empty() {
@@ -1188,7 +1192,11 @@ fn apply_switch_wayland(
                     input.push_back(held);
                     break;
                 }
+                replayed += held.len();
                 input.push_back(held);
+            }
+            if replayed > 0 && debug_enabled() {
+                eprintln!("retype: replayed {replayed} held key events");
             }
         }
         input.ungrab();

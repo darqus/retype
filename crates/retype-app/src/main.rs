@@ -3,46 +3,91 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
+mod config;
+
 use std::error::Error;
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
+use config::Config;
 use retype_agent::{
-    KeySignature, ReplacementConfig, ReplacementExecutor, ReplacementOutcome, ReplacementRequest,
-    SyntheticGuard,
+    ExclusionSet, KeySignature, ReplacementConfig, ReplacementExecutor, ReplacementOutcome,
+    ReplacementRequest, SyntheticGuard,
 };
 use retype_core::prelude::*;
 use retype_linux::session::SessionInfo;
 use retype_linux::X11Platform;
-use retype_platform::{Key, LayoutController};
+use retype_platform::{AppContextProvider, Key, LayoutController};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+enum Command {
+    Run,
+    Diagnose,
+    Version,
+    Help,
+}
+
+struct Cli {
+    command: Command,
+    config_path: Option<PathBuf>,
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        None | Some("run") => match run() {
+    let cli = match parse_args(std::env::args().skip(1).collect()) {
+        Ok(cli) => cli,
+        Err(error) => {
+            eprintln!("retype: {error}\n");
+            print_help();
+            return ExitCode::FAILURE;
+        }
+    };
+
+    match cli.command {
+        Command::Run => match run(cli.config_path.as_deref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("retype: {error}");
                 ExitCode::FAILURE
             }
         },
-        Some("--diagnose") | Some("diagnose") => diagnose(),
-        Some("--version") | Some("version") => {
+        Command::Diagnose => diagnose(cli.config_path.as_deref()),
+        Command::Version => {
             println!("retype {VERSION}");
             ExitCode::SUCCESS
         }
-        Some("--help") | Some("help") | Some("-h") => {
+        Command::Help => {
             print_help();
             ExitCode::SUCCESS
         }
-        Some(other) => {
-            eprintln!("retype: unknown argument `{other}`\n");
-            print_help();
-            ExitCode::FAILURE
-        }
     }
+}
+
+fn parse_args(args: Vec<String>) -> Result<Cli, String> {
+    let mut cli = Cli {
+        command: Command::Run,
+        config_path: None,
+    };
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "run" => cli.command = Command::Run,
+            "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
+            "--version" | "version" => cli.command = Command::Version,
+            "--help" | "help" | "-h" => cli.command = Command::Help,
+            "--config" => {
+                index += 1;
+                let path = args
+                    .get(index)
+                    .ok_or_else(|| "`--config` needs a path".to_string())?;
+                cli.config_path = Some(PathBuf::from(path));
+            }
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+        index += 1;
+    }
+    Ok(cli)
 }
 
 fn print_help() {
@@ -50,14 +95,26 @@ fn print_help() {
         "retype {VERSION}
 
 USAGE:
-    retype [run]       start the desktop agent
-    retype --diagnose  print the session, layouts, and backend capabilities
-    retype --version   print the version
-    retype --help      print this help"
+    retype [run] [--config PATH]   start the desktop agent
+    retype --diagnose [--config PATH]
+                                  print the session, layouts, config, and
+                                  backend capabilities
+    retype --version              print the version
+    retype --help                 print this help
+
+CONFIG:
+    Default: $XDG_CONFIG_HOME/retype/config.conf
+             (or ~/.config/retype/config.conf)
+
+    auto-switch = true
+    hard-exclusions = false
+    exclude-exe = keeper
+    exclude-title = Банк
+    exclude-folder = /opt/games"
     );
 }
 
-fn diagnose() -> ExitCode {
+fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
     let session = SessionInfo::detect();
     println!("retype {VERSION}");
     println!("session: {}", session.summary());
@@ -71,6 +128,15 @@ fn diagnose() -> ExitCode {
             "limited"
         }
     );
+
+    let config = Config::load(config_path);
+    match &config {
+        Ok(config) => {
+            println!("config: loaded (auto-switch: {})", config.auto_switch);
+            println!("exclusions: {}", config.exclusions.len());
+        }
+        Err(error) => println!("config: error: {error}"),
+    }
 
     if session.has_x11() {
         match X11Platform::connect() {
@@ -101,7 +167,11 @@ fn diagnose() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let config = Config::load(config_path)?;
+    let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+    let auto_switch = config.auto_switch;
+
     let session = SessionInfo::detect();
     eprintln!("retype {VERSION}: {}", session.summary());
     if !session.has_x11() {
@@ -119,10 +189,30 @@ fn run() -> Result<(), Box<dyn Error>> {
         engine.set_active_layout(language);
     }
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
-    eprintln!("ready; press Ctrl+C to stop");
+    let mut excluded = false;
+    let mut last_context_check = Instant::now() - Duration::from_secs(1);
+    eprintln!(
+        "ready; auto-switch: {}; exclusions: {}; press Ctrl+C to stop",
+        if auto_switch { "on" } else { "off" },
+        config.exclusions.len()
+    );
 
     loop {
         let raw = platform.wait_raw_key()?;
+
+        if last_context_check.elapsed() >= Duration::from_millis(250) {
+            last_context_check = Instant::now();
+            match platform.foreground() {
+                Ok(app) => {
+                    excluded = exclusions.is_excluded(&app);
+                    if excluded {
+                        engine.reset();
+                    }
+                }
+                Err(_) => excluded = false,
+            }
+        }
+
         if guard.should_drop(
             KeySignature::new(raw.keycode as u32, raw.pressed),
             Instant::now(),
@@ -131,10 +221,17 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
 
         let event = platform.translate(raw);
+        if excluded {
+            continue;
+        }
         if !event.pressed {
             continue;
         }
         if event.ctrl || event.alt || event.meta {
+            engine.reset();
+            continue;
+        }
+        if !auto_switch {
             engine.reset();
             continue;
         }

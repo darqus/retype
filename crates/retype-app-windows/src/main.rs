@@ -193,6 +193,7 @@ fn main() {
                 }
             }
         }
+        Some("config") => run_config(&args[1..]),
         Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -247,6 +248,51 @@ fn main() {
 }
 
 #[cfg(windows)]
+fn run_config(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    let mut config = retype_config::Config::load(None)?;
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            print!("{}", config.to_text());
+            Ok(())
+        }
+        Some("get") => {
+            let key = args.get(1).ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "config get needs a key")
+            })?;
+            match config.get(key) {
+                Some(value) => {
+                    println!("{value}");
+                    Ok(())
+                }
+                None => Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("`{key}` is not a scalar setting; use `config list`"),
+                )
+                .into()),
+            }
+        }
+        Some("set") => {
+            let (Some(key), Some(value)) = (args.get(1), args.get(2)) else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "config set needs a key and a value",
+                )
+                .into());
+            };
+            config.set(key, value)?;
+            let saved = config.save(None)?;
+            println!("saved: {}", saved.display());
+            Ok(())
+        }
+        Some(other) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("unknown config command `{other}`"),
+        )
+        .into()),
+    }
+}
+
+#[cfg(windows)]
 fn print_help() {
     println!(
         "retype-win {}
@@ -256,6 +302,7 @@ USAGE:
     retype-win --diagnose           print layouts, config, and permissions
     retype-win convert <en|ru> <text>
     retype-win detect <en|ru> <text>
+    retype-win config list|get <key>|set <key> <value>
     retype-win --autostart-enable   start at login
     retype-win --autostart-disable  remove the login entry
     retype-win --autostart-status   print the login entry state

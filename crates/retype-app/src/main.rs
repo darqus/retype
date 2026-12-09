@@ -5,6 +5,7 @@
 
 mod autostart;
 mod config;
+mod text_commands;
 mod tray;
 
 use std::error::Error;
@@ -29,6 +30,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 enum Command {
     Run,
     Diagnose,
+    Convert,
+    Detect,
     AutostartEnable,
     AutostartDisable,
     AutostartStatus,
@@ -39,6 +42,7 @@ enum Command {
 struct Cli {
     command: Command,
     config_path: Option<PathBuf>,
+    positionals: Vec<String>,
 }
 
 fn main() -> ExitCode {
@@ -60,6 +64,8 @@ fn main() -> ExitCode {
             }
         },
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
+        Command::Convert => run_text_command(true, &cli.positionals),
+        Command::Detect => run_text_command(false, &cli.positionals),
         Command::AutostartEnable => match autostart::enable() {
             Ok(path) => {
                 println!("autostart enabled: {}", path.display());
@@ -113,11 +119,14 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
     let mut cli = Cli {
         command: Command::Run,
         config_path: None,
+        positionals: Vec::new(),
     };
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "run" => cli.command = Command::Run,
+            "convert" => cli.command = Command::Convert,
+            "detect" => cli.command = Command::Detect,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
             "--autostart-disable" | "autostart-disable" => cli.command = Command::AutostartDisable,
@@ -130,6 +139,9 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                     .get(index)
                     .ok_or_else(|| "`--config` needs a path".to_string())?;
                 cli.config_path = Some(PathBuf::from(path));
+            }
+            other if matches!(cli.command, Command::Convert | Command::Detect) => {
+                cli.positionals.push(other.to_string());
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
@@ -150,8 +162,16 @@ USAGE:
     retype --autostart-enable     start Retype at login (XDG autostart)
     retype --autostart-disable    remove the autostart entry
     retype --autostart-status     print the autostart state
+    retype convert <en|ru> <text>
+                                  convert text between layouts
+    retype detect <en|ru> <text>
+                                  decide whether text should switch
     retype --version              print the version
     retype --help                 print this help
+
+EXAMPLES:
+    retype convert en \"ghbdtn\"   -> привет
+    retype detect en \"ghbdtn\"    -> switch to ru (привет)
 
 CONFIG:
     Default: $XDG_CONFIG_HOME/retype/config.conf
@@ -163,6 +183,33 @@ CONFIG:
     exclude-title = Банк
     exclude-folder = /opt/games"
     );
+}
+
+fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
+    let Some(from) = args.first() else {
+        eprintln!("retype: expected a layout (en or ru) and text");
+        return ExitCode::FAILURE;
+    };
+    let text = args[1..].join(" ");
+    if text.is_empty() {
+        eprintln!("retype: expected text");
+        return ExitCode::FAILURE;
+    }
+    let result = if convert {
+        text_commands::convert(from, &text)
+    } else {
+        text_commands::detect(from, &text)
+    };
+    match result {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {

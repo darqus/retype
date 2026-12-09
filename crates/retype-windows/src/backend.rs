@@ -17,13 +17,14 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ActivateKeyboardLayout, GetFocus, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL,
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KLF_ACTIVATE,
+    ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL, INPUT,
+    INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KLF_ACTIVATE,
     VIRTUAL_KEY, VK_BACK,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, PostMessageW, ES_PASSWORD, GWL_STYLE, WM_INPUTLANGCHANGEREQUEST,
+    GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowTextLengthW,
+    GetWindowTextW, GetWindowThreadProcessId, PostMessageW, ES_PASSWORD, ES_READONLY,
+    GUITHREADINFO, GWL_STYLE, WM_INPUTLANGCHANGEREQUEST,
 };
 
 /// Windows platform handle.
@@ -33,6 +34,31 @@ pub struct WindowsPlatform;
 impl WindowsPlatform {
     pub fn new() -> Self {
         Self
+    }
+
+    /// Whether the focused control accepts text input.
+    ///
+    /// Unknown controls are treated as editable so browser and custom-drawn
+    /// fields are not rejected.
+    pub fn focused_is_editable(&self) -> Result<bool> {
+        let Some(focus) = focused_window() else {
+            return Ok(true);
+        };
+        unsafe {
+            let mut buffer = [0u16; 256];
+            let length = GetClassNameW(focus, buffer.as_mut_ptr(), buffer.len() as i32);
+            let class = String::from_utf16_lossy(&buffer[..length.max(0) as usize]);
+            let style = GetWindowLongW(focus, GWL_STYLE);
+            let read_only = style & ES_READONLY != 0;
+            if class.starts_with("Edit")
+                || class.contains("RichEdit")
+                || class.contains("Scintilla")
+            {
+                Ok(!read_only)
+            } else {
+                Ok(true)
+            }
+        }
     }
 
     /// Whether the foreground window's process runs elevated.
@@ -227,13 +253,33 @@ impl TextInjector for WindowsPlatform {
 
 impl SecureInputProvider for WindowsPlatform {
     fn is_secure(&self) -> Result<bool> {
+        let Some(focus) = focused_window() else {
+            return Ok(false);
+        };
         unsafe {
-            let focus = GetFocus();
-            if focus as usize == 0 {
-                return Ok(false);
-            }
             let style = GetWindowLongW(focus, GWL_STYLE);
             Ok((style & ES_PASSWORD) != 0)
+        }
+    }
+}
+
+/// The focused child window of the foreground thread, if any.
+fn focused_window() -> Option<HWND> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd as usize == 0 {
+            return None;
+        }
+        let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        if GetGUIThreadInfo(thread, &mut info) == 0 {
+            return None;
+        }
+        if info.hwndFocus as usize == 0 {
+            None
+        } else {
+            Some(info.hwndFocus)
         }
     }
 }

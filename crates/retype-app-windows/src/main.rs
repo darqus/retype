@@ -53,6 +53,10 @@ mod app {
             platform.foreground_is_elevated().unwrap_or(false)
         );
         println!(
+            "focused editable: {}",
+            platform.focused_is_editable().unwrap_or(true)
+        );
+        println!(
             "secure input: {}",
             match platform.is_secure() {
                 Ok(true) => "active",
@@ -92,6 +96,7 @@ mod app {
 
         let mut last_context = Instant::now() - Duration::from_secs(1);
         let mut warned_elevated = false;
+        let mut editable = true;
         loop {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
@@ -119,6 +124,10 @@ mod app {
                 }
                 // Fail closed when secure-input state cannot be read.
                 agent.set_secure(platform.is_secure().unwrap_or(true));
+                editable = platform.focused_is_editable().unwrap_or(true);
+                if !editable {
+                    agent.reset();
+                }
                 let elevated = platform.foreground_is_elevated().unwrap_or(false);
                 if elevated && !warned_elevated {
                     eprintln!(
@@ -129,6 +138,10 @@ mod app {
                 } else if !elevated {
                     warned_elevated = false;
                 }
+            }
+
+            if !editable {
+                continue;
             }
 
             if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {

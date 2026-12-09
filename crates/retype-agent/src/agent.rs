@@ -96,6 +96,11 @@ impl Agent {
         self.engine.active_layout()
     }
 
+    /// Drop the current token and any pending undo state.
+    pub fn reset(&mut self) {
+        self.engine.reset();
+    }
+
     /// Process one normalized key event.
     pub fn on_key(&mut self, event: KeyEvent) -> AgentAction {
         if self.excluded || self.secure {

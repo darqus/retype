@@ -22,6 +22,8 @@ pub struct Config {
     pub layout_switch: LayoutSwitchShortcut,
     pub sound: bool,
     pub autocorrect: bool,
+    /// `(trigger, replacement)` pairs.
+    pub snippets: Vec<(String, String)>,
     pub exclusions: Vec<ExclusionEntry>,
 }
 
@@ -35,6 +37,7 @@ impl Default for Config {
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
             autocorrect: true,
+            snippets: Vec::new(),
             exclusions: Vec::new(),
         }
     }
@@ -117,6 +120,21 @@ impl Config {
                     .parse()
                     .map_err(|error| ConfigError::at(line, error))?;
             }
+            "snippet" => {
+                let (trigger, replacement) = value
+                    .split_once("=>")
+                    .ok_or_else(|| ConfigError::at(line, "expected `trigger => replacement`"))?;
+                let trigger = trigger.trim();
+                let replacement = replacement.trim();
+                if trigger.is_empty() || replacement.is_empty() {
+                    return Err(ConfigError::at(
+                        line,
+                        "empty snippet trigger or replacement",
+                    ));
+                }
+                self.snippets
+                    .push((trigger.to_string(), replacement.to_string()));
+            }
             "exclude-exe" => self
                 .exclusions
                 .push(entry(line, value, ExclusionKind::Executable)?),
@@ -163,6 +181,9 @@ impl Config {
             "layout-switch = {}\n",
             self.layout_switch.as_str()
         ));
+        for (trigger, replacement) in &self.snippets {
+            out.push_str(&format!("snippet = {trigger} => {replacement}\n"));
+        }
         for exclusion in &self.exclusions {
             let key = match exclusion.kind {
                 ExclusionKind::Executable => "exclude-exe",
@@ -456,6 +477,18 @@ exclude-folder = /opt/games
         assert_eq!(config.layout_switch, LayoutSwitchShortcut::AltShift);
         assert_eq!(config.paste_shortcut, PasteShortcut::CtrlShiftV);
         assert_eq!(config.get("injection").as_deref(), Some("layout-switch"));
+    }
+
+    #[test]
+    fn parses_snippets() {
+        let config = Config::parse("snippet = снп => С наилучшими пожеланиями\n").unwrap();
+        assert_eq!(
+            config.snippets,
+            vec![("снп".to_string(), "С наилучшими пожеланиями".to_string())]
+        );
+        assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
+        assert!(Config::parse("snippet = broken\n").is_err());
+        assert!(Config::parse("snippet = a => \n").is_err());
     }
 
     #[test]

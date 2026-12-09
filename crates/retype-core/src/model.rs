@@ -347,13 +347,17 @@ impl LanguageModel {
 
         if self.has_word_lower(&lower) {
             score += 120;
-        } else if self.has_prefix_lower(&lower) {
-            score += 30;
-        } else if len >= 4 && self.all_trigrams_plausible(chars) {
-            // Likely an inflected form of a known word.
-            score += 80;
-        } else if len >= 4 {
-            score -= 5;
+        } else {
+            let mut bonus = if self.has_prefix_lower(&lower) { 30 } else { 0 };
+            if len >= 4 && self.all_trigrams_plausible(chars) {
+                // Likely an inflected form of a known word; this must be able
+                // to override the weaker prefix bonus.
+                bonus = bonus.max(80);
+            }
+            if bonus == 0 && len >= 4 {
+                score -= 5;
+            }
+            score += bonus;
         }
 
         score

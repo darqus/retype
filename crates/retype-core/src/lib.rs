@@ -10,6 +10,7 @@ pub mod engine;
 pub mod layout;
 pub mod model;
 pub mod rules;
+pub mod snippets;
 pub mod text_tools;
 
 pub use buffer::{Token, TokenBuffer};
@@ -31,4 +32,5 @@ pub mod prelude {
     };
     pub use crate::model::{english_model, russian_model, LanguageModel};
     pub use crate::rules::{MatchMode, Rule, RuleAction, RuleSet};
+    pub use crate::snippets::{Snippet, SnippetSet};
 }

@@ -46,10 +46,10 @@ Total: 120 requirements — ✅ 40 · 🟡 2 · 🟠 42 · ❌ 36.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Snippet matching | ❌ |  |
-| Expansion triggers | ❌ |  |
+| Snippet matching | 🟠 | Exact match at a word boundary; no UI |
+| Expansion triggers | 🟠 | Space/Enter/Tab/punctuation boundaries; no custom hotkey |
 | Cursor position in expansion | ❌ |  |
-| Case handling in snippets | ❌ |  |
+| Case handling in snippets | ✅ | Leading capital and all-caps preserved |
 | Cross-layout snippet matching | ❌ |  |
 | Duplicated capital correction | ❌ |  |
 | Accidental Caps Lock correction | ❌ |  |

@@ -8,6 +8,7 @@ use crate::buffer::{Token, TokenBuffer};
 use crate::detect::{Decision, Detector};
 use crate::layout::{default_pair, ConversionMode, LayoutPair};
 use crate::rules::{RuleAction, RuleSet};
+use crate::snippets::SnippetSet;
 
 /// An action the platform agent should perform.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub struct Engine {
     active_layout: String,
     last_switch: Option<LastSwitch>,
     autocorrect: bool,
+    snippets: SnippetSet,
 }
 
 impl Engine {
@@ -67,6 +69,7 @@ impl Engine {
             active_layout,
             last_switch: None,
             autocorrect: true,
+            snippets: SnippetSet::default(),
         }
     }
 
@@ -99,6 +102,14 @@ impl Engine {
 
     pub fn autocorrect(&self) -> bool {
         self.autocorrect
+    }
+
+    pub fn set_snippets(&mut self, snippets: SnippetSet) {
+        self.snippets = snippets;
+    }
+
+    pub fn snippets(&self) -> &SnippetSet {
+        &self.snippets
     }
 
     pub fn buffer_len(&self) -> usize {
@@ -178,6 +189,22 @@ impl Engine {
         }
 
         let active_id = self.active_layout.clone();
+
+        if let Some(expansion) = self.snippets.expand(&token.core) {
+            let replacement_raw = self.raw_with_surroundings(
+                &token.raw,
+                &token.core,
+                &expansion.replacement,
+                &active_id,
+            );
+            let target = self.active_layout.clone();
+            return self.commit(
+                target,
+                format!("{}{suffix}", token.raw),
+                format!("{replacement_raw}{suffix}"),
+            );
+        }
+
         let Some(active) = self.pair.layout(&active_id) else {
             return EngineAction::None;
         };
@@ -322,6 +349,7 @@ mod tests {
     use crate::detect::Detector;
     use crate::layout::default_pair;
     use crate::rules::{MatchMode, Rule, RuleAction, RuleSet};
+    use crate::snippets::{Snippet, SnippetSet};
 
     fn type_text(engine: &mut Engine, text: &str) -> EngineAction {
         let mut last = EngineAction::None;
@@ -437,6 +465,20 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn,".into(),
                 converted: "привет,".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn expands_a_snippet() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("дд", "добрый день")]));
+        assert_eq!(
+            type_text(&mut engine, "дд "),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "дд ".into(),
+                converted: "добрый день ".into(),
             }
         );
     }

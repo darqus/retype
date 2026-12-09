@@ -21,6 +21,7 @@ use retype_agent::{
     ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
 use retype_config::Config;
+use retype_core::prelude::{Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
@@ -552,6 +553,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
         .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
+    agent.set_snippets(SnippetSet::new(
+        config
+            .snippets
+            .iter()
+            .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
+            .collect(),
+    ));
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
@@ -919,6 +927,13 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
         .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
+    agent.set_snippets(SnippetSet::new(
+        config
+            .snippets
+            .iter()
+            .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
+            .collect(),
+    ));
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {

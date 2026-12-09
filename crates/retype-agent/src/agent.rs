@@ -109,6 +109,10 @@ impl Agent {
         self.engine.set_autocorrect(enabled);
     }
 
+    pub fn set_snippets(&mut self, snippets: SnippetSet) {
+        self.engine.set_snippets(snippets);
+    }
+
     /// Process one normalized key event.
     pub fn on_key(&mut self, event: KeyEvent) -> AgentAction {
         if self.excluded || self.secure {

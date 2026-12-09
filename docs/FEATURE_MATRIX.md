@@ -41,7 +41,7 @@ Legend:
 | Paste without formatting | ❌ | |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | 🟠 | Linux CLI: `retype clipboard convert\|translit\|case`; no hotkey or UI |
-| Autocorrect snippets | ❌ | Specified in `autocorrect`; not coded |
+| Autocorrect snippets | 🟠 | Core expansion + `snippet = trigger => replacement` config; no management UI, cursor marker, or cross-layout matching |
 | Typo corrections | 🟠 | Edit-distance correction in the engine and `autocorrect` config; tray toggle is part of the UI work |
 
 ## Data and history

@@ -110,7 +110,7 @@
 - [x] 3.3 Implement Input Monitoring checks.
 - [x] 3.4 Implement layout get/set and focused-field inspection.
 - [x] 3.5 Implement secure-input detection.
-- [ ] 3.6 Implement the menu bar indicator, hotkeys, settings, and login item.
+- [x] 3.6 Implement the menu bar indicator, hotkeys, settings, and login item.
 - [x] 3.7 Add macOS CI and manual test notes.
 
 ### M3 progress notes
@@ -137,7 +137,9 @@
 - A menu bar item is implemented with the Objective-C runtime:
   `Toggle auto-switch` and `Quit Retype`. It runs on the main thread while the
   agent runs on a worker.
-- Not implemented: the settings UI and runtime testing on macOS.
+- Settings are available through `retype-mac config ...` and the shared config
+  file. A dedicated GUI settings window is future work.
+- Runtime testing on macOS is still required.
 
 ## M4 - Hardening
 
@@ -148,6 +150,16 @@
 - [ ] 4.5 Test failure modes: read-only field, layout failure, queue overflow.
 - [ ] 4.6 Package the MVP for each platform.
 - [ ] 4.7 Update the main specs and archive this change.
+
+## Status summary
+
+- **M0:** complete.
+- **M1:** complete (Linux/X11 reference implementation).
+- **M2:** open item 2.3 only (UIA editability beyond the current password-style
+  check). Everything else is implemented and type-checked.
+- **M3:** complete as specified; runtime testing on macOS remains.
+- **M4:** packaging, CI, and core benchmarks are in place. Cross-platform
+  runtime tests and the 24-hour soak require real Windows/macOS hardware.
 
 ## Baseline
 

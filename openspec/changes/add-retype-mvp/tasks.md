@@ -128,8 +128,10 @@
 - The login item is available through `retype-startup` (LaunchAgent plist).
 - The macOS shell exposes `--diagnose`, `--autostart-enable`,
   `--autostart-disable`, `--autostart-status`, `--version`, and `--help`.
-- Not implemented: menu bar item, hotkeys, settings UI, and runtime testing on
-  macOS.
+- Global hotkeys are matched inside the event tap and consumed before the
+  application sees them: `Ctrl+Alt+Cmd+K` toggles auto-switch,
+  `Ctrl+Alt+Cmd+Z` undoes the last switch.
+- Not implemented: menu bar item, settings UI, and runtime testing on macOS.
 
 ## M4 - Hardening
 

@@ -83,6 +83,11 @@ mod app {
             .into());
         }
         let mut capture = MacosKeyCapture::start()?;
+        for (id, keycode) in [("toggle-auto-switch", 0x28), ("undo-conversion", 0x06)] {
+            if let Err(error) = capture.register_hotkey(id, keycode, true, true, false, true) {
+                eprintln!("retype: hotkey `{id}` is unavailable: {error}");
+            }
+        }
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
@@ -94,7 +99,18 @@ mod app {
         loop {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
-                InputEvent::Hotkey(_) | InputEvent::IndicatorClicked => continue,
+                InputEvent::Hotkey(id) => {
+                    if let AgentAction::Switch {
+                        target_language,
+                        typed,
+                        converted,
+                    } = agent.on_hotkey(&id)
+                    {
+                        apply(&mut platform, &target_language, &typed, &converted)?;
+                    }
+                    continue;
+                }
+                InputEvent::IndicatorClicked => continue,
             };
 
             if last_context.elapsed() >= Duration::from_millis(250) {

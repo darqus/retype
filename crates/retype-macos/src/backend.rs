@@ -50,8 +50,20 @@ type CGEventTapCallBack = Option<
     ) -> CGEventRef,
 >;
 
-static SENDER: Mutex<Option<Sender<KeyEvent>>> = Mutex::new(None);
+static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
 static TAP_PORT: AtomicUsize = AtomicUsize::new(0);
+static HOTKEYS: Mutex<Vec<HotkeyBinding>> = Mutex::new(Vec::new());
+static ACTIVE_HOTKEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[derive(Clone, Debug)]
+struct HotkeyBinding {
+    id: String,
+    keycode: CGKeyCode,
+    ctrl: bool,
+    alt: bool,
+    shift: bool,
+    meta: bool,
+}
 
 const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
 const K_CG_HID_EVENT_TAP: CGEventTapLocation = 0;
@@ -462,7 +474,7 @@ fn post_key(key: CGKeyCode, down: bool) -> Result<()> {
 
 /// Global key capture through a CGEventTap.
 pub struct MacosKeyCapture {
-    receiver: Receiver<KeyEvent>,
+    receiver: Receiver<InputEvent>,
 }
 
 impl MacosKeyCapture {
@@ -515,8 +527,33 @@ impl MacosKeyCapture {
         }
     }
 
-    /// Block until the next key event.
-    pub fn next_event(&self) -> Result<KeyEvent> {
+    /// Register a chord that the event tap will consume. `keycode` is a macOS
+    /// virtual key code.
+    pub fn register_hotkey(
+        &self,
+        id: impl Into<String>,
+        keycode: CGKeyCode,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+    ) -> Result<()> {
+        HOTKEYS
+            .lock()
+            .map_err(|_| PlatformError::new("macOS: hotkey state is poisoned"))?
+            .push(HotkeyBinding {
+                id: id.into(),
+                keycode,
+                ctrl,
+                alt,
+                shift,
+                meta,
+            });
+        Ok(())
+    }
+
+    /// Block until the next input event.
+    pub fn next_event(&self) -> Result<InputEvent> {
         self.receiver
             .recv()
             .map_err(|_| PlatformError::new("macOS: the event tap stopped"))
@@ -525,7 +562,7 @@ impl MacosKeyCapture {
 
 impl KeyCapture for MacosKeyCapture {
     fn next_input(&mut self) -> Result<InputEvent> {
-        self.next_event().map(InputEvent::Key)
+        self.next_event()
     }
 }
 
@@ -540,6 +577,37 @@ unsafe extern "C" fn tap_callback(
             let flags = CGEventGetFlags(event);
             let keycode =
                 CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) as CGKeyCode;
+            let ctrl = flags & K_CG_EVENT_FLAG_MASK_CONTROL != 0;
+            let alt = flags & K_CG_EVENT_FLAG_MASK_ALTERNATE != 0;
+            let shift = flags & K_CG_EVENT_FLAG_MASK_SHIFT != 0;
+            let meta = flags & K_CG_EVENT_FLAG_MASK_COMMAND != 0;
+
+            let hotkey = HOTKEYS.lock().ok().and_then(|hotkeys| {
+                hotkeys
+                    .iter()
+                    .find(|hotkey| {
+                        hotkey.keycode == keycode
+                            && hotkey.ctrl == ctrl
+                            && hotkey.alt == alt
+                            && hotkey.shift == shift
+                            && hotkey.meta == meta
+                    })
+                    .map(|hotkey| hotkey.id.clone())
+            });
+            if let Some(id) = hotkey {
+                if let Ok(mut active) = ACTIVE_HOTKEYS.lock() {
+                    if type_ == K_CG_EVENT_KEY_DOWN {
+                        if !active.contains(&id) {
+                            active.push(id.clone());
+                            send_event(InputEvent::Hotkey(id));
+                        }
+                    } else {
+                        active.retain(|active_id| active_id != &id);
+                    }
+                }
+                return std::ptr::null();
+            }
+
             let mut buffer = [0u16; 8];
             let mut length = 0usize;
             CGEventKeyboardGetUnicodeString(event, buffer.len(), &mut length, buffer.as_mut_ptr());
@@ -561,19 +629,14 @@ unsafe extern "C" fn tap_callback(
             } else {
                 special_keycode(keycode)
             };
-            let key_event = KeyEvent {
+            send_event(InputEvent::Key(KeyEvent {
                 key,
                 pressed: type_ == K_CG_EVENT_KEY_DOWN,
-                ctrl: flags & K_CG_EVENT_FLAG_MASK_CONTROL != 0,
-                alt: flags & K_CG_EVENT_FLAG_MASK_ALTERNATE != 0,
-                shift: flags & K_CG_EVENT_FLAG_MASK_SHIFT != 0,
-                meta: flags & K_CG_EVENT_FLAG_MASK_COMMAND != 0,
-            };
-            if let Ok(sender) = SENDER.lock() {
-                if let Some(sender) = sender.as_ref() {
-                    let _ = sender.send(key_event);
-                }
-            }
+                ctrl,
+                alt,
+                shift,
+                meta,
+            }));
         }
         K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT | K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT => {
             let port = TAP_PORT.load(Ordering::Relaxed) as CFMachPortRef;
@@ -584,6 +647,14 @@ unsafe extern "C" fn tap_callback(
         _ => {}
     }
     event
+}
+
+fn send_event(event: InputEvent) {
+    if let Ok(sender) = SENDER.lock() {
+        if let Some(sender) = sender.as_ref() {
+            let _ = sender.send(event);
+        }
+    }
 }
 
 fn special_keycode(code: CGKeyCode) -> Key {

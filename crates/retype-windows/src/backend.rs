@@ -1,0 +1,226 @@
+//! Windows backend (first slice).
+
+use std::ffi::OsString;
+use std::os::windows::ffi::OsStringExt;
+use std::path::PathBuf;
+use std::ptr;
+
+use retype_platform::{
+    AppContext, AppContextProvider, LayoutController, LayoutInfo, PlatformError, Result,
+    SecureInputProvider, TextInjector,
+};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    ActivateKeyboardLayout, GetFocus, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KLF_ACTIVATE,
+    VIRTUAL_KEY, VK_BACK,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetForegroundWindow, GetWindowLongW, GetWindowTextLengthW, GetWindowTextW,
+    GetWindowThreadProcessId, PostMessageW, ES_PASSWORD, GWL_STYLE, WM_INPUTLANGCHANGEREQUEST,
+};
+
+/// Windows platform handle.
+#[derive(Debug, Default)]
+pub struct WindowsPlatform;
+
+impl WindowsPlatform {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+fn language(hkl: HKL) -> (String, Option<String>) {
+    let lang_id = (hkl as usize as u32) & 0xffff;
+    let primary = lang_id & 0x3ff;
+    match primary {
+        0x09 => ("English".into(), Some("en".into())),
+        0x19 => ("Russian".into(), Some("ru".into())),
+        _ => (format!("Language 0x{primary:03x}"), None),
+    }
+}
+
+fn layout_info(hkl: HKL) -> LayoutInfo {
+    let (name, language) = language(hkl);
+    LayoutInfo {
+        id: (hkl as usize).to_string(),
+        name,
+        language,
+    }
+}
+
+fn foreground_window() -> HWND {
+    unsafe { GetForegroundWindow() }
+}
+
+fn window_title(hwnd: HWND) -> Option<String> {
+    if hwnd as usize == 0 {
+        return None;
+    }
+    unsafe {
+        let len = GetWindowTextLengthW(hwnd);
+        if len <= 0 {
+            return None;
+        }
+        let mut buffer = vec![0u16; len as usize + 1];
+        let copied = GetWindowTextW(hwnd, buffer.as_mut_ptr(), buffer.len() as i32);
+        if copied <= 0 {
+            return None;
+        }
+        buffer.truncate(copied as usize);
+        Some(String::from_utf16_lossy(&buffer))
+    }
+}
+
+fn process_info(hwnd: HWND) -> (Option<PathBuf>, Option<String>) {
+    if hwnd as usize == 0 {
+        return (None, None);
+    }
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return (None, None);
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle as usize == 0 {
+            return (None, None);
+        }
+        let mut buffer = [0u16; 32_768];
+        let mut size = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size);
+        CloseHandle(handle);
+        if ok == 0 || size == 0 {
+            return (None, None);
+        }
+        let path = PathBuf::from(OsString::from_wide(&buffer[..size as usize]));
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        (Some(path), name)
+    }
+}
+
+impl AppContextProvider for WindowsPlatform {
+    fn foreground(&self) -> Result<AppContext> {
+        let hwnd = foreground_window();
+        let (executable, process_name) = process_info(hwnd);
+        Ok(AppContext {
+            executable,
+            process_name,
+            window_title: window_title(hwnd),
+        })
+    }
+}
+
+impl LayoutController for WindowsPlatform {
+    fn layouts(&self) -> Result<Vec<LayoutInfo>> {
+        unsafe {
+            let count = GetKeyboardLayoutList(0, ptr::null_mut());
+            if count <= 0 {
+                return Ok(Vec::new());
+            }
+            let mut list: Vec<HKL> = vec![std::mem::zeroed(); count as usize];
+            let written = GetKeyboardLayoutList(count, list.as_mut_ptr());
+            list.truncate(written.max(0) as usize);
+            Ok(list.into_iter().map(layout_info).collect())
+        }
+    }
+
+    fn active_layout(&self) -> Result<LayoutInfo> {
+        let hwnd = foreground_window();
+        if hwnd as usize == 0 {
+            return Err(PlatformError::new("no foreground window"));
+        }
+        unsafe {
+            let thread = GetWindowThreadProcessId(hwnd, ptr::null_mut());
+            let hkl = GetKeyboardLayout(thread);
+            Ok(layout_info(hkl))
+        }
+    }
+
+    fn set_layout(&mut self, id: &str) -> Result<()> {
+        let raw: usize = id
+            .parse()
+            .map_err(|_| PlatformError::new(format!("invalid Windows layout id `{id}`")))?;
+        let hkl: HKL = raw as HKL;
+        unsafe {
+            ActivateKeyboardLayout(hkl, KLF_ACTIVATE);
+            let hwnd = foreground_window();
+            if hwnd as usize != 0 {
+                PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, hkl as isize);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl TextInjector for WindowsPlatform {
+    fn type_text(&mut self, text: &str) -> Result<()> {
+        for unit in text.encode_utf16() {
+            send_unicode(unit, false)?;
+            send_unicode(unit, true)?;
+        }
+        Ok(())
+    }
+
+    fn send_backspaces(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            send_virtual_key(VK_BACK)?;
+        }
+        Ok(())
+    }
+}
+
+impl SecureInputProvider for WindowsPlatform {
+    fn is_secure(&self) -> Result<bool> {
+        unsafe {
+            let focus = GetFocus();
+            if focus as usize == 0 {
+                return Ok(false);
+            }
+            let style = GetWindowLongW(focus, GWL_STYLE);
+            Ok((style & ES_PASSWORD) != 0)
+        }
+    }
+}
+
+fn send_input(input: &INPUT) -> Result<()> {
+    let sent = unsafe { SendInput(1, input, std::mem::size_of::<INPUT>() as i32) };
+    if sent == 1 {
+        Ok(())
+    } else {
+        Err(PlatformError::new("SendInput failed"))
+    }
+}
+
+fn send_unicode(unit: u16, key_up: bool) -> Result<()> {
+    let mut flags = KEYEVENTF_UNICODE;
+    if key_up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    send_input(&key_input(0, unit, flags))
+}
+
+fn send_virtual_key(key: VIRTUAL_KEY) -> Result<()> {
+    send_input(&key_input(key, 0, 0))?;
+    send_input(&key_input(key, 0, KEYEVENTF_KEYUP))
+}
+
+fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT {
+                wVk: vk,
+                wScan: scan,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    }
+}

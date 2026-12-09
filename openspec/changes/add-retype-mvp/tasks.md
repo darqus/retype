@@ -63,11 +63,21 @@
 ## M2 - Windows agent
 
 - [ ] 2.1 Implement the low-level keyboard hook and `SendInput`.
-- [ ] 2.2 Implement layout control and foreground-app identity.
+- [x] 2.2 Implement layout control and foreground-app identity.
 - [ ] 2.3 Implement UI Automation editability and password checks.
 - [ ] 2.4 Detect elevated targets and explain the limitation.
 - [ ] 2.5 Implement tray, hotkeys, settings, and autostart.
 - [ ] 2.6 Add Windows CI and manual test notes.
+
+### M2 progress notes
+
+- `retype-windows` has a first compile-checked slice:
+  `cargo check -p retype-windows --target x86_64-pc-windows-gnu`.
+- Implemented: layout enumeration/switch, foreground executable/title/process,
+  Unicode text injection through `SendInput`, Backspace injection, and
+  password-style detection on the focused control.
+- Not implemented: the low-level keyboard hook, UI Automation editability
+  checks, elevated-target detection, tray/hotkeys/settings, and Windows CI.
 
 ## M3 - macOS agent
 

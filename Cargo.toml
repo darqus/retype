@@ -6,6 +6,7 @@ members = [
     "crates/retype-core",
     "crates/retype-linux",
     "crates/retype-platform",
+    "crates/retype-windows",
 ]
 
 [workspace.package]

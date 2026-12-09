@@ -11,7 +11,7 @@ use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use retype_agent::{
@@ -22,7 +22,7 @@ use retype_config::Config;
 use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
-    AppContextProvider, Key, LayoutController, LayoutInfo, Result as PlatformResult,
+    AppContextProvider, Key, LayoutController, LayoutInfo, PasteShortcut, Result as PlatformResult,
     SecureInputProvider, TextInjector,
 };
 use retype_wayland::WaylandInput;
@@ -455,7 +455,8 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
-    if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state)) {
+    let layout_state = Arc::new(Mutex::new(String::from("?")));
+    if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
         eprintln!("retype: tray unavailable: {error}");
     }
 
@@ -483,6 +484,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
 
     let mut platform = X11Platform::connect()?;
     platform.select_raw_keys()?;
+    refresh_tray_layout(&layout_state, &platform);
     for (id, key) in [("toggle-auto-switch", 'k'), ("undo-conversion", 'z')] {
         if let Err(error) = platform.register_hotkey_chord(id, key, true, true, false, true) {
             eprintln!("retype: hotkey `{id}` is unavailable: {error}");
@@ -530,11 +532,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 }
                 auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
                 let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
                 continue;
             }
             X11Event::IndicatorClicked => {
                 let auto = agent.auto_switch();
                 handle_indicator_click(&mut platform, &mut agent, auto);
+                refresh_tray_layout(&layout_state, &platform);
                 continue;
             }
         };
@@ -558,7 +562,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
 
         if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
             let auto = agent.auto_switch();
-            sync_layout(&mut platform, &mut agent, auto);
+            sync_layout(&mut platform, &mut agent, auto, &layout_state);
         }
 
         if let AgentAction::Switch {
@@ -576,6 +580,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 converted,
             );
             let _ = platform.update_indicator(agent.auto_switch());
+            refresh_tray_layout(&layout_state, &platform);
         }
     }
 }
@@ -597,12 +602,27 @@ fn handle_indicator_click(platform: &mut X11Platform, agent: &mut Agent, auto_sw
     }
 }
 
-fn sync_layout(platform: &mut X11Platform, agent: &mut Agent, auto_switch: bool) {
+fn sync_layout(
+    platform: &mut X11Platform,
+    agent: &mut Agent,
+    auto_switch: bool,
+    layout_state: &Arc<Mutex<String>>,
+) {
     if let Ok(group) = platform.refresh_group() {
         if let Some(language) = language_for_group(platform, group) {
             agent.set_active_layout(&language);
         }
         let _ = platform.update_indicator(auto_switch);
+        refresh_tray_layout(layout_state, platform);
+    }
+}
+
+fn refresh_tray_layout(state: &Arc<Mutex<String>>, platform: &impl LayoutController) {
+    if let Ok(layout) = platform.active_layout() {
+        let label = layout.language.unwrap_or(layout.name).to_uppercase();
+        if let Ok(mut current) = state.lock() {
+            *current = label;
+        }
     }
 }
 
@@ -628,6 +648,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
     let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+    let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
+    let layout_state = Arc::new(Mutex::new(String::from("?")));
+    if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
+        eprintln!("retype: tray unavailable: {error}");
+    }
     let mut input = WaylandInput::open()?;
     input.set_paste_shortcut(config.paste_shortcut);
     let secure = secure_input::start_monitor();
@@ -637,6 +662,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             agent.set_active_layout(&language);
         }
     }
+    refresh_tray_layout(&layout_state, &input);
     eprintln!("retype {VERSION}: privileged Wayland input (evdev/uinput)");
     eprintln!(
         "warning: this mode can observe every keystroke; \
@@ -652,6 +678,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut excluded = false;
     loop {
+        let shared = auto_switch_state.load(Ordering::Relaxed);
+        if shared != agent.auto_switch() {
+            agent.set_auto_switch(shared);
+        }
         let event = input.next_key()?;
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {
@@ -681,6 +711,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     agent.set_active_layout(&language);
                 }
             }
+            refresh_tray_layout(&layout_state, &input);
         }
 
         if let AgentAction::Switch {
@@ -692,9 +723,17 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             let Some(target_layout) = group_for_language(&input, &target_language) else {
                 continue;
             };
+            let paste_shortcut = if secure.is_terminal() {
+                PasteShortcut::CtrlShiftV
+            } else {
+                config.paste_shortcut
+            };
+            input.set_paste_shortcut(paste_shortcut);
             if debug_enabled() {
                 eprintln!(
-                    "retype: replacing {typed:?} with {converted:?} in layout {target_layout:?}"
+                    "retype: replacing {typed:?} with {converted:?} in layout {target_layout:?} \
+                     (paste: {})",
+                    paste_shortcut.as_str()
                 );
             }
             let request = ReplacementRequest {

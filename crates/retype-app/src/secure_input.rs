@@ -21,17 +21,24 @@ use retype_platform::{Result, SecureInputProvider};
 #[derive(Clone, Debug)]
 pub struct SharedSecureInput {
     secure: Arc<AtomicBool>,
+    terminal: Arc<AtomicBool>,
 }
 
 impl SharedSecureInput {
     pub fn new() -> Self {
         Self {
             secure: Arc::new(AtomicBool::new(false)),
+            terminal: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn get(&self) -> bool {
         self.secure.load(Ordering::Relaxed)
+    }
+
+    /// True when the focused accessible object is a terminal.
+    pub fn is_terminal(&self) -> bool {
+        self.terminal.load(Ordering::Relaxed)
     }
 }
 
@@ -51,10 +58,11 @@ impl SecureInputProvider for SharedSecureInput {
 pub fn start_monitor() -> SharedSecureInput {
     let shared = SharedSecureInput::new();
     let flag = Arc::clone(&shared.secure);
+    let terminal = Arc::clone(&shared.terminal);
     let spawned = std::thread::Builder::new()
         .name("retype-atspi".into())
         .spawn(move || {
-            if let Err(error) = futures_lite::future::block_on(monitor(flag)) {
+            if let Err(error) = futures_lite::future::block_on(monitor(flag, terminal)) {
                 eprintln!("retype: secure-input monitor unavailable: {error}");
             }
         });
@@ -64,7 +72,10 @@ pub fn start_monitor() -> SharedSecureInput {
     shared
 }
 
-async fn monitor(flag: Arc<AtomicBool>) -> std::result::Result<(), String> {
+async fn monitor(
+    flag: Arc<AtomicBool>,
+    terminal: Arc<AtomicBool>,
+) -> std::result::Result<(), String> {
     let connection = AccessibilityConnection::new()
         .await
         .map_err(|error| error.to_string())?;
@@ -89,6 +100,7 @@ async fn monitor(flag: Arc<AtomicBool>) -> std::result::Result<(), String> {
             // Keep the previous state when the query fails: a password field
             // must not become "not secure" because of a transient DBus error.
             flag.store(role == Role::PasswordText, Ordering::Relaxed);
+            terminal.store(role == Role::Terminal, Ordering::Relaxed);
         }
     }
     Ok(())

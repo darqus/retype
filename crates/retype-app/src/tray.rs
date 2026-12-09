@@ -5,13 +5,14 @@
 //! the floating indicator.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ksni::blocking::TrayMethods;
 
 #[derive(Debug)]
 struct RetypeTray {
     auto_switch: Arc<AtomicBool>,
+    layout: Arc<Mutex<String>>,
 }
 
 impl RetypeTray {
@@ -40,7 +41,19 @@ impl ksni::Tray for RetypeTray {
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::{MenuItem, StandardItem};
+        let layout = self
+            .layout
+            .lock()
+            .map(|layout| layout.clone())
+            .unwrap_or_else(|_| "?".into());
         vec![
+            StandardItem {
+                label: format!("Layout: {layout}"),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
             StandardItem {
                 label: "Toggle auto-switch".into(),
                 activate: Box::new(|tray: &mut Self| tray.toggle()),
@@ -60,8 +73,14 @@ impl ksni::Tray for RetypeTray {
 }
 
 /// Spawn the tray service. The handle is kept for the process lifetime.
-pub fn spawn(auto_switch: Arc<AtomicBool>) -> Result<(), String> {
-    let tray = RetypeTray { auto_switch };
+///
+/// `layout` is read whenever the menu is opened, so callers can update it
+/// without talking to the tray thread.
+pub fn spawn(auto_switch: Arc<AtomicBool>, layout: Arc<Mutex<String>>) -> Result<(), String> {
+    let tray = RetypeTray {
+        auto_switch,
+        layout,
+    };
     let handle = tray.spawn().map_err(|error| error.to_string())?;
     std::mem::forget(handle);
     Ok(())

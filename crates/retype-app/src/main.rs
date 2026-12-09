@@ -525,7 +525,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let mut platform = X11Platform::connect()?;
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
-    for (id, key) in [("toggle-auto-switch", 'k'), ("undo-conversion", 'z')] {
+    for (id, key) in [
+        ("toggle-auto-switch", 'k'),
+        ("undo-conversion", 'z'),
+        ("transliterate-selection", 't'),
+        ("case-selection", 'c'),
+        ("number-selection", 'n'),
+    ] {
         if let Err(error) = platform.register_hotkey_chord(id, key, true, true, false, true) {
             eprintln!("retype: hotkey `{id}` is unavailable: {error}");
         }
@@ -542,7 +548,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     }
     let secure = secure_input::start_monitor();
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
-    let mut pending_selection_conversion = false;
+    let mut pending_selection: Option<SelectionTool> = None;
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     eprintln!(
         "ready; auto-switch: {}; exclusions: {}; press Ctrl+C to stop",
@@ -560,8 +566,8 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         let raw = match platform.next_event()? {
             X11Event::Key(raw) => raw,
             X11Event::Hotkey(id) => {
-                if id == "convert-selection" {
-                    pending_selection_conversion = true;
+                if let Some(tool) = selection_tool(&id) {
+                    pending_selection = Some(tool);
                     continue;
                 }
                 if let AgentAction::Switch {
@@ -600,11 +606,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             }
         }
 
-        if pending_selection_conversion {
+        if let Some(tool) = pending_selection {
             let event = platform.translate(raw);
-            if !event.ctrl && !event.alt && !event.shift && !event.meta {
-                pending_selection_conversion = false;
-                convert_selected_text(&mut platform, &secure, &hotkey_exclusions);
+            if event.key == Key::Escape {
+                pending_selection = None;
+            } else if !event.ctrl && !event.alt && !event.shift && !event.meta {
+                pending_selection = None;
+                convert_selected_text(&mut platform, &secure, &hotkey_exclusions, tool);
             }
             continue;
         }
@@ -649,22 +657,60 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     }
 }
 
-/// Convert the selection to the other layout, or return `None` to do nothing.
-fn converted_selection(selection: Option<String>, from: Option<String>) -> Option<String> {
+/// Tool applied to the selected text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SelectionTool {
+    Convert,
+    Transliterate,
+    Case,
+    Number,
+}
+
+fn selection_tool(id: &str) -> Option<SelectionTool> {
+    match id {
+        "convert-selection" => Some(SelectionTool::Convert),
+        "transliterate-selection" => Some(SelectionTool::Transliterate),
+        "case-selection" => Some(SelectionTool::Case),
+        "number-selection" => Some(SelectionTool::Number),
+        _ => None,
+    }
+}
+
+/// Apply a tool to the selection, or return `None` to do nothing.
+fn converted_selection(
+    tool: SelectionTool,
+    selection: Option<String>,
+    from: Option<String>,
+) -> Option<String> {
     let selection = selection?;
     if selection.chars().count() > MAX_SELECTION_CHARS {
         eprintln!("retype: selection is too long (limit {MAX_SELECTION_CHARS} characters)");
         return None;
     }
-    let converted =
-        match retype_agent::text::force_convert(from.as_deref().unwrap_or_default(), &selection) {
-            Ok(converted) => converted,
-            Err(error) => {
-                eprintln!("retype: {error}");
-                return None;
-            }
-        };
-    (converted != selection).then_some(converted)
+    let from = from.as_deref().unwrap_or_default();
+    let converted = match tool {
+        SelectionTool::Convert => retype_agent::text::force_convert(from, &selection),
+        SelectionTool::Transliterate => {
+            let direction = if selection
+                .chars()
+                .any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))
+            {
+                "ru"
+            } else {
+                "en"
+            };
+            retype_agent::text::transliterate(direction, &selection)
+        }
+        SelectionTool::Case => Ok(retype_agent::text::invert_case(&selection)),
+        SelectionTool::Number => retype_agent::text::number_to_words(selection.trim()),
+    };
+    match converted {
+        Ok(converted) => (converted != selection).then_some(converted),
+        Err(error) => {
+            eprintln!("retype: {error}");
+            None
+        }
+    }
 }
 
 /// Forcibly convert the selected text to the other layout and paste it back.
@@ -672,6 +718,7 @@ fn convert_selected_text(
     platform: &mut X11Platform,
     secure: &secure_input::SharedSecureInput,
     exclusions: &ExclusionSet,
+    tool: SelectionTool,
 ) {
     if secure.get() {
         return;
@@ -694,7 +741,7 @@ fn convert_selected_text(
         .active_layout()
         .ok()
         .and_then(|layout| layout.language);
-    if let Some(converted) = converted_selection(selection, from) {
+    if let Some(converted) = converted_selection(tool, selection, from) {
         if let Err(error) = platform.replace_selection(&converted, secure.is_terminal()) {
             eprintln!("retype: cannot replace selection: {error}");
         }
@@ -729,7 +776,7 @@ fn convert_selected_text_wayland(
         .active_layout()
         .ok()
         .and_then(|layout| layout.language);
-    if let Some(converted) = converted_selection(selection, from) {
+    if let Some(converted) = converted_selection(SelectionTool::Convert, selection, from) {
         input.set_paste_shortcut(if secure.is_terminal() {
             PasteShortcut::CtrlShiftV
         } else {

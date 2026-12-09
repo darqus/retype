@@ -94,7 +94,7 @@ Total: 120 requirements — ✅ 40 · 🟡 2 · 🟠 42 · ❌ 36.
 | Transliteration | 🟠 | Core + `translit` CLI on all shells; no hotkey |
 | Case inversion | 🟠 | Core + `case` CLI on all shells; no hotkey |
 | Number to words | 🟠 | Core + `number` CLI on all shells; no hotkey |
-| Manual conversion target | 🟠 |  |
+| Manual conversion target | 🟠 | CLI on all shells; selection hotkeys on Linux/X11 (layout, translit, case, number) |
 | Conversion is non-destructive on failure | ✅ |  |
 
 ## performance-reliability

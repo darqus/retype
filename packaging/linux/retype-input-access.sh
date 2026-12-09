@@ -148,7 +148,7 @@ uninstall_rule() {
         return 0
     fi
     require_tools
-    run_root "rm -f '$RULE_PATH' && udevadm control --reload-rules && udevadm trigger"
+    run_root "rm -f '$RULE_PATH' && udevadm control --reload-rules && udevadm trigger; setfacl -b /dev/uinput /dev/input/event* 2>/dev/null || true"
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "dry run; nothing changed"
     else

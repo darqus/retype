@@ -203,7 +203,8 @@ fn run_pkexec(script: &str) -> Result<(), AccessError> {
 
 fn revoke_script(target: &Path) -> String {
     format!(
-        "rm -f {} && udevadm control --reload-rules && udevadm trigger",
+        "rm -f {} && udevadm control --reload-rules && udevadm trigger; \
+         setfacl -b /dev/uinput /dev/input/event* 2>/dev/null || true",
         shell_quote(target)
     )
 }
@@ -255,6 +256,7 @@ mod tests {
         assert!(script.contains("rm -f '/etc/udev/rules.d/99-retype-input.rules'"));
         assert!(script.contains("udevadm control --reload-rules"));
         assert!(script.contains("udevadm trigger"));
+        assert!(script.contains("setfacl -b /dev/uinput /dev/input/event*"));
     }
 
     #[test]

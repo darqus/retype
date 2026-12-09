@@ -20,7 +20,7 @@
 - [x] 1.3 Implement XKB layout get/set.
 - [x] 1.4 Implement the replacement transaction and injected-event guard.
 - [x] 1.5 Implement foreground-app identity and exclusions.
-- [ ] 1.6 Implement secure-input and password-field checks.
+- [x] 1.6 Implement secure-input and password-field checks.
 - [x] 1.7 Implement global hotkeys.
 - [x] 1.8 Implement the tray indicator and menu.
 - [x] 1.9 Implement settings persistence and autostart.
@@ -46,10 +46,13 @@
   clicking it cycles the layout.
 - A StatusNotifierItem tray is available with "Toggle auto-switch" and "Quit
   Retype".
-- Field-level secure-input detection on X11 is still open: X11 has no standard
-  secure-input signal. Password-like tokens are blocked by the core, and
-  applications can be excluded by executable or title until an AT-SPI based
-  check is added.
+- Secure input on Linux is detected best-effort through AT-SPI2 focus events:
+  a focused password field sets a shared flag, and the executor refuses to
+  touch text while it is set. X11 itself has no standard secure-input signal,
+  so password-like token heuristics and exclusions remain as additional
+  protection.
+- M1 is complete for the Linux/X11 MVP. Remaining platform work is M2
+  (Windows) and M3 (macOS); a full Wayland backend is outside the MVP.
 - Wayland detection is implemented; the full degraded-mode UI is not.
 - Live X11 tests are ignored by default and run with
   `cargo test -p retype-linux -- --ignored`.

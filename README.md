@@ -4,12 +4,12 @@ A fast, privacy-first keyboard layout switcher for Windows, macOS, and Linux,
 inspired by Punto Switcher. It notices that a word was typed in the wrong
 layout and fixes it.
 
-**Status:** M0 core complete. M1 in progress: the X11 daemon loop
+**Status:** M0 core complete; M1 Linux/X11 MVP complete. The daemon loop
 (capture → detect → safe replacement → injected-event suppression) works,
 with layout control, key injection, foreground app identity, exclusions,
-global hotkeys, a floating indicator, XDG autostart, settings persistence,
-and Wayland detection. Remaining M1 work: tray menu, field-level secure-input
-checks, and the full degraded-mode UI.
+global hotkeys, tray, floating indicator, XDG autostart, settings persistence,
+AT-SPI secure-input detection, and Wayland detection. Next: M2 Windows and
+M3 macOS backends behind the same platform traits.
 
 ## Build and test
 

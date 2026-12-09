@@ -16,3 +16,5 @@ retype-core = { path = "../retype-core" }
 retype-linux = { path = "../retype-linux" }
 retype-platform = { path = "../retype-platform" }
 ksni = { version = "0.3", features = ["blocking"] }
+futures-lite = "2"
+atspi = "0.24.0"

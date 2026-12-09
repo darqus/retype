@@ -1,0 +1,108 @@
+//! Best-effort secure-input detection for Linux through AT-SPI2.
+//!
+//! The accessibility bus reports focus changes. When the focused object is a
+//! password field, the shared flag is set and the replacement executor refuses
+//! to touch the text. If AT-SPI is unavailable, the monitor logs the problem
+//! and leaves the flag off; exclusions and password-shaped token heuristics
+//! remain in effect.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+use atspi::connection::AccessibilityConnection;
+use atspi::events::focus::FocusEvents;
+use atspi::events::Event;
+use atspi::proxy::accessible::ObjectRefExt;
+use atspi::Role;
+use futures_lite::StreamExt;
+use retype_platform::{Result, SecureInputProvider};
+
+/// A secure-input flag shared with the daemon.
+#[derive(Clone, Debug)]
+pub struct SharedSecureInput {
+    secure: Arc<AtomicBool>,
+}
+
+impl SharedSecureInput {
+    pub fn new() -> Self {
+        Self {
+            secure: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    pub fn get(&self) -> bool {
+        self.secure.load(Ordering::Relaxed)
+    }
+}
+
+impl Default for SharedSecureInput {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SecureInputProvider for SharedSecureInput {
+    fn is_secure(&self) -> Result<bool> {
+        Ok(self.get())
+    }
+}
+
+/// Start the AT-SPI focus monitor in a background thread.
+pub fn start_monitor() -> SharedSecureInput {
+    let shared = SharedSecureInput::new();
+    let flag = Arc::clone(&shared.secure);
+    let spawned = std::thread::Builder::new()
+        .name("retype-atspi".into())
+        .spawn(move || {
+            if let Err(error) = futures_lite::future::block_on(monitor(flag)) {
+                eprintln!("retype: secure-input monitor unavailable: {error}");
+            }
+        });
+    if let Err(error) = spawned {
+        eprintln!("retype: cannot start secure-input monitor: {error}");
+    }
+    shared
+}
+
+async fn monitor(flag: Arc<AtomicBool>) -> std::result::Result<(), String> {
+    let connection = AccessibilityConnection::new()
+        .await
+        .map_err(|error| error.to_string())?;
+    connection
+        .register_event::<FocusEvents>()
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut events = connection.event_stream();
+
+    while let Some(event) = events.next().await {
+        let Ok(Event::Focus(FocusEvents::Focus(focus))) = event else {
+            continue;
+        };
+        let Ok(proxy) = focus
+            .item
+            .as_accessible_proxy(connection.connection())
+            .await
+        else {
+            continue;
+        };
+        if let Ok(role) = proxy.get_role().await {
+            // Keep the previous state when the query fails: a password field
+            // must not become "not secure" because of a transient DBus error.
+            flag.store(role == Role::PasswordText, Ordering::Relaxed);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_flag_is_visible_to_the_provider() {
+        let shared = SharedSecureInput::new();
+        assert!(!shared.is_secure().unwrap());
+        shared.secure.store(true, Ordering::Relaxed);
+        assert!(shared.is_secure().unwrap());
+    }
+}

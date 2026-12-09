@@ -5,6 +5,7 @@
 
 mod autostart;
 mod config;
+mod secure_input;
 mod text_commands;
 mod tray;
 
@@ -23,7 +24,10 @@ use retype_agent::{
 use retype_core::prelude::*;
 use retype_linux::session::SessionInfo;
 use retype_linux::{X11Event, X11Platform};
-use retype_platform::{AppContextProvider, Key, LayoutController};
+use retype_platform::{
+    AppContextProvider, Key, LayoutController, LayoutInfo, Result as PlatformResult,
+    SecureInputProvider, TextInjector,
+};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -307,6 +311,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     if let Some(language) = language_for_group(&platform, platform.active_group()?) {
         engine.set_active_layout(language);
     }
+    let secure = secure_input::start_monitor();
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
     let mut excluded = false;
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
@@ -325,6 +330,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     &mut platform,
                     &mut engine,
                     &mut guard,
+                    &secure,
                     &mut auto_switch,
                     &id,
                 );
@@ -359,6 +365,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
 
         let event = platform.translate(raw);
         if excluded {
+            continue;
+        }
+        if secure.get() {
+            engine.reset();
             continue;
         }
         if !event.pressed {
@@ -408,7 +418,14 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             converted,
         } = action
         {
-            apply_switch(&mut platform, &mut guard, target_layout, typed, converted);
+            apply_switch(
+                &mut platform,
+                &mut guard,
+                &secure,
+                target_layout,
+                typed,
+                converted,
+            );
             let _ = platform.update_indicator(auto_switch);
         }
     }
@@ -418,6 +435,7 @@ fn handle_hotkey(
     platform: &mut X11Platform,
     engine: &mut Engine,
     guard: &mut SyntheticGuard,
+    secure: &secure_input::SharedSecureInput,
     auto_switch: &mut bool,
     id: &str,
 ) {
@@ -437,7 +455,7 @@ fn handle_hotkey(
                 converted,
             } = engine.undo()
             {
-                apply_switch(platform, guard, target_layout, typed, converted);
+                apply_switch(platform, guard, secure, target_layout, typed, converted);
             }
         }
         _ => {}
@@ -487,6 +505,7 @@ fn group_for_language(platform: &X11Platform, language: &str) -> Option<String> 
 fn apply_switch(
     platform: &mut X11Platform,
     guard: &mut SyntheticGuard,
+    secure: &secure_input::SharedSecureInput,
     target_language: String,
     typed: String,
     converted: String,
@@ -501,7 +520,11 @@ fn apply_switch(
         converted,
     };
     let outcome = {
-        let mut executor = ReplacementExecutor::new(platform, ReplacementConfig::default());
+        let mut target = DaemonTarget {
+            platform: &mut *platform,
+            secure,
+        };
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
     if outcome != ReplacementOutcome::Replaced {
@@ -514,4 +537,41 @@ fn apply_switch(
             .map(|key| KeySignature::new(key.keycode as u32, key.pressed)),
         Instant::now(),
     );
+}
+
+/// One object that satisfies `ReplacementTarget`: the X11 backend plus the
+/// secure-input state from the AT-SPI monitor.
+struct DaemonTarget<'a> {
+    platform: &'a mut X11Platform,
+    secure: &'a secure_input::SharedSecureInput,
+}
+
+impl LayoutController for DaemonTarget<'_> {
+    fn layouts(&self) -> PlatformResult<Vec<LayoutInfo>> {
+        self.platform.layouts()
+    }
+
+    fn active_layout(&self) -> PlatformResult<LayoutInfo> {
+        self.platform.active_layout()
+    }
+
+    fn set_layout(&mut self, id: &str) -> PlatformResult<()> {
+        self.platform.set_layout(id)
+    }
+}
+
+impl TextInjector for DaemonTarget<'_> {
+    fn type_text(&mut self, text: &str) -> PlatformResult<()> {
+        self.platform.type_text(text)
+    }
+
+    fn send_backspaces(&mut self, count: usize) -> PlatformResult<()> {
+        self.platform.send_backspaces(count)
+    }
+}
+
+impl SecureInputProvider for DaemonTarget<'_> {
+    fn is_secure(&self) -> PlatformResult<bool> {
+        self.secure.is_secure()
+    }
 }

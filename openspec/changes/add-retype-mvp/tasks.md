@@ -22,9 +22,9 @@
 - [x] 1.5 Implement foreground-app identity and exclusions.
 - [ ] 1.6 Implement secure-input and password-field checks.
 - [x] 1.7 Implement global hotkeys.
-- [ ] 1.8 Implement the tray indicator and menu.
+- [x] 1.8 Implement the tray indicator and menu.
 - [x] 1.9 Implement settings persistence and autostart.
-- [ ] 1.10 Detect Wayland and run in documented degraded mode.
+- [x] 1.10 Detect Wayland and run in documented degraded mode.
 - [x] 1.11 Add an X11 integration test harness.
 
 ## M1 progress notes
@@ -43,8 +43,13 @@
 - XDG autostart is managed with `--autostart-enable`, `--autostart-disable`,
   and `--autostart-status`.
 - A floating X11 indicator shows the layout and dims when auto-switch is off;
-  clicking it cycles the layout. The tray menu and StatusNotifier item are
-  still missing.
+  clicking it cycles the layout.
+- A StatusNotifierItem tray is available with "Toggle auto-switch" and "Quit
+  Retype".
+- Field-level secure-input detection on X11 is still open: X11 has no standard
+  secure-input signal. Password-like tokens are blocked by the core, and
+  applications can be excluded by executable or title until an AT-SPI based
+  check is added.
 - Wayland detection is implemented; the full degraded-mode UI is not.
 - Live X11 tests are ignored by default and run with
   `cargo test -p retype-linux -- --ignored`.

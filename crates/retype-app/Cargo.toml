@@ -15,3 +15,4 @@ retype-agent = { path = "../retype-agent" }
 retype-core = { path = "../retype-core" }
 retype-linux = { path = "../retype-linux" }
 retype-platform = { path = "../retype-platform" }
+ksni = { version = "0.3", features = ["blocking"] }

@@ -43,6 +43,15 @@ Measured on Linux x86_64 (release): layout conversion 279 ns/op, detection
 - **Honest:** on platforms such as Wayland, unsupported features are reported
   instead of silently failing.
 
+## Linux and Wayland
+
+- A native X11 session gets the full backend.
+- On Wayland, global key capture is restricted by design. Retype detects the
+  session and says so. With XWayland it can still see X11 clients, but not
+  native Wayland applications.
+- A privileged `evdev`/`uinput` backend and compositor portal shortcuts are
+  planned, not part of the MVP.
+
 ## Platform plan
 
 1. Linux/X11 (current development environment)

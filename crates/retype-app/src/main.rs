@@ -5,10 +5,13 @@
 
 mod autostart;
 mod config;
+mod tray;
 
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use config::Config;
@@ -228,6 +231,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut auto_switch = config.auto_switch;
+    let auto_switch_state = Arc::new(AtomicBool::new(auto_switch));
+    if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state)) {
+        eprintln!("retype: tray unavailable: {error}");
+    }
 
     let session = SessionInfo::detect();
     eprintln!("retype {VERSION}: {}", session.summary());
@@ -263,6 +270,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     );
 
     loop {
+        auto_switch = auto_switch_state.load(Ordering::Relaxed);
         let raw = match platform.next_event()? {
             X11Event::Key(raw) => raw,
             X11Event::Hotkey(id) => {
@@ -273,6 +281,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     &mut auto_switch,
                     &id,
                 );
+                auto_switch_state.store(auto_switch, Ordering::Relaxed);
                 continue;
             }
             X11Event::IndicatorClicked => {

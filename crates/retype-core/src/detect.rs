@@ -1,0 +1,286 @@
+//! Plausibility detector.
+//!
+//! The detector compares how plausible the typed token is in the active
+//! language with how plausible its converted form is in the target language.
+//! It is deliberately conservative: ambiguous, credential-like, and
+//! identifier-like tokens are never switched automatically.
+
+use crate::model::{english_model, russian_model, LanguageModel};
+
+/// Result of a detection.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    None,
+    Switch { target: usize },
+}
+
+/// Tunable thresholds for the detector.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DetectorConfig {
+    /// Tokens shorter than this are never switched.
+    pub min_token_len: usize,
+    /// Minimum length for a decision before the word boundary.
+    pub early_min_len: usize,
+    /// Required score difference between candidate and typed form.
+    pub switch_margin: i32,
+    /// Required score difference for an early decision.
+    pub early_margin: i32,
+    /// The candidate must score at least this much.
+    pub candidate_min_score: i32,
+    /// The typed form must score at most this much.
+    pub original_max_score: i32,
+    /// An early decision also needs the typed form to be this bad or worse.
+    pub early_original_max_score: i32,
+}
+
+impl Default for DetectorConfig {
+    fn default() -> Self {
+        Self {
+            min_token_len: 2,
+            early_min_len: 3,
+            switch_margin: 80,
+            early_margin: 120,
+            candidate_min_score: 40,
+            original_max_score: 20,
+            early_original_max_score: -80,
+        }
+    }
+}
+
+/// Compares a token against its converted form using two language models.
+#[derive(Clone, Debug)]
+pub struct Detector {
+    models: Vec<&'static LanguageModel>,
+    config: DetectorConfig,
+}
+
+impl Detector {
+    pub fn new(models: Vec<&'static LanguageModel>, config: DetectorConfig) -> Self {
+        Self { models, config }
+    }
+
+    /// Detector with the built-in English and Russian models.
+    pub fn default_ru_en() -> Self {
+        Self::new(
+            vec![english_model(), russian_model()],
+            DetectorConfig::default(),
+        )
+    }
+
+    pub fn config(&self) -> &DetectorConfig {
+        &self.config
+    }
+
+    pub fn models(&self) -> &[&'static LanguageModel] {
+        &self.models
+    }
+
+    /// Index of a language in this detector, for example `"ru"`.
+    pub fn lang_index(&self, language: &str) -> Option<usize> {
+        self.models.iter().position(|model| model.id == language)
+    }
+
+    /// Decide whether `typed` should be replaced by `converted`.
+    ///
+    /// `active` and `target` are model indices. `is_final` is true when the
+    /// token ended at a word boundary.
+    pub fn decide(
+        &self,
+        typed: &str,
+        converted: &str,
+        active: usize,
+        target: usize,
+        is_final: bool,
+    ) -> Decision {
+        if active == target || active >= self.models.len() || target >= self.models.len() {
+            return Decision::None;
+        }
+        if typed.chars().count() < self.config.min_token_len {
+            return Decision::None;
+        }
+        if is_conservative(typed) || is_conservative(converted) {
+            return Decision::None;
+        }
+
+        let original = self.models[active].score(typed);
+        let candidate = self.models[target].score(converted);
+
+        if candidate < self.config.candidate_min_score {
+            return Decision::None;
+        }
+        if original > self.config.original_max_score {
+            return Decision::None;
+        }
+
+        let margin = candidate - original;
+        if margin < self.config.switch_margin {
+            return Decision::None;
+        }
+
+        if !is_final {
+            if typed.chars().count() < self.config.early_min_len
+                || margin < self.config.early_margin
+            {
+                return Decision::None;
+            }
+            let strong = self.models[active].has_forbidden_prefix(typed)
+                || original <= self.config.early_original_max_score;
+            if !strong {
+                return Decision::None;
+            }
+        }
+
+        Decision::Switch { target }
+    }
+}
+
+/// Heuristic for tokens that must never be switched automatically.
+fn is_conservative(token: &str) -> bool {
+    let mut has_digit = false;
+    let mut has_symbol = false;
+    let mut has_latin = false;
+    let mut has_cyrillic = false;
+    let mut seen_lowercase = false;
+    let mut suspicious_uppercase = false;
+
+    for c in token.chars() {
+        if c.is_ascii_digit() {
+            has_digit = true;
+            continue;
+        }
+        if c.is_alphabetic() {
+            if c.is_ascii() {
+                has_latin = true;
+            } else if ('\u{0400}'..='\u{04FF}').contains(&c) {
+                has_cyrillic = true;
+            }
+            if c.is_uppercase() && seen_lowercase {
+                suspicious_uppercase = true;
+            }
+            if c.is_lowercase() {
+                seen_lowercase = true;
+            }
+            continue;
+        }
+        // Hyphens and apostrophes are normal inside words.
+        if matches!(c, '-' | '\'') {
+            continue;
+        }
+        has_symbol = true;
+    }
+
+    has_digit || has_symbol || (has_latin && has_cyrillic) || suspicious_uppercase
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::{default_pair, ConversionMode};
+
+    fn detector() -> Detector {
+        Detector::default_ru_en()
+    }
+
+    fn decide(typed: &str, active_layout: &str, target_layout: &str, is_final: bool) -> Decision {
+        let converted = default_pair()
+            .convert_from(typed, active_layout, ConversionMode::Text)
+            .unwrap();
+        let detector = detector();
+        let active = detector.lang_index(active_layout).unwrap();
+        let target = detector.lang_index(target_layout).unwrap();
+        detector.decide(typed, &converted, active, target, is_final)
+    }
+
+    fn switch(target: &str) -> Decision {
+        let detector = detector();
+        Decision::Switch {
+            target: detector.lang_index(target).unwrap(),
+        }
+    }
+
+    #[test]
+    fn switches_wrong_english_layout() {
+        assert_eq!(decide("ghbdtn", "en", "ru", true), switch("ru"));
+    }
+
+    #[test]
+    fn switches_wrong_russian_layout() {
+        assert_eq!(decide("руддщ", "ru", "en", true), switch("en"));
+    }
+
+    #[test]
+    fn keeps_correct_russian() {
+        assert_eq!(decide("привет", "ru", "en", true), Decision::None);
+    }
+
+    #[test]
+    fn keeps_correct_english() {
+        assert_eq!(decide("hello", "en", "ru", true), Decision::None);
+    }
+
+    #[test]
+    fn keeps_ambiguous_both_low() {
+        assert_eq!(decide("zzzz", "en", "ru", true), Decision::None);
+    }
+
+    #[test]
+    fn refuses_password_like() {
+        assert_eq!(decide("Passw0rd", "en", "ru", true), Decision::None);
+    }
+
+    #[test]
+    fn refuses_url() {
+        assert_eq!(
+            decide("https://example.com", "en", "ru", true),
+            Decision::None
+        );
+    }
+
+    #[test]
+    fn refuses_mixed_script() {
+        assert_eq!(decide("привet", "ru", "en", true), Decision::None);
+    }
+
+    #[test]
+    fn early_switch_with_strong_evidence() {
+        assert_eq!(decide("ьщктштп", "ru", "en", false), switch("en"));
+    }
+
+    #[test]
+    fn no_early_switch_for_plausible_prefix() {
+        assert_eq!(decide("прив", "ru", "en", false), Decision::None);
+    }
+
+    #[test]
+    fn no_early_switch_without_candidate_confidence() {
+        assert_eq!(decide("ghbd", "en", "ru", false), Decision::None);
+    }
+
+    #[test]
+    fn conservative_shapes() {
+        assert!(is_conservative("Passw0rd"));
+        assert!(is_conservative("user@example.com"));
+        assert!(is_conservative("https://example.com"));
+        assert!(is_conservative("привet"));
+        assert!(is_conservative("iPhone"));
+        assert!(!is_conservative("Привет"));
+        assert!(!is_conservative("ПРИВЕТ"));
+        assert!(!is_conservative("Hello"));
+        assert!(!is_conservative("по-русски"));
+    }
+
+    #[test]
+    fn min_length_is_respected() {
+        assert_eq!(decide("я", "ru", "en", true), Decision::None);
+    }
+
+    #[test]
+    fn same_language_is_rejected() {
+        let detector = detector();
+        let index = detector.lang_index("en").unwrap();
+        assert_eq!(
+            detector.decide("ghbdtn", "привет", index, index, true),
+            Decision::None
+        );
+    }
+}

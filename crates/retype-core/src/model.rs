@@ -1,0 +1,334 @@
+//! Language models used by the plausibility detector.
+//!
+//! A model is intentionally small and data-driven: an alphabet, forbidden
+//! word prefixes, forbidden character bigrams, and a word list. It is enough
+//! to tell `ghbdtn` from `привет` without shipping a large statistical model.
+
+use std::collections::HashSet;
+use std::fmt;
+use std::sync::OnceLock;
+
+/// A parse error in a model file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelError {
+    pub line: usize,
+    pub message: String,
+}
+
+impl ModelError {
+    fn new(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for ModelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "model error on line {}: {}", self.line, self.message)
+    }
+}
+
+impl std::error::Error for ModelError {}
+
+/// A compact language model.
+#[derive(Clone, Debug)]
+pub struct LanguageModel {
+    pub id: String,
+    alphabet: HashSet<char>,
+    forbidden_prefixes: Vec<String>,
+    forbidden_bigrams: HashSet<(char, char)>,
+    /// Sorted and deduplicated.
+    words: Vec<String>,
+}
+
+impl LanguageModel {
+    /// Parse a model from text.
+    ///
+    /// Sections are `[alphabet]`, `[forbidden-prefixes]`,
+    /// `[forbidden-bigrams]`, and `[words]`. `#` starts a comment.
+    pub fn from_text(id: impl Into<String>, text: &str) -> Result<Self, ModelError> {
+        #[derive(Clone, Copy)]
+        enum Section {
+            None,
+            Alphabet,
+            ForbiddenPrefixes,
+            ForbiddenBigrams,
+            Words,
+        }
+
+        let mut section = Section::None;
+        let mut alphabet = HashSet::new();
+        let mut forbidden_prefixes = Vec::new();
+        let mut forbidden_bigrams = HashSet::new();
+        let mut words = Vec::new();
+
+        for (index, raw) in text.lines().enumerate() {
+            let line_no = index + 1;
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(name) = line
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+            {
+                section = match name {
+                    "alphabet" => Section::Alphabet,
+                    "forbidden-prefixes" => Section::ForbiddenPrefixes,
+                    "forbidden-bigrams" => Section::ForbiddenBigrams,
+                    "words" => Section::Words,
+                    other => {
+                        return Err(ModelError::new(
+                            line_no,
+                            format!("unknown section `[{other}]`"),
+                        ))
+                    }
+                };
+                continue;
+            }
+
+            match section {
+                Section::None => {
+                    return Err(ModelError::new(
+                        line_no,
+                        "content before the first section header",
+                    ))
+                }
+                Section::Alphabet => {
+                    for c in line.chars().filter(|c| !c.is_whitespace()) {
+                        alphabet.insert(lower_char(c));
+                    }
+                }
+                Section::ForbiddenPrefixes => {
+                    forbidden_prefixes.push(line.to_lowercase());
+                }
+                Section::ForbiddenBigrams => {
+                    let chars: Vec<char> = line.chars().collect();
+                    if chars.len() != 2 {
+                        return Err(ModelError::new(
+                            line_no,
+                            "a forbidden bigram must contain exactly two characters",
+                        ));
+                    }
+                    forbidden_bigrams.insert((lower_char(chars[0]), lower_char(chars[1])));
+                }
+                Section::Words => {
+                    words.push(line.to_lowercase());
+                }
+            }
+        }
+
+        if alphabet.is_empty() {
+            return Err(ModelError::new(0, "the alphabet is empty"));
+        }
+        words.sort_unstable();
+        words.dedup();
+        forbidden_prefixes.sort();
+        forbidden_prefixes.dedup();
+
+        Ok(Self {
+            id: id.into(),
+            alphabet,
+            forbidden_prefixes,
+            forbidden_bigrams,
+            words,
+        })
+    }
+
+    pub fn alphabet_len(&self) -> usize {
+        self.alphabet.len()
+    }
+
+    pub fn word_count(&self) -> usize {
+        self.words.len()
+    }
+
+    pub fn has_word(&self, word: &str) -> bool {
+        let word = word.to_lowercase();
+        self.words.binary_search(&word).is_ok()
+    }
+
+    pub fn has_prefix(&self, prefix: &str) -> bool {
+        let prefix = prefix.to_lowercase();
+        let index = self
+            .words
+            .partition_point(|word| word.as_str() < prefix.as_str());
+        self.words
+            .get(index)
+            .is_some_and(|word| word.starts_with(&prefix))
+    }
+
+    pub fn has_forbidden_prefix(&self, word: &str) -> bool {
+        let word = word.to_lowercase();
+        self.forbidden_prefixes
+            .iter()
+            .any(|prefix| word.starts_with(prefix))
+    }
+
+    /// Plausibility score. Higher is more plausible. The absolute value is
+    /// not meaningful; only comparisons between models on the same text are.
+    pub fn score(&self, word: &str) -> i32 {
+        if word.is_empty() {
+            return 0;
+        }
+        let lower = word.to_lowercase();
+        let chars: Vec<char> = lower.chars().collect();
+        let mut score = 0i32;
+
+        if self.has_forbidden_prefix(&lower) {
+            score -= 120;
+        }
+
+        let unknown = chars.iter().filter(|c| !self.alphabet.contains(c)).count();
+        score -= (unknown as i32) * 40;
+
+        let bad_bigrams = chars
+            .windows(2)
+            .filter(|pair| self.forbidden_bigrams.contains(&(pair[0], pair[1])))
+            .count();
+        score -= (bad_bigrams as i32) * 25;
+
+        // Penalize implausible vowel/consonant runs.
+        let mut run = 0usize;
+        let mut previous_vowel: Option<bool> = None;
+        for &c in &chars {
+            if !c.is_alphabetic() {
+                continue;
+            }
+            let vowel = is_vowel(c);
+            if previous_vowel == Some(vowel) {
+                run += 1;
+            } else {
+                run = 1;
+                previous_vowel = Some(vowel);
+            }
+            if (vowel && run > 3) || (!vowel && run > 4) {
+                score -= 10;
+            }
+        }
+
+        if self.has_word(&lower) {
+            score += 120;
+        } else if self.has_prefix(&lower) {
+            score += 30;
+        } else if chars.len() >= 4 {
+            score -= 5;
+        }
+
+        score
+    }
+}
+
+fn lower_char(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+fn is_vowel(c: char) -> bool {
+    matches!(
+        c,
+        'а' | 'е'
+            | 'ё'
+            | 'и'
+            | 'о'
+            | 'у'
+            | 'ы'
+            | 'э'
+            | 'ю'
+            | 'я'
+            | 'a'
+            | 'e'
+            | 'i'
+            | 'o'
+            | 'u'
+            | 'y'
+    )
+}
+
+/// Built-in English model.
+pub fn english_model() -> &'static LanguageModel {
+    static MODEL: OnceLock<LanguageModel> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        LanguageModel::from_text("en", include_str!("../data/en.txt"))
+            .expect("built-in English model is valid")
+    })
+}
+
+/// Built-in Russian model.
+pub fn russian_model() -> &'static LanguageModel {
+    static MODEL: OnceLock<LanguageModel> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        LanguageModel::from_text("ru", include_str!("../data/ru.txt"))
+            .expect("built-in Russian model is valid")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "\
+[alphabet]
+abc
+[forbidden-prefixes]
+x
+[forbidden-bigrams]
+ab
+[words]
+cab
+back
+";
+
+    #[test]
+    fn parses_sections() {
+        let model = LanguageModel::from_text("test", SAMPLE).unwrap();
+        assert_eq!(model.alphabet_len(), 3);
+        assert_eq!(model.word_count(), 2);
+        assert!(model.has_word("CAB"));
+        assert!(model.has_prefix("ba"));
+        assert!(model.has_forbidden_prefix("xyz"));
+    }
+
+    #[test]
+    fn unknown_section_is_an_error() {
+        let error = LanguageModel::from_text("test", "[nope]\nabc\n").unwrap_err();
+        assert_eq!(error.line, 1);
+        assert!(error.message.contains("unknown section"));
+    }
+
+    #[test]
+    fn content_before_section_is_an_error() {
+        let error = LanguageModel::from_text("test", "abc\n").unwrap_err();
+        assert_eq!(error.line, 1);
+    }
+
+    #[test]
+    fn bigram_must_have_two_chars() {
+        let error = LanguageModel::from_text("test", "[alphabet]\nab\n[forbidden-bigrams]\nabc\n")
+            .unwrap_err();
+        assert_eq!(error.line, 4);
+    }
+
+    #[test]
+    fn empty_alphabet_is_an_error() {
+        let error = LanguageModel::from_text("test", "[words]\nabc\n").unwrap_err();
+        assert!(error.message.contains("alphabet"));
+    }
+
+    #[test]
+    fn built_in_models_load() {
+        assert!(english_model().word_count() > 10);
+        assert!(russian_model().word_count() > 10);
+        assert!(english_model().has_word("hello"));
+        assert!(russian_model().has_word("привет"));
+    }
+
+    #[test]
+    fn plausible_scores_higher_than_garbage() {
+        let ru = russian_model();
+        assert!(ru.score("привет") > ru.score("ьщктштп"));
+        let en = english_model();
+        assert!(en.score("hello") > en.score("ghbdtn"));
+    }
+}

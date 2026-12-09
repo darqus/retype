@@ -1,0 +1,9 @@
+[package]
+name = "retype-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Platform-independent core for the Retype keyboard layout switcher"
+
+[dependencies]

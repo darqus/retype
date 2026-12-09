@@ -1,0 +1,375 @@
+//! The decision engine that ties the buffer, rules, layout pair, and detector
+//! together.
+//!
+//! It does not touch the OS. A platform agent feeds it user characters and
+//! executes the returned action.
+
+use crate::buffer::{Token, TokenBuffer};
+use crate::detect::{Decision, Detector};
+use crate::layout::{default_pair, ConversionMode, LayoutPair};
+use crate::rules::{RuleAction, RuleSet};
+
+/// An action the platform agent should perform.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EngineAction {
+    None,
+    /// Switch to `target_layout` and replace `typed` with `converted`.
+    Switch {
+        target_layout: String,
+        typed: String,
+        converted: String,
+    },
+}
+
+impl EngineAction {
+    pub fn is_none(&self) -> bool {
+        matches!(self, EngineAction::None)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct LastSwitch {
+    from_layout: String,
+    typed: String,
+    converted: String,
+}
+
+/// Stateful core decision engine.
+#[derive(Debug)]
+pub struct Engine {
+    pair: LayoutPair,
+    rules: RuleSet,
+    detector: Detector,
+    buffer: TokenBuffer,
+    active_layout: String,
+    last_switch: Option<LastSwitch>,
+}
+
+impl Engine {
+    pub fn new(
+        pair: LayoutPair,
+        rules: RuleSet,
+        detector: Detector,
+        active_layout: impl Into<String>,
+    ) -> Self {
+        let requested = active_layout.into();
+        let active_layout = if pair.layout(&requested).is_some() {
+            requested
+        } else {
+            pair.a.id.clone()
+        };
+        Self {
+            pair,
+            rules,
+            detector,
+            buffer: TokenBuffer::default(),
+            active_layout,
+            last_switch: None,
+        }
+    }
+
+    /// Engine with built-in layouts and models, English active.
+    pub fn default_ru_en() -> Self {
+        let pair = default_pair();
+        let active = pair.a.id.clone();
+        Self::new(pair, RuleSet::default(), Detector::default_ru_en(), active)
+    }
+
+    pub fn pair(&self) -> &LayoutPair {
+        &self.pair
+    }
+
+    pub fn rules(&self) -> &RuleSet {
+        &self.rules
+    }
+
+    pub fn detector(&self) -> &Detector {
+        &self.detector
+    }
+
+    pub fn active_layout(&self) -> &str {
+        &self.active_layout
+    }
+
+    pub fn buffer_len(&self) -> usize {
+        self.buffer.len()
+    }
+
+    /// Set the active layout. Returns false for a layout outside the pair.
+    pub fn set_active_layout(&mut self, layout: impl Into<String>) -> bool {
+        let layout = layout.into();
+        if self.pair.layout(&layout).is_none() {
+            return false;
+        }
+        self.active_layout = layout;
+        self.reset();
+        true
+    }
+
+    /// Feed one user character.
+    pub fn on_char(&mut self, c: char) -> EngineAction {
+        self.last_switch = None;
+        match self.buffer.push(c) {
+            Some(token) => self.evaluate(token, true),
+            None => EngineAction::None,
+        }
+    }
+
+    /// Feed a Backspace. Returns whether the buffer changed.
+    pub fn on_backspace(&mut self) -> bool {
+        self.last_switch = None;
+        self.buffer.backspace()
+    }
+
+    /// Cursor movement, focus change, or any event that invalidates context.
+    pub fn reset(&mut self) {
+        self.buffer.reset();
+        self.last_switch = None;
+    }
+
+    /// Undo the last automatic switch, if it is still the last action.
+    pub fn undo(&mut self) -> EngineAction {
+        let Some(last) = self.last_switch.take() else {
+            return EngineAction::None;
+        };
+        self.active_layout = last.from_layout.clone();
+        EngineAction::Switch {
+            target_layout: last.from_layout,
+            typed: last.converted,
+            converted: last.typed,
+        }
+    }
+
+    fn evaluate(&mut self, token: Token, is_final: bool) -> EngineAction {
+        if !token.is_usable() {
+            return EngineAction::None;
+        }
+
+        match self.rules.decide(&token.raw) {
+            Some(RuleAction::DoNotConvert) => return EngineAction::None,
+            Some(RuleAction::Convert) => return self.force_switch(&token),
+            None => {}
+        }
+
+        let active_id = self.active_layout.clone();
+        let Some(active) = self.pair.layout(&active_id) else {
+            return EngineAction::None;
+        };
+        let Some(target) = self.pair.other(&active_id) else {
+            return EngineAction::None;
+        };
+        let Some(active_lang) = self.detector.lang_index(&active.language) else {
+            return EngineAction::None;
+        };
+        let Some(target_lang) = self.detector.lang_index(&target.language) else {
+            return EngineAction::None;
+        };
+        let target_id = target.id.clone();
+        let Some(converted) = self
+            .pair
+            .convert_from(&token.core, &active_id, ConversionMode::Text)
+        else {
+            return EngineAction::None;
+        };
+        if converted == token.core {
+            return EngineAction::None;
+        }
+
+        match self
+            .detector
+            .decide(&token.core, &converted, active_lang, target_lang, is_final)
+        {
+            Decision::Switch { .. } => self.commit(target_id, token.core, converted),
+            Decision::None => EngineAction::None,
+        }
+    }
+
+    fn force_switch(&mut self, token: &Token) -> EngineAction {
+        if !token.core.chars().all(char::is_alphabetic) {
+            return EngineAction::None;
+        }
+        let Some(target) = self.pair.other(&self.active_layout) else {
+            return EngineAction::None;
+        };
+        let target_id = target.id.clone();
+        let Some(converted) =
+            self.pair
+                .convert_from(&token.core, &self.active_layout, ConversionMode::Text)
+        else {
+            return EngineAction::None;
+        };
+        if converted == token.core {
+            return EngineAction::None;
+        }
+        self.commit(target_id, token.core.clone(), converted)
+    }
+
+    fn commit(&mut self, target_layout: String, typed: String, converted: String) -> EngineAction {
+        let action = EngineAction::Switch {
+            target_layout: target_layout.clone(),
+            typed: typed.clone(),
+            converted: converted.clone(),
+        };
+        self.last_switch = Some(LastSwitch {
+            from_layout: self.active_layout.clone(),
+            typed,
+            converted,
+        });
+        self.active_layout = target_layout;
+        self.buffer.reset();
+        action
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::Detector;
+    use crate::layout::default_pair;
+    use crate::rules::{MatchMode, Rule, RuleAction, RuleSet};
+
+    fn type_text(engine: &mut Engine, text: &str) -> EngineAction {
+        let mut last = EngineAction::None;
+        for c in text.chars() {
+            last = engine.on_char(c);
+        }
+        last
+    }
+
+    fn engine_with_rules(rules: Vec<Rule>, active: &str) -> Engine {
+        Engine::new(
+            default_pair(),
+            RuleSet::new(rules),
+            Detector::default_ru_en(),
+            active,
+        )
+    }
+
+    #[test]
+    fn switches_a_wrong_layout_word() {
+        let mut engine = Engine::default_ru_en();
+        let action = type_text(&mut engine, "ghbdtn ");
+        assert_eq!(
+            action,
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ghbdtn".into(),
+                converted: "привет".into(),
+            }
+        );
+        assert_eq!(engine.active_layout(), "ru");
+    }
+
+    #[test]
+    fn keeps_correct_text() {
+        let mut engine = Engine::default_ru_en();
+        assert!(engine.set_active_layout("ru"));
+        assert_eq!(type_text(&mut engine, "привет "), EngineAction::None);
+    }
+
+    #[test]
+    fn undo_reverses_the_last_switch() {
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ghbdtn ");
+        let undo = engine.undo();
+        assert_eq!(
+            undo,
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "привет".into(),
+                converted: "ghbdtn".into(),
+            }
+        );
+        assert_eq!(engine.active_layout(), "en");
+        assert_eq!(engine.undo(), EngineAction::None);
+    }
+
+    #[test]
+    fn typing_invalidates_undo() {
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ghbdtn ");
+        engine.on_char('x');
+        assert_eq!(engine.undo(), EngineAction::None);
+    }
+
+    #[test]
+    fn reset_invalidates_undo() {
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ghbdtn ");
+        engine.reset();
+        assert_eq!(engine.undo(), EngineAction::None);
+    }
+
+    #[test]
+    fn deny_rule_blocks_switch() {
+        let mut engine = engine_with_rules(
+            vec![Rule::new("внж", MatchMode::Exact, RuleAction::DoNotConvert)],
+            "ru",
+        );
+        assert_eq!(type_text(&mut engine, "внж "), EngineAction::None);
+    }
+
+    #[test]
+    fn convert_rule_forces_switch() {
+        let mut engine = engine_with_rules(
+            vec![Rule::new("внж", MatchMode::Exact, RuleAction::Convert)],
+            "ru",
+        );
+        let action = type_text(&mut engine, "внж ");
+        assert_eq!(
+            action,
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "внж".into(),
+                converted: "dy;".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_password_like_token() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(type_text(&mut engine, "Passw0rd "), EngineAction::None);
+    }
+
+    #[test]
+    fn punctuation_flushes_and_keeps_core() {
+        let mut engine = Engine::default_ru_en();
+        let action = type_text(&mut engine, "ghbdtn,");
+        assert_eq!(
+            action,
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ghbdtn".into(),
+                converted: "привет".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_url() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(
+            type_text(&mut engine, "https://example.com "),
+            EngineAction::None
+        );
+    }
+
+    #[test]
+    fn unknown_active_layout_falls_back_to_pair_start() {
+        let engine = Engine::new(
+            default_pair(),
+            RuleSet::default(),
+            Detector::default_ru_en(),
+            "de",
+        );
+        assert_eq!(engine.active_layout(), "en");
+    }
+
+    #[test]
+    fn set_active_layout_rejects_unknown() {
+        let mut engine = Engine::default_ru_en();
+        assert!(!engine.set_active_layout("de"));
+        assert_eq!(engine.active_layout(), "en");
+    }
+}

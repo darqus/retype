@@ -1,0 +1,72 @@
+# Retype
+
+A fast, privacy-first keyboard layout switcher for Windows, macOS, and Linux,
+inspired by Punto Switcher. It notices that a word was typed in the wrong
+layout and fixes it.
+
+**Status:** M0 core implemented and tested; platform backends next.
+
+## Build and test
+
+```sh
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run --release -p retype-core --example bench
+```
+
+Measured on Linux x86_64 (release): layout conversion 279 ns/op, detection
+1.98 µs/op, full engine token 2.45 µs/op. The hook budget is 5 ms p99.
+
+## Read this first
+
+| Document | What it gives you |
+| --- | --- |
+| [`openspec/project.md`](openspec/project.md) | Product context, platforms, goals, non-goals |
+| [`openspec/changes/add-retype-mvp/proposal.md`](openspec/changes/add-retype-mvp/proposal.md) | One-page MVP scope |
+| [`openspec/changes/add-retype-mvp/specs/core/spec.md`](openspec/changes/add-retype-mvp/specs/core/spec.md) | The behavior contract |
+| [`openspec/changes/add-retype-mvp/design.md`](openspec/changes/add-retype-mvp/design.md) | Architecture and platform plan |
+| [`openspec/changes/add-retype-mvp/tasks.md`](openspec/changes/add-retype-mvp/tasks.md) | Milestones M0-M4 |
+| [`openspec/changes/add-retype-desktop-switcher/`](openspec/changes/add-retype-desktop-switcher/) | Detailed backlog reference (not active scope) |
+
+## Principles
+
+- **Fast:** bounded work in the keyboard hook; no disk or UI on the hot path.
+- **Safe:** never touch secure input; verify before deleting text; always
+  possible to undo.
+- **Private:** no network by default, no telemetry, no typed text in logs.
+- **Cross-platform:** one pure Rust core; thin OS backends.
+- **Honest:** on platforms such as Wayland, unsupported features are reported
+  instead of silently failing.
+
+## Platform plan
+
+1. Linux/X11 (current development environment)
+2. Windows 10/11
+3. macOS 12+
+4. Wayland in the modes the compositor actually allows
+
+## Planned workspace
+
+```
+crates/
+├── retype-core      # pure logic, no OS dependencies
+├── retype-platform  # platform traits and shared types
+├── retype-linux     # X11 first, Wayland detection
+├── retype-windows
+├── retype-macos
+├── retype-app       # desktop agent, tray, settings
+└── retype-cli       # diagnostics and conversion CLI
+```
+
+## Working with the specs
+
+The project uses [OpenSpec](https://openspec.dev/docs). If the CLI is installed:
+
+```sh
+openspec validate add-retype-mvp
+openspec show add-retype-mvp
+```
+
+The MVP spec deliberately stays small. The larger `add-retype-desktop-switcher`
+change keeps the detailed behavior for later features such as the diary,
+clipboard history, auto-correction, and the floating indicator.

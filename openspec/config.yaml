@@ -1,0 +1,18 @@
+schema: spec-driven
+
+context: |
+  Project: Retype, a cross-platform desktop keyboard layout switcher in Rust,
+  inspired by Punto Switcher.
+
+  Supported platforms: Windows 10/11, macOS 12+, Linux X11 (full), and Linux
+  Wayland (limited, explicitly documented).
+
+  Primary layout pair: Russian (ЙЦУКЕН) and English (QWERTY). Layouts are
+  data-driven.
+
+  Privacy-first: no telemetry, no network access by default, no typed text in
+  logs, memory-only clipboard history by default, encrypted diary when a
+  password is set.
+
+  Full product context lives in openspec/project.md. The initial change lives
+  in openspec/changes/add-retype-desktop-switcher/.

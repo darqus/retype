@@ -1,0 +1,70 @@
+# Tasks: add-retype-mvp
+
+## M0 - Core engine (no OS code)
+
+- [x] 0.1 Create the Rust workspace and `retype-core` crate.
+- [x] 0.2 Define layout, key slot, token, rule, and decision types.
+- [x] 0.3 Implement the layout registry with built-in RU/EN layouts.
+- [x] 0.4 Implement text-mode, strict-mode, and token conversion.
+- [x] 0.5 Implement the bounded token buffer.
+- [x] 0.6 Implement the language models and plausibility scoring.
+- [x] 0.7 Implement the detector with early/deferred decisions.
+- [x] 0.8 Implement conservative token shapes and rules.
+- [x] 0.9 Add unit, property, and golden tests.
+- [x] 0.10 Add a dependency-free benchmark example and record numbers.
+
+## M1 - Linux/X11 agent
+
+- [ ] 1.1 Define the platform traits.
+- [ ] 1.2 Implement X11 key capture and injection.
+- [ ] 1.3 Implement XKB layout get/set.
+- [ ] 1.4 Implement the replacement transaction and injected-event guard.
+- [ ] 1.5 Implement foreground-app identity and exclusions.
+- [ ] 1.6 Implement secure-input and password-field checks.
+- [ ] 1.7 Implement global hotkeys.
+- [ ] 1.8 Implement the tray indicator and menu.
+- [ ] 1.9 Implement settings persistence and autostart.
+- [ ] 1.10 Detect Wayland and run in documented degraded mode.
+- [ ] 1.11 Add an X11 integration test harness.
+
+## M2 - Windows agent
+
+- [ ] 2.1 Implement the low-level keyboard hook and `SendInput`.
+- [ ] 2.2 Implement layout control and foreground-app identity.
+- [ ] 2.3 Implement UI Automation editability and password checks.
+- [ ] 2.4 Detect elevated targets and explain the limitation.
+- [ ] 2.5 Implement tray, hotkeys, settings, and autostart.
+- [ ] 2.6 Add Windows CI and manual test notes.
+
+## M3 - macOS agent
+
+- [ ] 3.1 Implement the event tap for capture and injection.
+- [ ] 3.2 Implement Accessibility permission checks and guidance.
+- [ ] 3.3 Implement Input Monitoring checks.
+- [ ] 3.4 Implement layout get/set and focused-field inspection.
+- [ ] 3.5 Implement secure-input detection.
+- [ ] 3.6 Implement the menu bar indicator, hotkeys, settings, and login item.
+- [ ] 3.7 Add macOS CI and manual test notes.
+
+## M4 - Hardening
+
+- [ ] 4.1 Run the cross-platform core test suite.
+- [ ] 4.2 Run the latency and idle benchmarks and record results.
+- [ ] 4.3 Run a 24-hour synthetic typing soak.
+- [ ] 4.4 Verify no-text-in-logs and no-network-by-default.
+- [ ] 4.5 Test failure modes: read-only field, layout failure, queue overflow.
+- [ ] 4.6 Package the MVP for each platform.
+- [ ] 4.7 Update the main specs and archive this change.
+
+## Baseline
+
+Measured 2026-12-09 on Linux x86_64, rustc 1.100.1, release profile:
+
+| Benchmark | Result |
+| --- | --- |
+| Layout conversion | 279 ns/op |
+| Detection | 1.98 µs/op |
+| Full engine token | 2.45 µs/op |
+
+The hook budget is 5 ms at p99, so the core decision path is far below it.
+Re-measure after detector or platform changes.

@@ -619,6 +619,10 @@ fn group_for_language(platform: &impl LayoutController, language: &str) -> Optio
         .map(|layout| layout.id)
 }
 
+fn debug_enabled() -> bool {
+    std::env::var_os("RETYPE_DEBUG").is_some()
+}
+
 fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -638,6 +642,12 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         "warning: this mode can observe every keystroke; \
          revoke access with `retype input-access revoke`"
     );
+    if debug_enabled() {
+        eprintln!(
+            "retype: debug on; paste shortcut: {}",
+            config.paste_shortcut.as_str()
+        );
+    }
 
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut excluded = false;
@@ -682,6 +692,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             let Some(target_layout) = group_for_language(&input, &target_language) else {
                 continue;
             };
+            if debug_enabled() {
+                eprintln!(
+                    "retype: replacing {typed:?} with {converted:?} in layout {target_layout:?}"
+                );
+            }
             let request = ReplacementRequest {
                 target_layout,
                 typed,
@@ -696,7 +711,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     ReplacementExecutor::new(&mut target, ReplacementConfig::default());
                 executor.execute(&request)
             };
-            if outcome != ReplacementOutcome::Replaced {
+            if debug_enabled() {
+                eprintln!("retype: outcome: {outcome:?}");
+            } else if outcome != ReplacementOutcome::Replaced {
                 eprintln!("retype: replacement not applied: {outcome:?}");
             }
         }

@@ -97,6 +97,37 @@ mod tests {
     }
 
     #[test]
+    fn ltkf_sequence_decides_to_switch() {
+        let mut agent = retype_agent::Agent::new_with_detector(
+            retype_agent::ExclusionSet::default(),
+            detector(),
+        );
+        agent.set_active_layout("en");
+        let mut action = retype_agent::AgentAction::None;
+        for c in "ltkf&".chars() {
+            action = agent.on_key(retype_platform::KeyEvent {
+                key: retype_platform::Key::Char(c),
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: c == '&',
+                meta: false,
+            });
+        }
+        match action {
+            retype_agent::AgentAction::Switch {
+                target_language,
+                converted,
+                ..
+            } => {
+                assert_eq!(target_language, "ru");
+                assert_eq!(converted, "дела?");
+            }
+            other => panic!("expected switch, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn detector_has_both_languages() {
         let detector = detector();
         assert!(detector.lang_index("en").is_some());

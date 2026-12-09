@@ -48,6 +48,21 @@ fn is_cyrillic(character: char) -> bool {
     matches!(character, '\u{0400}'..='\u{04ff}')
 }
 
+/// Transliterate between Russian and English.
+pub fn transliterate(from: &str, text: &str) -> Result<String, String> {
+    retype_core::text_tools::transliterate(from, text)
+}
+
+/// Invert the case of every character.
+pub fn invert_case(text: &str) -> String {
+    retype_core::text_tools::invert_case(text)
+}
+
+/// Convert a number or currency pair to Russian words.
+pub fn number_to_words(text: &str) -> Result<String, String> {
+    retype_core::text_tools::number_to_words(text).map_err(|error| error.to_string())
+}
+
 /// Parse text-command arguments and return the output line.
 pub fn run(convert: bool, args: &[String]) -> Result<String, String> {
     let Some(from) = args.first() else {

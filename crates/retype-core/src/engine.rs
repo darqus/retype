@@ -205,7 +205,8 @@ impl Engine {
             self.detector
                 .decide(&token.core, &converted, active_lang, target_lang, is_final);
         if matches!(decision, Decision::Switch { .. }) {
-            let converted_raw = splice(&token.raw, &token.core, &converted);
+            let converted_raw =
+                self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id);
             return self.commit(
                 target_id,
                 format!("{}{suffix}", token.raw),
@@ -216,7 +217,8 @@ impl Engine {
         if self.autocorrect {
             if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
                 if corrected != token.core {
-                    let corrected_raw = splice(&token.raw, &token.core, &corrected);
+                    let corrected_raw =
+                        self.raw_with_surroundings(&token.raw, &token.core, &corrected, &active_id);
                     let target = self.active_layout.clone();
                     return self.commit(
                         target,
@@ -252,12 +254,49 @@ impl Engine {
         if converted == token.core {
             return EngineAction::None;
         }
-        let converted_raw = splice(&token.raw, &token.core, &converted);
+        let active_id = self.active_layout.clone();
+        let converted_raw =
+            self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id);
         self.commit(
             target_id,
             format!("{}{suffix}", token.raw),
             format!("{converted_raw}{suffix}"),
         )
+    }
+
+    /// Replace the core of `raw` and convert surrounding punctuation only
+    /// when its counterpart is punctuation too (so `&` becomes `?`, but the
+    /// comma that would become a letter stays a comma).
+    fn raw_with_surroundings(
+        &self,
+        raw: &str,
+        core: &str,
+        converted_core: &str,
+        from: &str,
+    ) -> String {
+        let Some(start) = raw.find(core) else {
+            return converted_core.to_string();
+        };
+        let end = start + core.len();
+        let mut out = String::with_capacity(raw.len());
+        for c in raw[..start].chars() {
+            out.push(self.convert_surrounding(c, from));
+        }
+        out.push_str(converted_core);
+        for c in raw[end..].chars() {
+            out.push(self.convert_surrounding(c, from));
+        }
+        out
+    }
+
+    fn convert_surrounding(&self, c: char, from: &str) -> char {
+        if c.is_alphanumeric() {
+            return c;
+        }
+        match self.pair.convert_char(c, from) {
+            Some(target) if !target.is_alphanumeric() => target,
+            _ => c,
+        }
     }
 
     fn commit(&mut self, target_layout: String, typed: String, converted: String) -> EngineAction {
@@ -275,20 +314,6 @@ impl Engine {
         self.buffer.reset();
         action
     }
-}
-
-/// Replace the core of `raw` with `converted_core`, keeping surrounding
-/// punctuation and symbols.
-fn splice(raw: &str, core: &str, converted_core: &str) -> String {
-    let Some(start) = raw.find(core) else {
-        return converted_core.to_string();
-    };
-    let end = start + core.len();
-    let mut out = String::with_capacity(raw.len() - core.len() + converted_core.len());
-    out.push_str(&raw[..start]);
-    out.push_str(converted_core);
-    out.push_str(&raw[end..]);
-    out
 }
 
 #[cfg(test)]
@@ -436,6 +461,35 @@ mod tests {
         let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
         engine.set_autocorrect(false);
         assert_eq!(type_text(&mut engine, "звукт "), EngineAction::None);
+    }
+
+    #[test]
+    fn surrounding_punctuation_converts_only_when_both_sides_are_punctuation() {
+        let mut engine = engine_with_rules(
+            vec![Rule::new("ltkf", MatchMode::Prefix, RuleAction::Convert)],
+            "en",
+        );
+        assert_eq!(
+            type_text(&mut engine, "ltkf&"),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ltkf&".into(),
+                converted: "дела?".into(),
+            }
+        );
+
+        let mut engine = engine_with_rules(
+            vec![Rule::new("ghbdtn", MatchMode::Prefix, RuleAction::Convert)],
+            "en",
+        );
+        assert_eq!(
+            type_text(&mut engine, "ghbdtn,"),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ghbdtn,".into(),
+                converted: "привет,".into(),
+            }
+        );
     }
 
     #[test]

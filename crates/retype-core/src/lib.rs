@@ -10,6 +10,7 @@ pub mod engine;
 pub mod layout;
 pub mod model;
 pub mod rules;
+pub mod text_tools;
 
 pub use buffer::{Token, TokenBuffer};
 pub use detect::{Decision, Detector, DetectorConfig};

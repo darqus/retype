@@ -35,9 +35,9 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Transliteration RU↔EN | ❌ | Specified in `layout-core`; not coded |
-| Case inversion | ❌ | Specified; not coded |
-| Number to words / currency | ❌ | Specified; not coded |
+| Transliteration RU↔EN | 🟠 | Core + `retype translit`; not exposed on Windows/macOS shells or hotkeys |
+| Case inversion | 🟠 | Core + `retype case`; no hotkey |
+| Number to words / currency | 🟠 | Core + `retype number`; no hotkey |
 | Paste without formatting | ❌ | |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ❌ | |
@@ -86,7 +86,8 @@ Legend:
 1. Last-word conversion and selection handling on Wayland, Windows, and macOS
    (Linux/X11 has `Shift+Break`).
 2. Autocorrect snippets and typo correction.
-3. Transliteration, case inversion, number-to-words.
+3. Expose transliteration, case inversion, and number-to-words on every shell
+   and as hotkeys.
 4. Clipboard history and the diary.
 5. Rules/learning UI and per-app layout memory.
 6. Multi-language detection beyond the RU/EN pair.

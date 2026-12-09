@@ -1,0 +1,439 @@
+//! Text tools that do not depend on the OS: transliteration, case inversion,
+//! and Russian number-to-words.
+
+/// Invert the case of every character.
+pub fn invert_case(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_lowercase() {
+            out.extend(c.to_uppercase());
+        } else if c.is_uppercase() {
+            out.extend(c.to_lowercase());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+const RU_TO_EN: &[(char, &str)] = &[
+    ('а', "a"),
+    ('б', "b"),
+    ('в', "v"),
+    ('г', "g"),
+    ('д', "d"),
+    ('е', "e"),
+    ('ё', "yo"),
+    ('ж', "zh"),
+    ('з', "z"),
+    ('и', "i"),
+    ('й', "y"),
+    ('к', "k"),
+    ('л', "l"),
+    ('м', "m"),
+    ('н', "n"),
+    ('о', "o"),
+    ('п', "p"),
+    ('р', "r"),
+    ('с', "s"),
+    ('т', "t"),
+    ('у', "u"),
+    ('ф', "f"),
+    ('х', "kh"),
+    ('ц', "ts"),
+    ('ч', "ch"),
+    ('ш', "sh"),
+    ('щ', "shch"),
+    ('ъ', ""),
+    ('ы', "y"),
+    ('ь', ""),
+    ('э', "e"),
+    ('ю', "yu"),
+    ('я', "ya"),
+];
+
+// Longest patterns first.
+const EN_TO_RU: &[(&str, &str)] = &[
+    ("shch", "щ"),
+    ("sch", "щ"),
+    ("sh", "ш"),
+    ("ch", "ч"),
+    ("zh", "ж"),
+    ("kh", "х"),
+    ("ts", "ц"),
+    ("yo", "ё"),
+    ("yu", "ю"),
+    ("ya", "я"),
+    ("ye", "е"),
+    ("a", "а"),
+    ("b", "б"),
+    ("c", "ц"),
+    ("d", "д"),
+    ("e", "е"),
+    ("f", "ф"),
+    ("g", "г"),
+    ("h", "х"),
+    ("i", "и"),
+    ("j", "й"),
+    ("k", "к"),
+    ("l", "л"),
+    ("m", "м"),
+    ("n", "н"),
+    ("o", "о"),
+    ("p", "п"),
+    ("q", "к"),
+    ("r", "р"),
+    ("s", "с"),
+    ("t", "т"),
+    ("u", "у"),
+    ("v", "в"),
+    ("w", "в"),
+    ("x", "кс"),
+    ("y", "ы"),
+    ("z", "з"),
+    ("'", "ь"),
+];
+
+/// Transliterate Russian to Latin. `from` is `ru` or `en`; unknown characters
+/// are copied unchanged.
+pub fn transliterate(from: &str, text: &str) -> Result<String, String> {
+    match from {
+        "ru" => Ok(ru_to_en(text)),
+        "en" => Ok(en_to_ru(text)),
+        other => Err(format!(
+            "unknown transliteration direction `{other}`; expected ru or en"
+        )),
+    }
+}
+
+fn ru_to_en(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        match RU_TO_EN.iter().find(|(source, _)| *source == lower) {
+            Some((_, replacement)) => {
+                if c.is_uppercase() {
+                    push_capitalized(&mut out, replacement);
+                } else {
+                    out.push_str(replacement);
+                }
+            }
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+fn en_to_ru(text: &str) -> String {
+    let lower: Vec<char> = text.to_lowercase().chars().collect();
+    let original: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < lower.len() {
+        let mut matched = None;
+        for (pattern, target) in EN_TO_RU {
+            let length = pattern.chars().count();
+            if index + length <= lower.len()
+                && lower[index..index + length]
+                    .iter()
+                    .copied()
+                    .eq(pattern.chars())
+            {
+                matched = Some((length, *target));
+                break;
+            }
+        }
+        match matched {
+            Some((length, target)) => {
+                let uppercase = original.get(index).is_some_and(|c| c.is_uppercase());
+                if uppercase {
+                    push_capitalized(&mut out, target);
+                } else {
+                    out.push_str(target);
+                }
+                index += length;
+            }
+            None => {
+                out.push(original[index]);
+                index += 1;
+            }
+        }
+    }
+    out
+}
+
+fn push_capitalized(out: &mut String, replacement: &str) {
+    let mut chars = replacement.chars();
+    if let Some(first) = chars.next() {
+        out.extend(first.to_uppercase());
+        out.push_str(chars.as_str());
+    }
+}
+
+/// Number-to-words error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NumberError {
+    pub message: String,
+}
+
+impl NumberError {
+    fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for NumberError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for NumberError {}
+
+/// Convert a number, or a currency pair `247-23` / `247,23`, to Russian words.
+pub fn number_to_words(input: &str) -> Result<String, NumberError> {
+    let trimmed = input.trim();
+    if let Some((rubles, kopecks)) = trimmed.split_once(['-', ',']) {
+        if rubles.is_empty() || kopecks.is_empty() {
+            // A leading minus is a sign, not a currency separator.
+            return number_to_words_plain(trimmed);
+        }
+        let rubles: i64 = rubles
+            .parse()
+            .map_err(|_| NumberError::new(format!("invalid rubles `{rubles}`")))?;
+        let kopecks: u32 = kopecks
+            .parse()
+            .map_err(|_| NumberError::new(format!("invalid kopecks `{kopecks}`")))?;
+        if kopecks > 99 {
+            return Err(NumberError::new("kopecks must be between 0 and 99"));
+        }
+        let negative = rubles < 0;
+        let rubles_abs = rubles.unsigned_abs();
+        let mut out = String::new();
+        if negative {
+            out.push_str("Минус ");
+            out.push_str(&cardinal(rubles_abs));
+        } else {
+            out.push_str(&capitalize(&cardinal(rubles_abs)));
+        }
+        out.push(' ');
+        out.push_str(&plural(rubles_abs, "рубль", "рубля", "рублей"));
+        out.push_str(&format!(
+            " {kopecks:02} {}",
+            plural(kopecks as u64, "копейка", "копейки", "копеек")
+        ));
+        return Ok(out);
+    }
+
+    number_to_words_plain(trimmed)
+}
+
+fn number_to_words_plain(trimmed: &str) -> Result<String, NumberError> {
+    let value: i64 = trimmed
+        .parse()
+        .map_err(|_| NumberError::new(format!("invalid number `{trimmed}`")))?;
+    let negative = value < 0;
+    let words = cardinal(value.unsigned_abs());
+    Ok(if negative {
+        format!("Минус {words}")
+    } else {
+        capitalize(&words)
+    })
+}
+
+fn cardinal(n: u64) -> String {
+    if n == 0 {
+        return "ноль".into();
+    }
+    const SCALES: &[(u64, bool, &str, &str, &str)] = &[
+        (1_000_000_000, false, "миллиард", "миллиарда", "миллиардов"),
+        (1_000_000, false, "миллион", "миллиона", "миллионов"),
+        (1_000, true, "тысяча", "тысячи", "тысяч"),
+    ];
+    let mut rest = n;
+    let mut parts: Vec<String> = Vec::new();
+    for &(value, feminine, one, few, many) in SCALES {
+        if rest >= value {
+            let count = rest / value;
+            rest %= value;
+            parts.push(format!(
+                "{} {}",
+                triad(count, feminine),
+                plural(count, one, few, many)
+            ));
+        }
+    }
+    if rest > 0 {
+        parts.push(triad(rest, false));
+    }
+    parts.join(" ")
+}
+
+fn triad(n: u64, feminine: bool) -> String {
+    const HUNDREDS: [&str; 10] = [
+        "",
+        "сто",
+        "двести",
+        "триста",
+        "четыреста",
+        "пятьсот",
+        "шестьсот",
+        "семьсот",
+        "восемьсот",
+        "девятьсот",
+    ];
+    const TENS: [&str; 10] = [
+        "",
+        "десять",
+        "двадцать",
+        "тридцать",
+        "сорок",
+        "пятьдесят",
+        "шестьдесят",
+        "семьдесят",
+        "восемьдесят",
+        "девяносто",
+    ];
+    const TEENS: [&str; 10] = [
+        "десять",
+        "одиннадцать",
+        "двенадцать",
+        "тринадцать",
+        "четырнадцать",
+        "пятнадцать",
+        "шестнадцать",
+        "семнадцать",
+        "восемнадцать",
+        "девятнадцать",
+    ];
+    const MASCULINE: [&str; 10] = [
+        "",
+        "один",
+        "два",
+        "три",
+        "четыре",
+        "пять",
+        "шесть",
+        "семь",
+        "восемь",
+        "девять",
+    ];
+    const FEMININE: [&str; 10] = [
+        "",
+        "одна",
+        "две",
+        "три",
+        "четыре",
+        "пять",
+        "шесть",
+        "семь",
+        "восемь",
+        "девять",
+    ];
+
+    let hundreds = (n / 100) as usize;
+    let remainder = n % 100;
+    let mut parts: Vec<&str> = Vec::new();
+    if hundreds > 0 {
+        parts.push(HUNDREDS[hundreds]);
+    }
+    if (10..20).contains(&remainder) {
+        parts.push(TEENS[(remainder - 10) as usize]);
+    } else {
+        let tens = (remainder / 10) as usize;
+        if tens > 0 {
+            parts.push(TENS[tens]);
+        }
+        let units = (remainder % 10) as usize;
+        if units > 0 {
+            parts.push(if feminine {
+                FEMININE[units]
+            } else {
+                MASCULINE[units]
+            });
+        }
+    }
+    parts.join(" ")
+}
+
+fn plural(n: u64, one: &str, few: &str, many: &str) -> String {
+    let last_two = n % 100;
+    if (11..=14).contains(&last_two) {
+        return many.into();
+    }
+    match n % 10 {
+        1 => one.into(),
+        2..=4 => few.into(),
+        _ => many.into(),
+    }
+}
+
+fn capitalize(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inverts_case() {
+        assert_eq!(invert_case("пРИВЕТ"), "Привет");
+        assert_eq!(invert_case("abc-123 Ж"), "ABC-123 ж");
+    }
+
+    #[test]
+    fn transliterates_russian_to_latin() {
+        assert_eq!(transliterate("ru", "Привет").unwrap(), "Privet");
+        assert_eq!(transliterate("ru", "жук шум").unwrap(), "zhuk shum");
+        assert_eq!(transliterate("ru", "Щука").unwrap(), "Shchuka");
+    }
+
+    #[test]
+    fn transliterates_latin_to_russian() {
+        assert_eq!(transliterate("en", "Privet").unwrap(), "Привет");
+        assert_eq!(transliterate("en", "shchuka").unwrap(), "щука");
+    }
+
+    #[test]
+    fn unknown_transliteration_direction_is_an_error() {
+        assert!(transliterate("de", "Hallo").is_err());
+    }
+
+    #[test]
+    fn number_examples() {
+        assert_eq!(number_to_words("58").unwrap(), "Пятьдесят восемь");
+        assert_eq!(number_to_words("0").unwrap(), "Ноль");
+        assert_eq!(number_to_words("-1").unwrap(), "Минус один");
+        assert_eq!(number_to_words("1000").unwrap(), "Одна тысяча");
+        assert_eq!(number_to_words("2000").unwrap(), "Две тысячи");
+        assert_eq!(number_to_words("5000000").unwrap(), "Пять миллионов");
+    }
+
+    #[test]
+    fn currency_examples() {
+        assert_eq!(
+            number_to_words("247-23").unwrap(),
+            "Двести сорок семь рублей 23 копейки"
+        );
+        assert_eq!(
+            number_to_words("247,23").unwrap(),
+            "Двести сорок семь рублей 23 копейки"
+        );
+        assert_eq!(number_to_words("1-1").unwrap(), "Один рубль 01 копейка");
+        assert_eq!(number_to_words("5-5").unwrap(), "Пять рублей 05 копеек");
+    }
+
+    #[test]
+    fn invalid_numbers_are_errors() {
+        assert!(number_to_words("abc").is_err());
+        assert!(number_to_words("1-100").is_err());
+        assert!(number_to_words("99999999999999999999").is_err());
+    }
+}

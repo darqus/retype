@@ -51,7 +51,12 @@
 - A StatusNotifierItem tray is available with pause/resume of automatic
   switching (the icon dims while paused) and "Quit Retype".
 - Typo autocorrection and the `autocorrect` setting are implemented in the
-  engine and agent. The tray switch belongs to the parallel UI work.
+  engine and agent.
+- Transliteration, case inversion, and number-to-words are implemented in
+  `retype-core` with `retype translit`, `retype case`, and `retype number`.
+  Hotkeys and the Windows/macOS shells still need them.
+- Surrounding punctuation is converted only when both layouts produce
+  punctuation, so `ltkf&` becomes `дела?` while `ghbdtn,` stays `привет,`.
 - Detection now supplements the bundled models with system Hunspell
   dictionaries and uses trigram plausibility for inflected forms.
 - Secure input on Linux is detected best-effort through AT-SPI2 focus events:

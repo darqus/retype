@@ -89,7 +89,7 @@ const EN_UNSHIFTED: &str = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./";
 const EN_SHIFTED: &str = "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?";
 
 const RU_UNSHIFTED: &str = "ё1234567890-=йцукенгшщзхъ\\фывапролджэячсмитьбю.";
-const RU_SHIFTED: &str = "Ё!@#$%^&*()_+ЙЦУКЕНГШЩЗХЪ|ФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
+const RU_SHIFTED: &str = "Ё!\"№;%:?*()_+ЙЦУКЕНГШЩЗХЪ|ФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
 
 /// Built-in English (US QWERTY) layout.
 pub fn english_layout() -> Layout {
@@ -209,6 +209,18 @@ impl LayoutPair {
         } else {
             None
         }
+    }
+
+    /// Convert one character from one layout of the pair to the other.
+    pub fn convert_char(&self, c: char, from: &str) -> Option<char> {
+        let map = if from == self.a.id {
+            &self.a_to_b
+        } else if from == self.b.id {
+            &self.b_to_a
+        } else {
+            return None;
+        };
+        map.get(c).map(|target| apply_case(c, target))
     }
 
     /// Convert text from one layout of the pair to the other.

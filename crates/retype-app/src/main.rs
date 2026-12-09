@@ -39,6 +39,9 @@ enum Command {
     Diagnose,
     Convert,
     Detect,
+    Translit,
+    InvertCase,
+    Number,
     Config,
     InputAccess,
     AutostartEnable,
@@ -92,6 +95,9 @@ fn main() -> ExitCode {
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
         Command::Convert => run_text_command(true, &cli.positionals),
         Command::Detect => run_text_command(false, &cli.positionals),
+        Command::Translit => run_tool_command("translit", &cli.positionals),
+        Command::InvertCase => run_tool_command("case", &cli.positionals),
+        Command::Number => run_tool_command("number", &cli.positionals),
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::AutostartEnable => match retype_startup::enable() {
@@ -156,6 +162,9 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "wayland" | "--wayland-input" => cli.command = Command::RunWayland,
             "convert" => cli.command = Command::Convert,
             "detect" => cli.command = Command::Detect,
+            "translit" => cli.command = Command::Translit,
+            "case" => cli.command = Command::InvertCase,
+            "number" => cli.command = Command::Number,
             "config" => cli.command = Command::Config,
             "input-access" => cli.command = Command::InputAccess,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
@@ -174,7 +183,13 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             other
                 if matches!(
                     cli.command,
-                    Command::Convert | Command::Detect | Command::Config | Command::InputAccess
+                    Command::Convert
+                        | Command::Detect
+                        | Command::Translit
+                        | Command::InvertCase
+                        | Command::Number
+                        | Command::Config
+                        | Command::InputAccess
                 ) =>
             {
                 cli.positionals.push(other.to_string());
@@ -208,6 +223,10 @@ USAGE:
                                   convert text between layouts
     retype detect <en|ru> <text>
                                   decide whether text should switch
+    retype translit <ru|en> <text>
+                                  transliterate
+    retype case <text>            invert case
+    retype number <number|N-M>     number to Russian words
     retype config list
     retype config get <key>
     retype config set <key> <value>
@@ -251,6 +270,44 @@ fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
         retype_agent::text::convert(from, &text)
     } else {
         retype_agent::text::detect_with(&dictionaries::detector(), from, &text)
+    };
+    match result {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_tool_command(kind: &str, args: &[String]) -> ExitCode {
+    let result = match kind {
+        "translit" => {
+            let Some(from) = args.first() else {
+                eprintln!("retype: translit needs a direction (ru or en) and text");
+                return ExitCode::FAILURE;
+            };
+            let text = args[1..].join(" ");
+            retype_agent::text::transliterate(from, &text)
+        }
+        "case" => {
+            if args.is_empty() {
+                eprintln!("retype: case needs text");
+                return ExitCode::FAILURE;
+            }
+            Ok(retype_agent::text::invert_case(&args.join(" ")))
+        }
+        "number" => {
+            if args.is_empty() {
+                eprintln!("retype: number needs a value");
+                return ExitCode::FAILURE;
+            }
+            retype_agent::text::number_to_words(&args.join(" "))
+        }
+        _ => Err(format!("unknown tool `{kind}`")),
     };
     match result {
         Ok(output) => {

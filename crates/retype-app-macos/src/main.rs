@@ -17,6 +17,49 @@ mod app {
         AppContextProvider, InputEvent, Key, KeyCapture, LayoutController, SecureInputProvider,
     };
 
+    pub fn diagnose() -> Result<(), Box<dyn Error>> {
+        println!("retype-mac {}", env!("CARGO_PKG_VERSION"));
+        println!(
+            "autostart: {}",
+            if retype_startup::is_enabled() {
+                "enabled"
+            } else {
+                "disabled"
+            }
+        );
+        let config = retype_config::Config::load(None)?;
+        println!(
+            "config: auto-switch={} exclusions={}",
+            config.auto_switch,
+            config.exclusions.len()
+        );
+        let platform = MacosPlatform::new();
+        println!("accessibility: {}", platform.accessibility_trusted());
+        println!("input monitoring: {}", platform.input_monitoring_granted());
+        println!("post events: {}", platform.post_event_access());
+        println!(
+            "secure input: {}",
+            match platform.is_secure() {
+                Ok(true) => "active",
+                Ok(false) => "inactive",
+                Err(_) => "unknown",
+            }
+        );
+        for layout in platform.layouts()? {
+            println!(
+                "layout {}: {} [{}]",
+                layout.id,
+                layout.name,
+                layout.language.as_deref().unwrap_or("?")
+            );
+        }
+        match platform.active_layout() {
+            Ok(layout) => println!("active layout: {} ({})", layout.name, layout.id),
+            Err(error) => println!("active layout: error: {error}"),
+        }
+        Ok(())
+    }
+
     pub fn run() -> Result<(), Box<dyn Error>> {
         let config = retype_config::Config::load(None).unwrap_or_default();
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -108,10 +151,78 @@ mod app {
 
 #[cfg(target_os = "macos")]
 fn main() {
-    if let Err(error) = app::run() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
+        None | Some("run") => app::run(),
+        Some("--diagnose") | Some("diagnose") => app::diagnose(),
+        Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
+            Ok(location) => {
+                println!("autostart enabled: {location}");
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        },
+        Some("--autostart-disable") | Some("autostart-disable") => {
+            match retype_startup::disable() {
+                Ok(removed) => {
+                    println!(
+                        "autostart {}",
+                        if removed {
+                            "disabled"
+                        } else {
+                            "was not enabled"
+                        }
+                    );
+                    Ok(())
+                }
+                Err(error) => Err(error.into()),
+            }
+        }
+        Some("--autostart-status") | Some("autostart-status") => {
+            println!(
+                "autostart: {}",
+                if retype_startup::is_enabled() {
+                    "enabled"
+                } else {
+                    "disabled"
+                }
+            );
+            Ok(())
+        }
+        Some("--version") | Some("version") => {
+            println!("retype-mac {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        Some("--help") | Some("help") | Some("-h") => {
+            print_help();
+            Ok(())
+        }
+        Some(other) => {
+            eprintln!("retype-mac: unknown argument `{other}`");
+            std::process::exit(2);
+        }
+    };
+    if let Err(error) = result {
         eprintln!("retype: {error}");
         std::process::exit(1);
     }
+}
+
+#[cfg(target_os = "macos")]
+fn print_help() {
+    println!(
+        "retype-mac {}
+
+USAGE:
+    retype-mac [run]                start the macOS agent
+    retype-mac --diagnose           print layouts, permissions, and config
+    retype-mac --autostart-enable   start at login
+    retype-mac --autostart-disable  remove the login entry
+    retype-mac --autostart-status   print the login entry state
+    retype-mac --version
+    retype-mac --help",
+        env!("CARGO_PKG_VERSION")
+    );
 }
 
 #[cfg(not(target_os = "macos"))]

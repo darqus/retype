@@ -774,6 +774,7 @@ dependencies = [
  "retype-config",
  "retype-macos",
  "retype-platform",
+ "retype-startup",
 ]
 
 [[package]]

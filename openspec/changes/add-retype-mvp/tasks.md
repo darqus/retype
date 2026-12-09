@@ -126,6 +126,8 @@
 - The event tap now fails fast when it cannot be created instead of leaving
   the caller blocked forever.
 - The login item is available through `retype-startup` (LaunchAgent plist).
+- The macOS shell exposes `--diagnose`, `--autostart-enable`,
+  `--autostart-disable`, `--autostart-status`, `--version`, and `--help`.
 - Not implemented: menu bar item, hotkeys, settings UI, and runtime testing on
   macOS.
 

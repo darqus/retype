@@ -104,6 +104,7 @@ mod app {
                         target_language,
                         typed,
                         converted,
+                        ..
                     } = agent.on_hotkey(&id)
                     {
                         apply(&mut platform, &target_language, &typed, &converted)?;
@@ -133,6 +134,7 @@ mod app {
                 target_language,
                 typed,
                 converted,
+                ..
             } = agent.on_key(event)
             {
                 apply(&mut platform, &target_language, &typed, &converted)?;

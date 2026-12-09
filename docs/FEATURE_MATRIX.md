@@ -63,7 +63,7 @@ Legend:
 | Menu bar item | ✅ | macOS, Objective-C runtime |
 | Configurable global hotkeys | 🟠 | Fixed defaults; no UI |
 | Settings UI | 🟠 | CLI/config file and tray toggles; no window |
-| Sound on switch | ✅ | Linux; `sound = true` |
+| Sound on switch | ✅ | Linux; `sound = true`; only when the layout actually changes |
 | Per-event sounds | ❌ | |
 | Autostart | ✅ | Shared `retype-startup` |
 | Search selected text | ❌ | |

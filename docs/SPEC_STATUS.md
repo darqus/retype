@@ -155,7 +155,7 @@ Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 | Export, import, and reset | ❌ |  |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |
-| Sound events | 🟠 | One switch sound; per-event configuration missing. |
+| Sound events | 🟠 | One sound per layout change; autocorrect and snippets are silent; per-event configuration missing. |
 | Non-blocking sound playback | ✅ |  |
 
 ## text-history

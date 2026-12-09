@@ -640,6 +640,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     target_language,
                     typed,
                     converted,
+                    layout_changed,
                 } = agent.on_hotkey(&id)
                 {
                     apply_switch(
@@ -649,6 +650,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         target_language,
                         typed,
                         converted,
+                        layout_changed,
                     );
                 }
                 auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
@@ -725,6 +727,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             target_language,
             typed,
             converted,
+            layout_changed,
         } = agent.on_key(event)
         {
             apply_switch(
@@ -734,6 +737,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 target_language,
                 typed,
                 converted,
+                layout_changed,
             );
             let _ = platform.update_indicator(agent.auto_switch());
             refresh_tray_layout(&layout_state, &platform);
@@ -1057,6 +1061,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             target_language,
             typed,
             converted,
+            layout_changed,
         } = agent.on_key(event)
         {
             let Some(target_layout) = group_for_language(&input, &target_language) else {
@@ -1101,9 +1106,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             if debug_enabled() {
                 eprintln!("retype: outcome: {outcome:?}");
             }
-            if outcome == ReplacementOutcome::Replaced {
+            if outcome == ReplacementOutcome::Replaced && layout_changed {
                 sound::play_switch();
-            } else if !debug_enabled() {
+            } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
                 eprintln!("retype: replacement not applied: {outcome:?}");
             }
         }
@@ -1117,6 +1122,7 @@ fn apply_switch(
     target_language: String,
     typed: String,
     converted: String,
+    layout_changed: bool,
 ) {
     if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
@@ -1141,9 +1147,9 @@ fn apply_switch(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
-    if outcome == ReplacementOutcome::Replaced {
+    if outcome == ReplacementOutcome::Replaced && layout_changed {
         sound::play_switch();
-    } else if !debug_enabled() {
+    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     let injected = platform.take_injected();

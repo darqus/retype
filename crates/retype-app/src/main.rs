@@ -668,6 +668,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         if last_context_check.elapsed() >= Duration::from_millis(250) {
             last_context_check = Instant::now();
             if let Ok(app) = platform.foreground() {
+                if debug_enabled() {
+                    eprintln!(
+                        "retype: foreground exe={:?} title_present={}",
+                        app.executable,
+                        app.window_title.is_some()
+                    );
+                }
                 agent.set_context(&app);
             }
         }
@@ -879,6 +886,9 @@ fn sync_layout(
 ) {
     if let Ok(group) = platform.refresh_group() {
         if let Some(language) = language_for_group(platform, group) {
+            if debug_enabled() {
+                eprintln!("retype: layout synced to {language:?}");
+            }
             agent.set_active_layout(&language);
         }
         let _ = platform.update_indicator(auto_switch);
@@ -1025,6 +1035,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         if needs_layout_sync(&event.key) {
             if let Ok(active) = input.active_layout() {
                 if let Some(language) = active.language {
+                    if debug_enabled() {
+                        eprintln!("retype: layout synced to {language:?}");
+                    }
                     agent.set_active_layout(&language);
                 }
             }
@@ -1051,8 +1064,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             input.set_injection_mode(config.injection);
             if debug_enabled() {
                 eprintln!(
-                    "retype: replacing {typed:?} with {converted:?} in layout {target_layout:?} \
+                    "retype: switch decision: {} -> {} chars, layout {target_layout:?} \
                      (injection: {}, paste: {})",
+                    typed.chars().count(),
+                    converted.chars().count(),
                     config.injection.as_str(),
                     paste_shortcut.as_str()
                 );

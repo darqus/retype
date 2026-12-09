@@ -70,6 +70,12 @@
   and best-effort XWayland foreground context. It requires
   `retype input-access request` and a re-login. It cannot be runtime-tested
   here because the current user has no device access.
+- Replacements are skipped when newer keystrokes are already queued (and, on
+  Wayland, when a key arrives during a short quiet window). The injection takes
+  a few milliseconds, and deleting at a moved caret would corrupt the text.
+- Capitalization repair fixes duplicated leading capitals (`ПРивет`) and Caps
+  Lock signatures (`пРИВЕТ`); all-caps words are left alone. Snippets also
+  match a trigger typed in the other layout.
 - Manual last-word conversion is available as a global hotkey: `Pause`/`Break`
   on Linux (X11 and the privileged Wayland backend) and Windows, and
   `Ctrl+Alt+Cmd+P` on macOS. It force-converts the word being typed, before it

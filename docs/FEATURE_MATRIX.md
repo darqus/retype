@@ -28,7 +28,7 @@ Legend:
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
 | Password/secure-field protection | 🟠 | AT-SPI on Linux, `ES_PASSWORD` on Windows, secure input on macOS |
 | Elevated target handling | 🟠 | Windows detects and warns; does not restart elevated |
-| Caps Lock and double-capital correction | ❌ | |
+| Caps Lock and double-capital correction | ✅ | Conservative: duplicated leading capital (`ПРивет`) and Caps Lock signatures (`пРИВЕТ`); all-caps words are left alone |
 | Abbreviation correction | ❌ | |
 
 ## Text tools
@@ -41,7 +41,7 @@ Legend:
 | Paste without formatting | ❌ | |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | 🟠 | Linux CLI: `retype clipboard convert\|translit\|case`; no hotkey or UI |
-| Autocorrect snippets | 🟠 | Core expansion + `snippet = trigger => replacement` config; no management UI, cursor marker, or cross-layout matching |
+| Autocorrect snippets | 🟠 | Core expansion, cross-layout matching, and `snippet = trigger => replacement` config; no management UI or cursor marker |
 | Typo corrections | 🟠 | Edit-distance correction in the engine and `autocorrect` config; tray toggle is part of the UI work |
 
 ## Data and history

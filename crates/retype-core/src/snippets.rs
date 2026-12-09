@@ -56,6 +56,14 @@ impl SnippetSet {
     }
 
     pub fn expand(&self, token: &str) -> Option<Expansion> {
+        self.expand_as(token, token)
+    }
+
+    /// Expand `token`, but take the replacement case from `case_source`.
+    ///
+    /// This lets a trigger match after layout conversion while the case still
+    /// follows what the user actually typed.
+    pub fn expand_as(&self, token: &str, case_source: &str) -> Option<Expansion> {
         if token.is_empty() {
             return None;
         }
@@ -71,7 +79,7 @@ impl SnippetSet {
             })
             .map(|snippet| Expansion {
                 trigger: snippet.trigger.clone(),
-                replacement: apply_case(token, &snippet.replacement),
+                replacement: apply_case(case_source, &snippet.replacement),
             })
     }
 }
@@ -128,6 +136,16 @@ mod tests {
         let set = SnippetSet::new(vec![Snippet::new("API", "application").case_sensitive()]);
         assert!(set.expand("API").is_some());
         assert!(set.expand("api").is_none());
+    }
+
+    #[test]
+    fn cross_layout_match_uses_the_typed_case() {
+        let set = SnippetSet::new(vec![Snippet::new("привет", "здравствуйте")]);
+        // The engine converts `ghbdtn` to `привет` before matching.
+        let expansion = set.expand_as("привет", "ghbdtn").unwrap();
+        assert_eq!(expansion.replacement, "здравствуйте");
+        let expansion = set.expand_as("привет", "Ghbdtn").unwrap();
+        assert_eq!(expansion.replacement, "Здравствуйте");
     }
 
     #[test]

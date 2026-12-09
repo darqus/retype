@@ -8,7 +8,7 @@ use crate::buffer::{Token, TokenBuffer};
 use crate::detect::{Decision, Detector};
 use crate::layout::{default_pair, ConversionMode, LayoutPair};
 use crate::rules::{RuleAction, RuleSet};
-use crate::snippets::SnippetSet;
+use crate::snippets::{Expansion, SnippetSet};
 
 /// An action the platform agent should perform.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,7 +226,7 @@ impl Engine {
 
         let active_id = self.active_layout.clone();
 
-        if let Some(expansion) = self.snippets.expand(&token.core) {
+        if let Some(expansion) = self.snippet_expansion(&token.core, &active_id) {
             let replacement_raw = self.raw_with_surroundings(
                 &token.raw,
                 &token.core,
@@ -278,6 +278,14 @@ impl Engine {
         }
 
         if self.autocorrect {
+            if let Some(fixed) = crate::caps::fix_capitalization(&token.core) {
+                let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
+                return self.commit(
+                    self.active_layout.clone(),
+                    format!("{}{suffix}", token.raw),
+                    format!("{fixed_raw}{suffix}"),
+                );
+            }
             if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
                 if corrected != token.core {
                     let corrected_raw =
@@ -293,6 +301,18 @@ impl Engine {
         }
 
         EngineAction::None
+    }
+
+    fn snippet_expansion(&self, core: &str, active: &str) -> Option<Expansion> {
+        if let Some(expansion) = self.snippets.expand(core) {
+            return Some(expansion);
+        }
+        // A trigger typed in the wrong layout still matches.
+        let converted = self.pair.convert_from(core, active, ConversionMode::Text)?;
+        if converted == core {
+            return None;
+        }
+        self.snippets.expand_as(&converted, core)
     }
 
     fn force_switch(&mut self, token: &Token) -> EngineAction {
@@ -378,6 +398,21 @@ impl Engine {
         self.active_layout = target_layout;
         self.buffer.reset();
         action
+    }
+}
+
+/// Replace the first occurrence of `core` inside `raw`, keeping everything
+/// around it unchanged.
+fn replace_core(raw: &str, core: &str, replacement: &str) -> String {
+    match raw.find(core) {
+        Some(start) => {
+            let mut out = String::with_capacity(raw.len());
+            out.push_str(&raw[..start]);
+            out.push_str(replacement);
+            out.push_str(&raw[start + core.len()..]);
+            out
+        }
+        None => replacement.to_string(),
     }
 }
 
@@ -474,6 +509,54 @@ mod tests {
                 typed: "дела".into(),
                 converted: "ltkf".into(),
                 layout_changed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn cross_layout_snippet_matches() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new(
+            "привет",
+            "здравствуйте",
+        )]));
+        assert_eq!(
+            type_text(&mut engine, "ghbdtn "),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "ghbdtn ".into(),
+                converted: "здравствуйте ".into(),
+                layout_changed: false,
+            }
+        );
+    }
+
+    #[test]
+    fn fixes_a_duplicated_capital() {
+        let mut engine = Engine::default_ru_en();
+        assert!(engine.set_active_layout("ru"));
+        assert_eq!(
+            type_text(&mut engine, "ПРивет "),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ПРивет ".into(),
+                converted: "Привет ".into(),
+                layout_changed: false,
+            }
+        );
+    }
+
+    #[test]
+    fn fixes_a_caps_lock_accident() {
+        let mut engine = Engine::default_ru_en();
+        assert!(engine.set_active_layout("ru"));
+        assert_eq!(
+            type_text(&mut engine, "пРИВЕТ "),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "пРИВЕТ ".into(),
+                converted: "Привет ".into(),
+                layout_changed: false,
             }
         );
     }

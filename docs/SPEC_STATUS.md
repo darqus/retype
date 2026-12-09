@@ -50,9 +50,9 @@ Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 | Expansion triggers | 🟠 | Space/Enter/Tab/punctuation boundaries; no custom hotkey |
 | Cursor position in expansion | ❌ |  |
 | Case handling in snippets | ✅ | Leading capital and all-caps preserved |
-| Cross-layout snippet matching | ❌ |  |
-| Duplicated capital correction | ❌ |  |
-| Accidental Caps Lock correction | ❌ |  |
+| Cross-layout snippet matching | ✅ |  |
+| Duplicated capital correction | ✅ |  |
+| Accidental Caps Lock correction | ✅ | Conservative signatures only; all-caps words are left alone |
 | Abbreviation correction | ❌ |  |
 | Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. |
 | Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
@@ -180,7 +180,7 @@ Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 | Delete-and-retype replacement | ✅ |  |
 | Preflight editability check | 🟠 |  |
 | Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
-| Input serialization during replacement | 🟠 |  |
+| Input serialization during replacement | 🟠 | A replacement is skipped when newer input is already queued; the short injection window itself is not fully serialized. |
 | Transaction timeout and rollback | ✅ |  |
 | Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
 | Characters not reachable from the active layout | 🟠 |  |

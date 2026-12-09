@@ -5,6 +5,7 @@
 //! small decision engine that ties them together.
 
 pub mod buffer;
+pub mod caps;
 pub mod detect;
 pub mod engine;
 pub mod layout;

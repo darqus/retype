@@ -54,6 +54,12 @@ unsafe fn run_inner() -> Result<(), String> {
     );
     class_addMethod(
         delegate_class,
+        selector("undo:"),
+        on_undo as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
         selector("quit:"),
         on_quit as *const c_void,
         types,
@@ -92,6 +98,19 @@ unsafe fn run_inner() -> Result<(), String> {
     msg1_obj(toggle, selector("setTarget:"), delegate);
     msg1_obj(menu, selector("addItem:"), toggle);
 
+    let undo = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Undo last switch"),
+            selector("undo:"),
+            string(""),
+        )
+    };
+    msg1_obj(undo, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), undo);
+
     let quit = {
         let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
         send(
@@ -112,6 +131,10 @@ unsafe fn run_inner() -> Result<(), String> {
 
 unsafe extern "C" fn on_toggle(_this: Id, _cmd: Sel, _sender: Id) {
     crate::backend::send_hotkey("toggle-auto-switch");
+}
+
+unsafe extern "C" fn on_undo(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("undo-conversion");
 }
 
 unsafe extern "C" fn on_quit(_this: Id, _cmd: Sel, _sender: Id) {

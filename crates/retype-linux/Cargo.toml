@@ -1,0 +1,12 @@
+[package]
+name = "retype-linux"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Linux backends for Retype (X11 first, Wayland detection)"
+
+[dependencies]
+retype-core = { path = "../retype-core" }
+retype-platform = { path = "../retype-platform" }
+x11rb = { version = "0.14", features = ["xkb", "xinput", "xtest"] }

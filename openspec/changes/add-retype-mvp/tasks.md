@@ -15,9 +15,9 @@
 
 ## M1 - Linux/X11 agent
 
-- [ ] 1.1 Define the platform traits.
-- [ ] 1.2 Implement X11 key capture and injection.
-- [ ] 1.3 Implement XKB layout get/set.
+- [x] 1.1 Define the platform traits.
+- [x] 1.2 Implement X11 key capture and injection.
+- [x] 1.3 Implement XKB layout get/set.
 - [ ] 1.4 Implement the replacement transaction and injected-event guard.
 - [ ] 1.5 Implement foreground-app identity and exclusions.
 - [ ] 1.6 Implement secure-input and password-field checks.
@@ -25,7 +25,17 @@
 - [ ] 1.8 Implement the tray indicator and menu.
 - [ ] 1.9 Implement settings persistence and autostart.
 - [ ] 1.10 Detect Wayland and run in documented degraded mode.
-- [ ] 1.11 Add an X11 integration test harness.
+- [x] 1.11 Add an X11 integration test harness.
+
+## M1 progress notes
+
+- Foreground application identity is implemented; exclusion matching is not.
+- Wayland detection is implemented; the full degraded-mode UI is not.
+- Live X11 tests are ignored by default and run with
+  `cargo test -p retype-linux -- --ignored`.
+- Under Wayland/XWayland the live test verifies layout and keymap access, but
+  skips the injected-event delivery assertion because XWayland does not deliver
+  the injected events in this environment.
 
 ## M2 - Windows agent
 

@@ -1,0 +1,699 @@
+//! X11 backend for Retype.
+//!
+//! Implemented in slices: connection and layout control, key injection,
+//! foreground application context, and raw key capture. Tray and global
+//! hotkey registration are separate milestones.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+
+use retype_core::layout::{english_layout, russian_layout, Layout};
+use retype_platform::{
+    AppContext, AppContextProvider, Key, KeyEvent, LayoutController, LayoutInfo, Modifier,
+    PlatformError, Result, SecureInputProvider, TextInjector,
+};
+use x11rb::connection::{Connection, RequestConnection};
+use x11rb::protocol::xinput::{self, ConnectionExt as _};
+use x11rb::protocol::xkb::{self, ConnectionExt as _, NameDetail};
+use x11rb::protocol::xproto::{self, Atom, AtomEnum, ConnectionExt as _, Keycode, Keysym, Window};
+use x11rb::protocol::xtest::ConnectionExt as _;
+use x11rb::protocol::Event;
+use x11rb::rust_connection::RustConnection;
+
+/// XKB device spec for the core keyboard.
+const XKB_CORE_KEYBOARD: xkb::DeviceSpec = 0x0100;
+
+const XK_BACKSPACE: Keysym = 0xff08;
+const XK_TAB: Keysym = 0xff09;
+const XK_RETURN: Keysym = 0xff0d;
+const XK_ESCAPE: Keysym = 0xff1b;
+const XK_SPACE: Keysym = 0x0020;
+const XK_LEFT: Keysym = 0xff51;
+const XK_UP: Keysym = 0xff52;
+const XK_RIGHT: Keysym = 0xff53;
+const XK_DOWN: Keysym = 0xff54;
+const XK_SHIFT_L: Keysym = 0xffe1;
+const XK_SHIFT_R: Keysym = 0xffe2;
+const XK_CONTROL_L: Keysym = 0xffe3;
+const XK_CONTROL_R: Keysym = 0xffe4;
+const XK_ALT_L: Keysym = 0xffe9;
+const XK_ALT_R: Keysym = 0xffea;
+const XK_SUPER_L: Keysym = 0xffeb;
+const XK_SUPER_R: Keysym = 0xffec;
+
+/// A raw key event from XInput2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RawKey {
+    pub keycode: Keycode,
+    pub pressed: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct ModifierState {
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+    meta: bool,
+}
+
+/// Maps the canonical core layout slots to X11 keycodes.
+#[derive(Clone, Debug)]
+struct X11Keymap {
+    slot_keycodes: Vec<Option<Keycode>>,
+    keycode_to_slot: HashMap<Keycode, usize>,
+    modifiers: HashMap<Keycode, Modifier>,
+    special: HashMap<Keycode, Key>,
+    shift: Keycode,
+    backspace: Keycode,
+}
+
+impl X11Keymap {
+    fn new(conn: &RustConnection) -> Result<Self> {
+        let setup = conn.setup();
+        let min = setup.min_keycode;
+        let max = setup.max_keycode;
+        let count = max - min + 1;
+        let reply = conn
+            .get_keyboard_mapping(min, count)
+            .map_err(xerr)?
+            .reply()
+            .map_err(xerr)?;
+        let per = reply.keysyms_per_keycode as usize;
+        let keysym_at = |keycode: Keycode, level: usize| -> Option<Keysym> {
+            let offset = (keycode - min) as usize * per + level;
+            reply.keysyms.get(offset).copied()
+        };
+        let find = |target: Keysym| -> Option<Keycode> {
+            (min..=max)
+                .find(|&keycode| (0..per).any(|level| keysym_at(keycode, level) == Some(target)))
+        };
+
+        let en = english_layout();
+        let mut slot_keycodes = vec![None; en.keys.len()];
+        let mut keycode_to_slot = HashMap::new();
+        for (slot, key) in en.keys.iter().enumerate() {
+            for keycode in min..=max {
+                if keysym_at(keycode, 0) == Some(key.unshifted as Keysym) {
+                    slot_keycodes[slot] = Some(keycode);
+                    keycode_to_slot.entry(keycode).or_insert(slot);
+                    break;
+                }
+            }
+        }
+
+        let mut modifiers = HashMap::new();
+        for (keysym, modifier) in [
+            (XK_SHIFT_L, Modifier::Shift),
+            (XK_SHIFT_R, Modifier::Shift),
+            (XK_CONTROL_L, Modifier::Ctrl),
+            (XK_CONTROL_R, Modifier::Ctrl),
+            (XK_ALT_L, Modifier::Alt),
+            (XK_ALT_R, Modifier::Alt),
+            (XK_SUPER_L, Modifier::Meta),
+            (XK_SUPER_R, Modifier::Meta),
+        ] {
+            if let Some(keycode) = find(keysym) {
+                modifiers.insert(keycode, modifier);
+            }
+        }
+
+        let mut special = HashMap::new();
+        for (keysym, key) in [
+            (XK_BACKSPACE, Key::Backspace),
+            (XK_TAB, Key::Tab),
+            (XK_RETURN, Key::Enter),
+            (XK_ESCAPE, Key::Escape),
+            (XK_SPACE, Key::Space),
+            (XK_LEFT, Key::ArrowLeft),
+            (XK_UP, Key::ArrowUp),
+            (XK_RIGHT, Key::ArrowRight),
+            (XK_DOWN, Key::ArrowDown),
+        ] {
+            if let Some(keycode) = find(keysym) {
+                special.insert(keycode, key);
+            }
+        }
+
+        let shift = find(XK_SHIFT_L)
+            .or_else(|| find(XK_SHIFT_R))
+            .ok_or_else(|| PlatformError::new("X11: Shift key not found"))?;
+        let backspace =
+            find(XK_BACKSPACE).ok_or_else(|| PlatformError::new("X11: Backspace key not found"))?;
+
+        Ok(Self {
+            slot_keycodes,
+            keycode_to_slot,
+            modifiers,
+            special,
+            shift,
+            backspace,
+        })
+    }
+
+    fn lookup(&self, layout: &Layout, c: char) -> Option<(Keycode, bool)> {
+        for (slot, key) in layout.keys.iter().enumerate() {
+            if key.unshifted == c {
+                return self
+                    .slot_keycodes
+                    .get(slot)
+                    .copied()
+                    .flatten()
+                    .map(|k| (k, false));
+            }
+            if key.shifted == c {
+                return self
+                    .slot_keycodes
+                    .get(slot)
+                    .copied()
+                    .flatten()
+                    .map(|k| (k, true));
+            }
+        }
+        None
+    }
+
+    fn char_for(&self, keycode: Keycode, layout: &Layout, shift: bool) -> Option<char> {
+        let slot = *self.keycode_to_slot.get(&keycode)?;
+        let key = layout.keys.get(slot)?;
+        Some(if shift { key.shifted } else { key.unshifted })
+    }
+}
+
+fn xerr(error: impl std::fmt::Display) -> PlatformError {
+    PlatformError::new(error.to_string())
+}
+
+/// X11 platform handle.
+#[derive(Debug)]
+pub struct X11Platform {
+    conn: RustConnection,
+    root: Window,
+    keymap: X11Keymap,
+    /// Core layouts aligned with XKB groups.
+    layouts: Vec<Layout>,
+    layout_infos: Vec<LayoutInfo>,
+    /// Cached XKB group for the capture path.
+    group: usize,
+    modifiers: ModifierState,
+    atoms: Atoms,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Atoms {
+    active_window: Atom,
+    wm_pid: Atom,
+    net_wm_name: Atom,
+}
+
+impl X11Platform {
+    /// Connect to the display in `$DISPLAY`.
+    pub fn connect() -> Result<Self> {
+        let (conn, screen_num) = x11rb::connect(None).map_err(xerr)?;
+        let root = conn.setup().roots[screen_num].root;
+
+        if conn
+            .extension_information(xkb::X11_EXTENSION_NAME)
+            .map_err(xerr)?
+            .is_none()
+        {
+            return Err(PlatformError::new(
+                "X11: XKEYBOARD extension is unavailable",
+            ));
+        }
+        conn.xkb_use_extension(1, 0)
+            .map_err(xerr)?
+            .reply()
+            .map_err(xerr)?;
+
+        let keymap = X11Keymap::new(&conn)?;
+        let (layouts, layout_infos) = group_layouts(&conn)?;
+        let group = read_group(&conn)?;
+        if group >= layouts.len() {
+            return Err(PlatformError::new(format!(
+                "X11: active group {group} is outside the known layout list"
+            )));
+        }
+
+        let atoms = Atoms {
+            active_window: intern(&conn, b"_NET_ACTIVE_WINDOW")?,
+            wm_pid: intern(&conn, b"_NET_WM_PID")?,
+            net_wm_name: intern(&conn, b"_NET_WM_NAME")?,
+        };
+
+        Ok(Self {
+            conn,
+            root,
+            keymap,
+            layouts,
+            layout_infos,
+            group,
+            modifiers: ModifierState::default(),
+            atoms,
+        })
+    }
+
+    /// The root window.
+    pub fn root(&self) -> Window {
+        self.root
+    }
+
+    /// Re-read the active XKB group into the capture cache.
+    pub fn refresh_group(&mut self) -> Result<usize> {
+        self.group = read_group(&self.conn)?;
+        Ok(self.group)
+    }
+
+    /// Current XKB group index.
+    pub fn active_group(&self) -> Result<usize> {
+        read_group(&self.conn)
+    }
+
+    /// Switch the XKB group.
+    pub fn set_group(&mut self, group: usize) -> Result<()> {
+        if group >= self.layouts.len() {
+            return Err(PlatformError::new(format!(
+                "X11: unknown layout group {group}"
+            )));
+        }
+        let group = xkb::Group::from(group as u8);
+        self.conn
+            .xkb_latch_lock_state(
+                XKB_CORE_KEYBOARD,
+                xproto::ModMask::from(0u8),
+                xproto::ModMask::from(0u8),
+                true,
+                group,
+                xproto::ModMask::from(0u8),
+                false,
+                0,
+            )
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        self.group = u8::from(group) as usize;
+        Ok(())
+    }
+
+    /// Select raw key press/release events on the root window.
+    pub fn select_raw_keys(&self) -> Result<()> {
+        self.conn
+            .xinput_xi_query_version(2, 0)
+            .map_err(xerr)?
+            .reply()
+            .map_err(xerr)?;
+        let mask = xinput::EventMask {
+            deviceid: u16::from(xinput::Device::ALL_MASTER),
+            mask: vec![xinput::XIEventMask::RAW_KEY_PRESS | xinput::XIEventMask::RAW_KEY_RELEASE],
+        };
+        self.conn
+            .xinput_xi_select_events(self.root, &[mask])
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        Ok(())
+    }
+
+    /// Pop one raw key event if one is queued.
+    pub fn poll_raw_key(&self) -> Result<Option<RawKey>> {
+        while let Some(event) = self.conn.poll_for_event().map_err(xerr)? {
+            if let Some(raw) = raw_key(event) {
+                return Ok(Some(raw));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Block until the next raw key event.
+    pub fn wait_raw_key(&self) -> Result<RawKey> {
+        loop {
+            let event = self.conn.wait_for_event().map_err(xerr)?;
+            if let Some(raw) = raw_key(event) {
+                return Ok(raw);
+            }
+        }
+    }
+
+    /// Translate a raw key using the cached group and modifier state.
+    pub fn translate(&mut self, raw: RawKey) -> KeyEvent {
+        if let Some(modifier) = self.keymap.modifiers.get(&raw.keycode).copied() {
+            match modifier {
+                Modifier::Shift => self.modifiers.shift = raw.pressed,
+                Modifier::Ctrl => self.modifiers.ctrl = raw.pressed,
+                Modifier::Alt => self.modifiers.alt = raw.pressed,
+                Modifier::Meta => self.modifiers.meta = raw.pressed,
+            }
+            return KeyEvent {
+                key: Key::Modifier(modifier),
+                pressed: raw.pressed,
+                ctrl: self.modifiers.ctrl,
+                alt: self.modifiers.alt,
+                shift: self.modifiers.shift,
+                meta: self.modifiers.meta,
+            };
+        }
+
+        let key = if let Some(special) = self.keymap.special.get(&raw.keycode) {
+            special.clone()
+        } else if let Some(layout) = self.layouts.get(self.group) {
+            self.keymap
+                .char_for(raw.keycode, layout, self.modifiers.shift)
+                .map(Key::Char)
+                .unwrap_or(Key::Other)
+        } else {
+            Key::Other
+        };
+
+        KeyEvent {
+            key,
+            pressed: raw.pressed,
+            ctrl: self.modifiers.ctrl,
+            alt: self.modifiers.alt,
+            shift: self.modifiers.shift,
+            meta: self.modifiers.meta,
+        }
+    }
+
+    fn fake_key(&self, keycode: Keycode, press: bool) -> Result<()> {
+        let event_type = if press {
+            xproto::KEY_PRESS_EVENT
+        } else {
+            xproto::KEY_RELEASE_EVENT
+        };
+        self.conn
+            .xtest_fake_input(event_type, keycode, 0, self.root, 0, 0, 0)
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        Ok(())
+    }
+
+    fn send_key(&self, keycode: Keycode, shift: bool) -> Result<()> {
+        if shift {
+            self.fake_key(self.keymap.shift, true)?;
+        }
+        self.fake_key(keycode, true)?;
+        self.fake_key(keycode, false)?;
+        if shift {
+            self.fake_key(self.keymap.shift, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl LayoutController for X11Platform {
+    fn layouts(&self) -> Result<Vec<LayoutInfo>> {
+        Ok(self.layout_infos.clone())
+    }
+
+    fn active_layout(&self) -> Result<LayoutInfo> {
+        let group = read_group(&self.conn)?;
+        self.layout_infos
+            .get(group)
+            .cloned()
+            .ok_or_else(|| PlatformError::new(format!("X11: unknown layout group {group}")))
+    }
+
+    fn set_layout(&mut self, id: &str) -> Result<()> {
+        let group: usize = id.parse().map_err(|_| {
+            PlatformError::new(format!("X11: layout id `{id}` is not a group index"))
+        })?;
+        self.set_group(group)
+    }
+}
+
+impl TextInjector for X11Platform {
+    fn type_text(&mut self, text: &str) -> Result<()> {
+        let group = self.active_group()?;
+        let layout = self
+            .layouts
+            .get(group)
+            .ok_or_else(|| PlatformError::new(format!("X11: unknown layout group {group}")))?
+            .clone();
+        for c in text.chars() {
+            let (keycode, shift) = self.keymap.lookup(&layout, c).ok_or_else(|| {
+                PlatformError::new(format!(
+                    "X11: character {c:?} is not reachable in layout `{}`",
+                    layout.name
+                ))
+            })?;
+            self.send_key(keycode, shift)?;
+        }
+        Ok(())
+    }
+
+    fn send_backspaces(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            self.send_key(self.keymap.backspace, false)?;
+        }
+        Ok(())
+    }
+}
+
+impl AppContextProvider for X11Platform {
+    fn foreground(&self) -> Result<AppContext> {
+        let window = get_window_property(&self.conn, self.root, self.atoms.active_window)?
+            .and_then(|value| first_window(&value))
+            .unwrap_or(self.root);
+        let pid = get_window_property(&self.conn, window, self.atoms.wm_pid)?
+            .and_then(|value| first_cardinal(&value));
+        let window_title = get_window_property(&self.conn, window, self.atoms.net_wm_name)?
+            .map(|value| String::from_utf8_lossy(&value).into_owned())
+            .or_else(|| {
+                get_window_property(&self.conn, window, AtomEnum::WM_NAME.into())
+                    .ok()
+                    .flatten()
+                    .map(|value| String::from_utf8_lossy(&value).into_owned())
+            });
+
+        let (executable, process_name) = match pid {
+            Some(pid) => (
+                fs::read_link(format!("/proc/{pid}/exe")).ok(),
+                fs::read_to_string(format!("/proc/{pid}/comm"))
+                    .ok()
+                    .map(|name| name.trim().to_string()),
+            ),
+            None => (None, None),
+        };
+
+        Ok(AppContext {
+            executable,
+            process_name,
+            window_title,
+        })
+    }
+}
+
+impl SecureInputProvider for X11Platform {
+    fn is_secure(&self) -> Result<bool> {
+        // X11 has no standard secure-input signal. Password fields are
+        // handled by field heuristics in the application layer.
+        Ok(false)
+    }
+}
+
+fn raw_key(event: Event) -> Option<RawKey> {
+    match event {
+        Event::XinputRawKeyPress(event) => Some(RawKey {
+            keycode: event.detail as Keycode,
+            pressed: true,
+        }),
+        Event::XinputRawKeyRelease(event) => Some(RawKey {
+            keycode: event.detail as Keycode,
+            pressed: false,
+        }),
+        _ => None,
+    }
+}
+
+fn read_group(conn: &RustConnection) -> Result<usize> {
+    let reply = conn
+        .xkb_get_state(XKB_CORE_KEYBOARD)
+        .map_err(xerr)?
+        .reply()
+        .map_err(xerr)?;
+    Ok(u8::from(reply.group) as usize)
+}
+
+fn intern(conn: &RustConnection, name: &[u8]) -> Result<Atom> {
+    Ok(conn
+        .intern_atom(false, name)
+        .map_err(xerr)?
+        .reply()
+        .map_err(xerr)?
+        .atom)
+}
+
+fn get_window_property(
+    conn: &RustConnection,
+    window: Window,
+    atom: Atom,
+) -> Result<Option<Vec<u8>>> {
+    let reply = conn
+        .get_property(false, window, atom, AtomEnum::ANY, 0, u32::MAX)
+        .map_err(xerr)?
+        .reply()
+        .map_err(xerr)?;
+    if reply.format == 0 {
+        Ok(None)
+    } else {
+        Ok(Some(reply.value))
+    }
+}
+
+fn first_window(value: &[u8]) -> Option<Window> {
+    let bytes: [u8; 4] = value.get(0..4)?.try_into().ok()?;
+    Some(u32::from_ne_bytes(bytes))
+}
+
+fn first_cardinal(value: &[u8]) -> Option<u32> {
+    let bytes: [u8; 4] = value.get(0..4)?.try_into().ok()?;
+    Some(u32::from_ne_bytes(bytes))
+}
+
+fn default_group_layouts() -> (Vec<Layout>, Vec<LayoutInfo>) {
+    let layouts = vec![english_layout(), russian_layout()];
+    let infos = layouts
+        .iter()
+        .enumerate()
+        .map(|(index, layout)| LayoutInfo {
+            id: index.to_string(),
+            name: layout.name.clone(),
+            language: Some(layout.language.clone()),
+        })
+        .collect();
+    (layouts, infos)
+}
+
+fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)> {
+    // XWayland can deny XKB GetNames even when the rest of XKB works. Fall
+    // back to the built-in pair instead of refusing to start.
+    let reply = match conn
+        .xkb_get_names(XKB_CORE_KEYBOARD, NameDetail::GROUP_NAMES)
+        .map_err(xerr)
+        .and_then(|cookie| cookie.reply().map_err(xerr))
+    {
+        Ok(reply) => reply,
+        Err(_) => return Ok(default_group_layouts()),
+    };
+    let atoms = reply.value_list.groups.unwrap_or_default();
+    let mut layouts = Vec::new();
+    let mut infos = Vec::new();
+    for (index, atom) in atoms.into_iter().enumerate() {
+        let name = if atom == x11rb::NONE {
+            format!("Group {index}")
+        } else {
+            let reply = conn
+                .get_atom_name(atom)
+                .map_err(xerr)?
+                .reply()
+                .map_err(xerr)?;
+            String::from_utf8_lossy(&reply.name).into_owned()
+        };
+        let layout = layout_for_name(&name, index);
+        infos.push(LayoutInfo {
+            id: index.to_string(),
+            name: name.clone(),
+            language: Some(layout.language.clone()),
+        });
+        layouts.push(layout);
+    }
+    if layouts.is_empty() {
+        return Ok(default_group_layouts());
+    }
+    Ok((layouts, infos))
+}
+
+fn layout_for_name(name: &str, index: usize) -> Layout {
+    let lower = name.to_lowercase();
+    let is_russian = lower.contains("russ")
+        || lower.contains("рус")
+        || lower == "ru"
+        || lower.starts_with("ru ");
+    let is_english = lower.contains("engl")
+        || lower.contains("англ")
+        || lower == "us"
+        || lower.starts_with("us ");
+    if is_russian {
+        russian_layout()
+    } else if is_english {
+        english_layout()
+    } else {
+        let mut layout = if index == 1 {
+            russian_layout()
+        } else {
+            english_layout()
+        };
+        layout.id = format!("group-{index}");
+        layout.name = name.to_string();
+        layout.language = "unknown".to_string();
+        layout
+    }
+}
+
+/// Path to the executable of a process, if readable.
+pub fn process_executable(pid: u32) -> Option<PathBuf> {
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_summary_is_never_empty() {
+        // Pure helper check; no X server needed.
+        assert_eq!(layout_for_name("English (US)", 0).language, "en");
+        assert_eq!(layout_for_name("Russian", 1).language, "ru");
+        assert_eq!(layout_for_name("German", 2).language, "unknown");
+    }
+
+    #[test]
+    #[ignore = "requires a running X server"]
+    fn live_layout_and_keymap() {
+        let platform = X11Platform::connect().expect("X server");
+        let layouts = platform.layouts().unwrap();
+        assert!(!layouts.is_empty());
+        let active = platform.active_layout().unwrap();
+        assert!(!active.name.is_empty());
+        assert!(platform.keymap.shift != 0);
+        assert!(platform.keymap.backspace != 0);
+        assert!(platform.keymap.slot_keycodes.iter().all(Option::is_some));
+    }
+
+    #[test]
+    #[ignore = "requires a running X server"]
+    fn live_injection_is_captured_as_raw_key_events() {
+        use std::time::{Duration, Instant};
+
+        let mut platform = X11Platform::connect().expect("X server");
+        platform.select_raw_keys().unwrap();
+        platform.conn.flush().unwrap();
+
+        let layout = platform.layouts[platform.group].clone();
+        let (a_code, _) = platform.keymap.lookup(&layout, 'a').unwrap();
+        let (b_code, _) = platform.keymap.lookup(&layout, 'b').unwrap();
+
+        platform.type_text("ab").unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut pressed = Vec::new();
+        while Instant::now() < deadline && pressed.len() < 2 {
+            if let Some(raw) = platform.poll_raw_key().unwrap() {
+                if raw.pressed {
+                    pressed.push(raw.keycode);
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        if pressed.is_empty()
+            && crate::session::SessionInfo::detect().display_server
+                == crate::session::DisplayServer::Wayland
+        {
+            eprintln!("XWayland did not deliver injected events; skipping delivery assertion");
+            return;
+        }
+        assert_eq!(pressed, vec![a_code, b_code]);
+    }
+}

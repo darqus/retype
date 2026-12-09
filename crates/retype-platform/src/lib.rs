@@ -1,0 +1,242 @@
+//! Platform boundary for Retype.
+//!
+//! Every OS backend implements these small traits. The core crate stays free
+//! of OS types, and the application can be tested with the fakes in
+//! [`testing`].
+
+use std::fmt;
+use std::path::PathBuf;
+
+pub type Result<T> = std::result::Result<T, PlatformError>;
+
+/// An error from a platform backend.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlatformError {
+    pub message: String,
+}
+
+impl PlatformError {
+    pub fn new(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+        }
+    }
+
+    pub fn unsupported(what: &str) -> Self {
+        Self::new(format!("{what} is not supported on this platform"))
+    }
+}
+
+impl fmt::Display for PlatformError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for PlatformError {}
+
+impl From<std::io::Error> for PlatformError {
+    fn from(value: std::io::Error) -> Self {
+        Self::new(value.to_string())
+    }
+}
+
+/// A keyboard layout as reported by the OS.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LayoutInfo {
+    pub id: String,
+    pub name: String,
+    /// BCP-47-style language tag when the backend can determine it.
+    pub language: Option<String>,
+}
+
+/// A modifier key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Modifier {
+    Ctrl,
+    Alt,
+    Shift,
+    Meta,
+}
+
+/// A platform-neutral key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Backspace,
+    Enter,
+    Tab,
+    Escape,
+    Space,
+    ArrowLeft,
+    ArrowRight,
+    ArrowUp,
+    ArrowDown,
+    Modifier(Modifier),
+    Other,
+}
+
+/// A key event with the modifiers that were active.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KeyEvent {
+    pub key: Key,
+    pub pressed: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+/// The foreground application.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppContext {
+    pub executable: Option<PathBuf>,
+    pub process_name: Option<String>,
+    pub window_title: Option<String>,
+}
+
+/// Read and change the OS keyboard layout.
+pub trait LayoutController {
+    fn layouts(&self) -> Result<Vec<LayoutInfo>>;
+    fn active_layout(&self) -> Result<LayoutInfo>;
+    fn set_layout(&mut self, id: &str) -> Result<()>;
+}
+
+/// Type text into the focused application.
+pub trait TextInjector {
+    fn type_text(&mut self, text: &str) -> Result<()>;
+    fn send_backspaces(&mut self, count: usize) -> Result<()>;
+}
+
+/// Identify the foreground application.
+pub trait AppContextProvider {
+    fn foreground(&self) -> Result<AppContext>;
+}
+
+/// Report whether the OS is in a secure-input state.
+pub trait SecureInputProvider {
+    fn is_secure(&self) -> Result<bool>;
+}
+
+/// Fakes for tests and for the platform-independent application tests.
+pub mod testing {
+    use super::*;
+
+    #[derive(Clone, Debug, Default)]
+    pub struct FakeLayout {
+        pub layouts: Vec<LayoutInfo>,
+        pub active: String,
+    }
+
+    impl FakeLayout {
+        pub fn new(
+            layouts: impl IntoIterator<Item = LayoutInfo>,
+            active: impl Into<String>,
+        ) -> Self {
+            Self {
+                layouts: layouts.into_iter().collect(),
+                active: active.into(),
+            }
+        }
+    }
+
+    impl LayoutController for FakeLayout {
+        fn layouts(&self) -> Result<Vec<LayoutInfo>> {
+            Ok(self.layouts.clone())
+        }
+
+        fn active_layout(&self) -> Result<LayoutInfo> {
+            self.layouts
+                .iter()
+                .find(|layout| layout.id == self.active)
+                .cloned()
+                .ok_or_else(|| PlatformError::new(format!("unknown layout `{}`", self.active)))
+        }
+
+        fn set_layout(&mut self, id: &str) -> Result<()> {
+            if self.layouts.iter().any(|layout| layout.id == id) {
+                self.active = id.to_string();
+                Ok(())
+            } else {
+                Err(PlatformError::new(format!("unknown layout `{id}`")))
+            }
+        }
+    }
+
+    #[derive(Clone, Debug, Default)]
+    pub struct RecordingInjector {
+        pub text: String,
+        pub backspaces: usize,
+    }
+
+    impl TextInjector for RecordingInjector {
+        fn type_text(&mut self, text: &str) -> Result<()> {
+            self.text.push_str(text);
+            Ok(())
+        }
+
+        fn send_backspaces(&mut self, count: usize) -> Result<()> {
+            self.backspaces += count;
+            Ok(())
+        }
+    }
+
+    #[derive(Clone, Debug, Default)]
+    pub struct FakeAppContext {
+        pub foreground: AppContext,
+    }
+
+    impl AppContextProvider for FakeAppContext {
+        fn foreground(&self) -> Result<AppContext> {
+            Ok(self.foreground.clone())
+        }
+    }
+
+    #[derive(Clone, Debug, Default)]
+    pub struct FakeSecureInput {
+        pub secure: bool,
+    }
+
+    impl SecureInputProvider for FakeSecureInput {
+        fn is_secure(&self) -> Result<bool> {
+            Ok(self.secure)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::*;
+    use super::*;
+
+    fn layout(id: &str) -> LayoutInfo {
+        LayoutInfo {
+            id: id.into(),
+            name: id.to_uppercase(),
+            language: Some(id.into()),
+        }
+    }
+
+    #[test]
+    fn fake_layout_switches() {
+        let mut layout = FakeLayout::new([layout("en"), layout("ru")], "en");
+        layout.set_layout("ru").unwrap();
+        assert_eq!(layout.active_layout().unwrap().id, "ru");
+        assert!(layout.set_layout("de").is_err());
+    }
+
+    #[test]
+    fn recording_injector_records() {
+        let mut injector = RecordingInjector::default();
+        injector.send_backspaces(3).unwrap();
+        injector.type_text("привет").unwrap();
+        assert_eq!(injector.backspaces, 3);
+        assert_eq!(injector.text, "привет");
+    }
+
+    #[test]
+    fn fake_secure_input() {
+        let secure = FakeSecureInput { secure: true };
+        assert!(secure.is_secure().unwrap());
+    }
+}

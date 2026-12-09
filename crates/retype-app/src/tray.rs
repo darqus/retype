@@ -40,7 +40,7 @@ impl ksni::Tray for RetypeTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::{MenuItem, StandardItem};
+        use ksni::menu::{CheckmarkItem, MenuItem, StandardItem};
         let layout = self
             .layout
             .lock()
@@ -54,8 +54,9 @@ impl ksni::Tray for RetypeTray {
             }
             .into(),
             MenuItem::Separator,
-            StandardItem {
-                label: "Toggle auto-switch".into(),
+            CheckmarkItem {
+                label: "Auto-switch".into(),
+                checked: self.auto_switch.load(Ordering::Relaxed),
                 activate: Box::new(|tray: &mut Self| tray.toggle()),
                 ..Default::default()
             }

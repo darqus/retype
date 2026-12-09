@@ -486,6 +486,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires input-device access"]
+    fn live_open_succeeds_with_access() {
+        if !InputAccess::detect().is_ready() {
+            return;
+        }
+        if let Err(error) = WaylandInput::open() {
+            panic!("{error}");
+        }
+    }
+
+    #[test]
     #[ignore = "requires a graphical clipboard"]
     fn clipboard_round_trip() {
         let mut clipboard = arboard::Clipboard::new().unwrap();

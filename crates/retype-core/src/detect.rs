@@ -95,6 +95,22 @@ impl Detector {
         self.models.iter().position(|model| model.id == language)
     }
 
+    /// Suggest a typo fix in the active language, if the word is unknown and
+    /// has a single plausible neighbor.
+    pub fn correct(&self, word: &str, active: usize) -> Option<String> {
+        let model = self.models.get(active)?;
+        if word.chars().count() < 3 || !word.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        if !word.chars().all(|c| model.in_alphabet(c)) {
+            return None;
+        }
+        if model.has_word(word) {
+            return None;
+        }
+        model.nearest_word(word)
+    }
+
     /// Decide whether `typed` should be replaced by `converted`.
     ///
     /// `active` and `target` are model indices. `is_final` is true when the

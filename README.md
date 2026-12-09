@@ -78,6 +78,7 @@ crates/
 ├── retype-core         # pure logic, no OS dependencies
 ├── retype-agent        # shared decisions: Agent, replacement, exclusions
 ├── retype-config       # shared settings and platform config paths
+├── retype-startup      # shared autostart (desktop file, LaunchAgent, registry)
 ├── retype-platform     # platform traits and shared types
 ├── retype-linux        # X11 backend, Wayland detection
 ├── retype-windows      # Windows backend (hook, layout, injection)

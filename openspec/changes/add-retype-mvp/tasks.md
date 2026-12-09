@@ -93,8 +93,9 @@
 - Global hotkeys are registered with `RegisterHotKey` on the hook thread and
   delivered as `InputEvent::Hotkey`: `Ctrl+Alt+Win+K` toggles auto-switch,
   `Ctrl+Alt+Win+Z` undoes the last switch.
-- Settings are shared through `retype-config`. Tray and autostart on Windows
-  are still missing.
+- Settings are shared through `retype-config`.
+- Autostart is shared through `retype-startup` (per-user `Run` registry key on
+  Windows). The tray on Windows is still missing.
 
 ## M3 - macOS agent
 
@@ -121,8 +122,9 @@
   missing.
 - The event tap now fails fast when it cannot be created instead of leaving
   the caller blocked forever.
-- Not implemented: menu bar item, hotkeys, settings UI, login item, and
-  runtime testing on macOS.
+- The login item is available through `retype-startup` (LaunchAgent plist).
+- Not implemented: menu bar item, hotkeys, settings UI, and runtime testing on
+  macOS.
 
 ## M4 - Hardening
 

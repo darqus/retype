@@ -763,6 +763,7 @@ dependencies = [
  "retype-core",
  "retype-linux",
  "retype-platform",
+ "retype-startup",
 ]
 
 [[package]]
@@ -815,6 +816,13 @@ dependencies = [
 [[package]]
 name = "retype-platform"
 version = "0.1.0"
+
+[[package]]
+name = "retype-startup"
+version = "0.1.0"
+dependencies = [
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "retype-windows"

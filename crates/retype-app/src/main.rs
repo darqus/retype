@@ -3,7 +3,6 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
-mod autostart;
 mod secure_input;
 mod text_commands;
 mod tray;
@@ -68,9 +67,9 @@ fn main() -> ExitCode {
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
         Command::Convert => run_text_command(true, &cli.positionals),
         Command::Detect => run_text_command(false, &cli.positionals),
-        Command::AutostartEnable => match autostart::enable() {
-            Ok(path) => {
-                println!("autostart enabled: {}", path.display());
+        Command::AutostartEnable => match retype_startup::enable() {
+            Ok(location) => {
+                println!("autostart enabled: {location}");
                 ExitCode::SUCCESS
             }
             Err(error) => {
@@ -78,7 +77,7 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::AutostartDisable => match autostart::disable() {
+        Command::AutostartDisable => match retype_startup::disable() {
             Ok(removed) => {
                 println!(
                     "autostart {}",
@@ -98,7 +97,7 @@ fn main() -> ExitCode {
         Command::AutostartStatus => {
             println!(
                 "autostart: {}",
-                if autostart::is_enabled() {
+                if retype_startup::is_enabled() {
                     "enabled"
                 } else {
                     "disabled"
@@ -231,7 +230,7 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
 
     println!(
         "autostart: {}",
-        if autostart::is_enabled() {
+        if retype_startup::is_enabled() {
             "enabled"
         } else {
             "disabled"

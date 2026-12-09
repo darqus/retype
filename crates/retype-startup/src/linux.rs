@@ -1,16 +1,14 @@
-//! XDG autostart for the Linux agent.
-//!
-//! Writes `$XDG_CONFIG_HOME/autostart/retype.desktop` (or
-//! `~/.config/autostart/...`) without requiring administrator rights.
+//! Linux XDG autostart.
 
 use std::ffi::OsStr;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::StartupLocation;
+
 const FILE_NAME: &str = "retype.desktop";
 
-/// The autostart file for the current user.
 pub fn default_path() -> Option<PathBuf> {
     config_home(
         std::env::var_os("XDG_CONFIG_HOME").as_deref(),
@@ -26,21 +24,22 @@ fn config_home(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<
     home.map(|home| PathBuf::from(home).join(".config"))
 }
 
-/// True when the autostart file exists.
+pub fn location() -> Option<StartupLocation> {
+    default_path().map(StartupLocation::Path)
+}
+
 pub fn is_enabled() -> bool {
     default_path().is_some_and(|path| path.exists())
 }
 
-/// Enable autostart for the current executable.
-pub fn enable() -> io::Result<PathBuf> {
+pub fn enable() -> io::Result<StartupLocation> {
     let path = default_path()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no config directory"))?;
     let executable = std::env::current_exe()?;
     enable_at(&path, &executable)?;
-    Ok(path)
+    Ok(StartupLocation::Path(path))
 }
 
-/// Disable autostart. Returns true when a file was removed.
 pub fn disable() -> io::Result<bool> {
     match default_path() {
         Some(path) => disable_at(&path),
@@ -48,16 +47,14 @@ pub fn disable() -> io::Result<bool> {
     }
 }
 
-/// Enable autostart at an explicit path. Used by tests.
-pub fn enable_at(path: &Path, executable: &Path) -> io::Result<()> {
+fn enable_at(path: &Path, executable: &Path) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
     fs::write(path, desktop_entry(executable))
 }
 
-/// Disable autostart at an explicit path. Used by tests.
-pub fn disable_at(path: &Path) -> io::Result<bool> {
+fn disable_at(path: &Path) -> io::Result<bool> {
     match fs::remove_file(path) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -78,7 +75,6 @@ fn desktop_entry(executable: &Path) -> String {
     )
 }
 
-/// Quote an executable path for the desktop entry `Exec` key.
 fn quote_exec(executable: &Path) -> String {
     let raw = executable.to_string_lossy();
     if !raw

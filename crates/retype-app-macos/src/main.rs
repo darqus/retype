@@ -194,6 +194,18 @@ fn main() {
                 }
             }
         }
+        Some("translit") | Some("case") | Some("number") => {
+            let command = args.first().map(String::as_str).unwrap_or_default();
+            match retype_agent::text::run_tool(command, &args[1..]) {
+                Ok(output) => {
+                    println!("{output}");
+                    Ok(())
+                }
+                Err(error) => {
+                    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error).into())
+                }
+            }
+        }
         Some("config") => run_config(&args[1..]),
         Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
             Ok(location) => {
@@ -303,6 +315,9 @@ USAGE:
     retype-mac --diagnose           print layouts, permissions, and config
     retype-mac convert <en|ru> <text>
     retype-mac detect <en|ru> <text>
+    retype-mac translit <ru|en> <text>
+    retype-mac case <text>
+    retype-mac number <number|N-M>
     retype-mac config list|get <key>|set <key> <value>
     retype-mac --autostart-enable   start at login
     retype-mac --autostart-disable  remove the login entry

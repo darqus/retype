@@ -35,9 +35,9 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Transliteration RU↔EN | 🟠 | Core + `retype translit`; not exposed on Windows/macOS shells or hotkeys |
-| Case inversion | 🟠 | Core + `retype case`; no hotkey |
-| Number to words / currency | 🟠 | Core + `retype number`; no hotkey |
+| Transliteration RU↔EN | 🟠 | Core + `translit` CLI on all shells; no hotkey |
+| Case inversion | 🟠 | Core + `case` CLI on all shells; no hotkey |
+| Number to words / currency | 🟠 | Core + `number` CLI on all shells; no hotkey |
 | Paste without formatting | ❌ | |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ❌ | |

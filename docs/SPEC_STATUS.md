@@ -91,9 +91,9 @@ Total: 120 requirements — ✅ 40 · 🟡 2 · 🟠 42 · ❌ 36.
 | Conversion modes | ✅ |  |
 | Key-position conversion | ✅ |  |
 | Case preservation | ✅ |  |
-| Transliteration | 🟠 | Core + `retype translit`; no hotkey or Windows/macOS CLI |
-| Case inversion | 🟠 | Core + `retype case`; no hotkey |
-| Number to words | 🟠 | Core + `retype number`; no hotkey |
+| Transliteration | 🟠 | Core + `translit` CLI on all shells; no hotkey |
+| Case inversion | 🟠 | Core + `case` CLI on all shells; no hotkey |
+| Number to words | 🟠 | Core + `number` CLI on all shells; no hotkey |
 | Manual conversion target | 🟠 |  |
 | Conversion is non-destructive on failure | ✅ |  |
 

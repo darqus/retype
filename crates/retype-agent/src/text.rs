@@ -63,6 +63,38 @@ pub fn number_to_words(text: &str) -> Result<String, String> {
     retype_core::text_tools::number_to_words(text).map_err(|error| error.to_string())
 }
 
+/// Run a text tool command (`translit`, `case`, or `number`) on raw
+/// command-line arguments (without the command itself).
+pub fn run_tool(command: &str, args: &[String]) -> Result<String, String> {
+    match command {
+        "translit" => {
+            let Some(from) = args.first() else {
+                return Err("translit needs a direction (ru or en) and text".into());
+            };
+            let text = args[1..].join(" ");
+            if text.is_empty() {
+                return Err("translit needs text".into());
+            }
+            transliterate(from, &text)
+        }
+        "case" => {
+            let text = args.join(" ");
+            if text.is_empty() {
+                return Err("case needs text".into());
+            }
+            Ok(invert_case(&text))
+        }
+        "number" => {
+            let text = args.join(" ");
+            if text.is_empty() {
+                return Err("number needs a value".into());
+            }
+            number_to_words(&text)
+        }
+        other => Err(format!("unknown text tool `{other}`")),
+    }
+}
+
 /// Parse text-command arguments and return the output line.
 pub fn run(convert: bool, args: &[String]) -> Result<String, String> {
     let Some(from) = args.first() else {
@@ -149,6 +181,22 @@ mod tests {
     fn keeps_correct_text() {
         assert!(detect("ru", "привет").unwrap().starts_with("keep"));
         assert!(detect("en", "hello").unwrap().starts_with("keep"));
+    }
+
+    #[test]
+    fn run_tool_dispatches() {
+        assert_eq!(
+            run_tool("translit", &["ru".into(), "Привет".into()]).unwrap(),
+            "Privet"
+        );
+        assert_eq!(run_tool("case", &["пРИВЕТ".into()]).unwrap(), "Привет");
+        assert_eq!(
+            run_tool("number", &["247-23".into()]).unwrap(),
+            "Двести сорок семь рублей 23 копейки"
+        );
+        assert!(run_tool("translit", &[]).is_err());
+        assert!(run_tool("case", &[]).is_err());
+        assert!(run_tool("nope", &[]).is_err());
     }
 
     #[test]

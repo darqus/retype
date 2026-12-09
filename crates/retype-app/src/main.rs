@@ -284,32 +284,7 @@ fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
 }
 
 fn run_tool_command(kind: &str, args: &[String]) -> ExitCode {
-    let result = match kind {
-        "translit" => {
-            let Some(from) = args.first() else {
-                eprintln!("retype: translit needs a direction (ru or en) and text");
-                return ExitCode::FAILURE;
-            };
-            let text = args[1..].join(" ");
-            retype_agent::text::transliterate(from, &text)
-        }
-        "case" => {
-            if args.is_empty() {
-                eprintln!("retype: case needs text");
-                return ExitCode::FAILURE;
-            }
-            Ok(retype_agent::text::invert_case(&args.join(" ")))
-        }
-        "number" => {
-            if args.is_empty() {
-                eprintln!("retype: number needs a value");
-                return ExitCode::FAILURE;
-            }
-            retype_agent::text::number_to_words(&args.join(" "))
-        }
-        _ => Err(format!("unknown tool `{kind}`")),
-    };
-    match result {
+    match retype_agent::text::run_tool(kind, args) {
         Ok(output) => {
             println!("{output}");
             ExitCode::SUCCESS

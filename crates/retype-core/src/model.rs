@@ -4,6 +4,7 @@
 //! word prefixes, forbidden character bigrams, and a word list. It is enough
 //! to tell `ghbdtn` from `привет` without shipping a large statistical model.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::fmt;
 use std::sync::OnceLock;
@@ -146,22 +147,31 @@ impl LanguageModel {
     }
 
     pub fn has_word(&self, word: &str) -> bool {
-        let word = word.to_lowercase();
-        self.words.binary_search(&word).is_ok()
+        self.has_word_lower(&word.to_lowercase())
     }
 
     pub fn has_prefix(&self, prefix: &str) -> bool {
-        let prefix = prefix.to_lowercase();
-        let index = self
-            .words
-            .partition_point(|word| word.as_str() < prefix.as_str());
-        self.words
-            .get(index)
-            .is_some_and(|word| word.starts_with(&prefix))
+        self.has_prefix_lower(&prefix.to_lowercase())
     }
 
     pub fn has_forbidden_prefix(&self, word: &str) -> bool {
-        let word = word.to_lowercase();
+        self.has_forbidden_prefix_lower(&word.to_lowercase())
+    }
+
+    fn has_word_lower(&self, word: &str) -> bool {
+        self.words
+            .binary_search_by(|entry| entry.as_str().cmp(word))
+            .is_ok()
+    }
+
+    fn has_prefix_lower(&self, prefix: &str) -> bool {
+        let index = self.words.partition_point(|word| word.as_str() < prefix);
+        self.words
+            .get(index)
+            .is_some_and(|word| word.starts_with(prefix))
+    }
+
+    fn has_forbidden_prefix_lower(&self, word: &str) -> bool {
         self.forbidden_prefixes
             .iter()
             .any(|prefix| word.starts_with(prefix))
@@ -173,11 +183,27 @@ impl LanguageModel {
         if word.is_empty() {
             return 0;
         }
-        let lower = word.to_lowercase();
-        let chars: Vec<char> = lower.chars().collect();
-        let mut score = 0i32;
+        let lower: Cow<'_, str> = if word.chars().any(char::is_uppercase) {
+            Cow::Owned(word.to_lowercase())
+        } else {
+            Cow::Borrowed(word)
+        };
 
-        if self.has_forbidden_prefix(&lower) {
+        // Tokens are short; keep them on the stack instead of allocating.
+        const MAX: usize = 64;
+        let mut storage = ['\0'; MAX];
+        let mut len = 0;
+        for c in lower.chars() {
+            if len == MAX {
+                break;
+            }
+            storage[len] = c;
+            len += 1;
+        }
+        let chars = &storage[..len];
+
+        let mut score = 0i32;
+        if self.has_forbidden_prefix_lower(&lower) {
             score -= 120;
         }
 
@@ -193,7 +219,7 @@ impl LanguageModel {
         // Penalize implausible vowel/consonant runs.
         let mut run = 0usize;
         let mut previous_vowel: Option<bool> = None;
-        for &c in &chars {
+        for &c in chars {
             if !c.is_alphabetic() {
                 continue;
             }
@@ -209,11 +235,11 @@ impl LanguageModel {
             }
         }
 
-        if self.has_word(&lower) {
+        if self.has_word_lower(&lower) {
             score += 120;
-        } else if self.has_prefix(&lower) {
+        } else if self.has_prefix_lower(&lower) {
             score += 30;
-        } else if chars.len() >= 4 {
+        } else if len >= 4 {
             score -= 5;
         }
 

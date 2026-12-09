@@ -95,7 +95,8 @@ impl Detector {
         if active == target || active >= self.models.len() || target >= self.models.len() {
             return Decision::None;
         }
-        if typed.chars().count() < self.config.min_token_len {
+        let typed_len = typed.chars().count();
+        if typed_len < self.config.min_token_len {
             return Decision::None;
         }
         if is_conservative(typed) || is_conservative(converted) {
@@ -118,9 +119,7 @@ impl Detector {
         }
 
         if !is_final {
-            if typed.chars().count() < self.config.early_min_len
-                || margin < self.config.early_margin
-            {
+            if typed_len < self.config.early_min_len || margin < self.config.early_margin {
                 return Decision::None;
             }
             let strong = self.models[active].has_forbidden_prefix(typed)
@@ -216,6 +215,16 @@ mod tests {
     #[test]
     fn keeps_correct_english() {
         assert_eq!(decide("hello", "en", "ru", true), Decision::None);
+    }
+
+    #[test]
+    fn switches_windows_example() {
+        assert_eq!(decide("Цштвщцы", "ru", "en", true), switch("en"));
+    }
+
+    #[test]
+    fn switches_short_good_example() {
+        assert_eq!(decide("пщщв", "ru", "en", true), switch("en"));
     }
 
     #[test]

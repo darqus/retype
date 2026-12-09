@@ -1125,12 +1125,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
 /// A replacement deletes text at the caret, so it must not run while the user
 /// is still typing: the backspaces would delete the newer characters.
 fn input_is_quiet(input: &mut WaylandInput) -> bool {
-    let mut pending = input.take_pending();
+    if input.pending_text_input() {
+        return false;
+    }
     thread::sleep(Duration::from_millis(12));
-    pending.extend(input.take_pending());
-    let busy = pending.iter().any(|raw| raw.value == 1);
-    input.push_back(pending);
-    !busy
+    !input.pending_text_input()
 }
 
 fn apply_switch_wayland(

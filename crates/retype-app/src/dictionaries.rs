@@ -128,6 +128,35 @@ mod tests {
     }
 
     #[test]
+    fn full_phrase_switches_every_token() {
+        let mut agent = retype_agent::Agent::new_with_detector(
+            retype_agent::ExclusionSet::default(),
+            detector(),
+        );
+        agent.set_active_layout("en");
+        let mut converted = Vec::new();
+        for c in "ghbdtn rfr ltkf&".chars() {
+            let key = match c {
+                ' ' => retype_platform::Key::Space,
+                _ => retype_platform::Key::Char(c),
+            };
+            if let retype_agent::AgentAction::Switch {
+                converted: text, ..
+            } = agent.on_key(retype_platform::KeyEvent {
+                key,
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: c == '&',
+                meta: false,
+            }) {
+                converted.push(text);
+            }
+        }
+        assert_eq!(converted, ["привет ", "как ", "дела?"]);
+    }
+
+    #[test]
     fn detector_has_both_languages() {
         let detector = detector();
         assert!(detector.lang_index("en").is_some());

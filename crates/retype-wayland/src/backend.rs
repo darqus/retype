@@ -38,9 +38,14 @@ const KEY_UP: u16 = 103;
 const KEY_DOWN: u16 = 108;
 const KEY_PAUSE: u16 = 119;
 const KEY_LEFTMETA: u16 = 125;
+const KEY_RIGHTMETA: u16 = 126;
 const KEY_LEFTALT: u16 = 56;
+const KEY_RIGHTALT: u16 = 100;
 const KEY_LEFTSHIFT: u16 = 42;
+const KEY_RIGHTSHIFT: u16 = 54;
 const KEY_LEFTCTRL: u16 = 29;
+const KEY_RIGHTCTRL: u16 = 97;
+const KEY_CAPSLOCK: u16 = 58;
 const KEY_K: u16 = 37;
 const KEY_V: u16 = 47;
 const KEY_INSERT: u16 = 110;
@@ -245,11 +250,37 @@ impl WaylandInput {
         events
     }
 
-    /// Put inspected events back in front of the queue.
+    /// Put inspected events back at the end of the queue, after anything that
+    /// was already waiting.
     pub fn push_back(&mut self, events: Vec<RawKey>) {
-        for raw in events.into_iter().rev() {
-            self.pending.push_front(raw);
+        for raw in events {
+            self.pending.push_back(raw);
         }
+    }
+
+    /// Whether a non-modifier key press is already queued.
+    ///
+    /// Modifier presses do not move the caret, so they must not block a
+    /// replacement. The events are left in the queue.
+    pub fn pending_text_input(&mut self) -> bool {
+        let events = self.take_pending();
+        let busy = events.iter().any(|raw| {
+            raw.value == 1
+                && !matches!(
+                    raw.keycode,
+                    KEY_LEFTSHIFT
+                        | KEY_RIGHTSHIFT
+                        | KEY_LEFTCTRL
+                        | KEY_RIGHTCTRL
+                        | KEY_LEFTALT
+                        | KEY_RIGHTALT
+                        | KEY_LEFTMETA
+                        | KEY_RIGHTMETA
+                        | KEY_CAPSLOCK
+                )
+        });
+        self.push_back(events);
+        busy
     }
 
     /// Put text into the clipboard and remember the previous contents.

@@ -175,7 +175,7 @@ impl Agent {
 
         let boundary = match &event.key {
             Key::Space | Key::Enter | Key::Tab => true,
-            Key::Char(c) => is_token_terminator(*c),
+            Key::Char(c) => is_token_terminator(*c) || c.is_whitespace(),
             Key::Backspace
             | Key::ArrowLeft
             | Key::ArrowRight

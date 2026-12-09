@@ -182,6 +182,84 @@ impl LanguageModel {
         self.has_word_lower(&word.to_lowercase())
     }
 
+    /// Whether a character belongs to this language's alphabet.
+    pub fn in_alphabet(&self, c: char) -> bool {
+        self.alphabet
+            .contains(&c.to_lowercase().next().unwrap_or(c))
+    }
+
+    /// Closest dictionary word at edit distance one, when the choice is
+    /// unambiguous.
+    ///
+    /// Same-length candidates (substitution or transposition) are preferred
+    /// over insertions/deletions, so `звукт` prefers `звуки` over `звук`.
+    pub fn nearest_word(&self, word: &str) -> Option<String> {
+        let chars: Vec<char> = word.to_lowercase().chars().collect();
+        if chars.len() < 3 {
+            return None;
+        }
+
+        let mut same_length = Vec::new();
+        let mut other = Vec::new();
+
+        for index in 0..chars.len() {
+            for &letter in &self.alphabet {
+                if letter == chars[index] {
+                    continue;
+                }
+                let mut candidate = chars.clone();
+                candidate[index] = letter;
+                let candidate: String = candidate.into_iter().collect();
+                if self.has_word_lower(&candidate) {
+                    same_length.push(candidate);
+                }
+            }
+        }
+        for index in 0..chars.len().saturating_sub(1) {
+            if chars[index] == chars[index + 1] {
+                continue;
+            }
+            let mut candidate = chars.clone();
+            candidate.swap(index, index + 1);
+            let candidate: String = candidate.into_iter().collect();
+            if self.has_word_lower(&candidate) {
+                same_length.push(candidate);
+            }
+        }
+        for index in 0..chars.len() {
+            let mut candidate = chars.clone();
+            candidate.remove(index);
+            let candidate: String = candidate.into_iter().collect();
+            if self.has_word_lower(&candidate) {
+                other.push(candidate);
+            }
+        }
+        for index in 0..=chars.len() {
+            for &letter in &self.alphabet {
+                let mut candidate = chars.clone();
+                candidate.insert(index, letter);
+                let candidate: String = candidate.into_iter().collect();
+                if self.has_word_lower(&candidate) {
+                    other.push(candidate);
+                }
+            }
+        }
+
+        same_length.sort_unstable();
+        same_length.dedup();
+        if same_length.len() == 1 {
+            return same_length.pop();
+        }
+        if same_length.is_empty() {
+            other.sort_unstable();
+            other.dedup();
+            if other.len() == 1 {
+                return other.pop();
+            }
+        }
+        None
+    }
+
     pub fn has_prefix(&self, prefix: &str) -> bool {
         self.has_prefix_lower(&prefix.to_lowercase())
     }
@@ -396,6 +474,28 @@ back
         model.extend_words(["qqzz".to_string()]);
         assert!(model.has_word("qqzz"));
         assert!(model.all_trigrams_plausible(&['q', 'q', 'z', 'z']));
+    }
+
+    #[test]
+    fn nearest_word_prefers_same_length() {
+        let mut model = russian_model().clone();
+        model.extend_words(["звуки".to_string(), "звук".to_string()]);
+        assert_eq!(model.nearest_word("звукт").as_deref(), Some("звуки"));
+    }
+
+    #[test]
+    fn nearest_word_is_none_when_ambiguous() {
+        let mut model = russian_model().clone();
+        model.extend_words(["звуки".to_string(), "звука".to_string(), "звук".to_string()]);
+        assert_eq!(model.nearest_word("звукт"), None);
+    }
+
+    #[test]
+    fn in_alphabet_checks_language_script() {
+        assert!(english_model().in_alphabet('A'));
+        assert!(!english_model().in_alphabet('п'));
+        assert!(russian_model().in_alphabet('П'));
+        assert!(!russian_model().in_alphabet('a'));
     }
 
     #[test]

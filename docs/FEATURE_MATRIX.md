@@ -42,7 +42,7 @@ Legend:
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ❌ | |
 | Autocorrect snippets | ❌ | Specified in `autocorrect`; not coded |
-| Typo corrections | ❌ | |
+| Typo corrections | 🟠 | Edit-distance correction in the engine and `autocorrect` config; tray toggle is part of the UI work |
 
 ## Data and history
 

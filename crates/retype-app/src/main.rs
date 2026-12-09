@@ -458,6 +458,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
         .with_auto_switch(config.auto_switch);
+    agent.set_autocorrect(config.autocorrect);
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
@@ -663,6 +664,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let context_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
         .with_auto_switch(config.auto_switch);
+    agent.set_autocorrect(config.autocorrect);
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {

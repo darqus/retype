@@ -43,6 +43,7 @@ pub struct Engine {
     buffer: TokenBuffer,
     active_layout: String,
     last_switch: Option<LastSwitch>,
+    autocorrect: bool,
 }
 
 impl Engine {
@@ -65,6 +66,7 @@ impl Engine {
             buffer: TokenBuffer::default(),
             active_layout,
             last_switch: None,
+            autocorrect: true,
         }
     }
 
@@ -89,6 +91,14 @@ impl Engine {
 
     pub fn active_layout(&self) -> &str {
         &self.active_layout
+    }
+
+    pub fn set_autocorrect(&mut self, enabled: bool) {
+        self.autocorrect = enabled;
+    }
+
+    pub fn autocorrect(&self) -> bool {
+        self.autocorrect
     }
 
     pub fn buffer_len(&self) -> usize {
@@ -191,20 +201,33 @@ impl Engine {
             return EngineAction::None;
         }
 
-        match self
-            .detector
-            .decide(&token.core, &converted, active_lang, target_lang, is_final)
-        {
-            Decision::Switch { .. } => {
-                let converted_raw = splice(&token.raw, &token.core, &converted);
-                self.commit(
-                    target_id,
-                    format!("{}{suffix}", token.raw),
-                    format!("{converted_raw}{suffix}"),
-                )
-            }
-            Decision::None => EngineAction::None,
+        let decision =
+            self.detector
+                .decide(&token.core, &converted, active_lang, target_lang, is_final);
+        if matches!(decision, Decision::Switch { .. }) {
+            let converted_raw = splice(&token.raw, &token.core, &converted);
+            return self.commit(
+                target_id,
+                format!("{}{suffix}", token.raw),
+                format!("{converted_raw}{suffix}"),
+            );
         }
+
+        if self.autocorrect {
+            if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
+                if corrected != token.core {
+                    let corrected_raw = splice(&token.raw, &token.core, &corrected);
+                    let target = self.active_layout.clone();
+                    return self.commit(
+                        target,
+                        format!("{}{suffix}", token.raw),
+                        format!("{corrected_raw}{suffix}"),
+                    );
+                }
+            }
+        }
+
+        EngineAction::None
     }
 
     fn force_switch(&mut self, token: &Token) -> EngineAction {
@@ -391,6 +414,28 @@ mod tests {
                 converted: "привет,".into(),
             }
         );
+    }
+
+    #[test]
+    fn autocorrects_a_typo_in_the_active_language() {
+        let detector = Detector::with_extra_words(std::iter::empty(), ["звуки".to_string()]);
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        assert_eq!(
+            type_text(&mut engine, "звукт "),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "звукт ".into(),
+                converted: "звуки ".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn autocorrect_can_be_disabled() {
+        let detector = Detector::with_extra_words(std::iter::empty(), ["звуки".to_string()]);
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        engine.set_autocorrect(false);
+        assert_eq!(type_text(&mut engine, "звукт "), EngineAction::None);
     }
 
     #[test]

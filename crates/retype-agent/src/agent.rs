@@ -105,6 +105,10 @@ impl Agent {
         self.engine.reset();
     }
 
+    pub fn set_autocorrect(&mut self, enabled: bool) {
+        self.engine.set_autocorrect(enabled);
+    }
+
     /// Process one normalized key event.
     pub fn on_key(&mut self, event: KeyEvent) -> AgentAction {
         if self.excluded || self.secure {

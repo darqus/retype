@@ -48,6 +48,10 @@
   clicking it cycles the layout.
 - A StatusNotifierItem tray is available with "Toggle auto-switch" and "Quit
   Retype".
+- Typo autocorrection and the `autocorrect` setting are implemented in the
+  engine and agent. The tray switch belongs to the parallel UI work.
+- Detection now supplements the bundled models with system Hunspell
+  dictionaries and uses trigram plausibility for inflected forms.
 - Secure input on Linux is detected best-effort through AT-SPI2 focus events:
   a focused password field sets a shared flag, and the executor refuses to
   touch text while it is set. X11 itself has no standard secure-input signal,

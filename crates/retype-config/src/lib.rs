@@ -21,6 +21,7 @@ pub struct Config {
     pub injection: InjectionMode,
     pub layout_switch: LayoutSwitchShortcut,
     pub sound: bool,
+    pub autocorrect: bool,
     pub exclusions: Vec<ExclusionEntry>,
 }
 
@@ -33,6 +34,7 @@ impl Default for Config {
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
+            autocorrect: true,
             exclusions: Vec::new(),
         }
     }
@@ -99,6 +101,7 @@ impl Config {
             "auto-switch" => self.auto_switch = parse_bool(line, value)?,
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
+            "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "paste-shortcut" => {
                 self.paste_shortcut = value
                     .parse()
@@ -136,6 +139,7 @@ impl Config {
             "auto-switch" => Some(self.auto_switch.to_string()),
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "sound" => Some(self.sound.to_string()),
+            "autocorrect" => Some(self.autocorrect.to_string()),
             "paste-shortcut" => Some(self.paste_shortcut.as_str().to_string()),
             "injection" => Some(self.injection.as_str().to_string()),
             "layout-switch" => Some(self.layout_switch.as_str().to_string()),
@@ -149,6 +153,7 @@ impl Config {
         out.push_str(&format!("auto-switch = {}\n", self.auto_switch));
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
+        out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
         out.push_str(&format!(
             "paste-shortcut = {}\n",
             self.paste_shortcut.as_str()
@@ -433,6 +438,12 @@ exclude-folder = /opt/games
     fn parses_sound_setting() {
         assert!(Config::default().sound);
         assert!(!Config::parse("sound = false\n").unwrap().sound);
+    }
+
+    #[test]
+    fn parses_autocorrect_setting() {
+        assert!(Config::default().autocorrect);
+        assert!(!Config::parse("autocorrect = false\n").unwrap().autocorrect);
     }
 
     #[test]

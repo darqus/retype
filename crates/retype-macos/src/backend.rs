@@ -117,6 +117,7 @@ unsafe extern "C" {
         value: *mut CFTypeRef,
     ) -> AXError;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
+    fn AXIsProcessTrusted() -> Boolean;
     static kAXFocusedApplicationAttribute: CFStringRef;
     static kAXFocusedWindowAttribute: CFStringRef;
     static kAXTitleAttribute: CFStringRef;
@@ -146,6 +147,9 @@ unsafe extern "C" {
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     fn CGEventGetIntegerValueField(event: CGEventRef, field: CGEventField) -> i64;
     fn CGEventGetFlags(event: CGEventRef) -> CGEventFlags;
+    fn CGPreflightListenEventAccess() -> bool;
+    fn CGRequestListenEventAccess() -> bool;
+    fn CGPreflightPostEventAccess() -> bool;
     fn CGEventKeyboardGetUnicodeString(
         event: CGEventRef,
         max_string_length: usize,
@@ -178,6 +182,27 @@ pub struct MacosPlatform;
 impl MacosPlatform {
     pub fn new() -> Self {
         Self
+    }
+
+    /// Whether the process may use Accessibility APIs (AX, event taps).
+    pub fn accessibility_trusted(&self) -> bool {
+        unsafe { AXIsProcessTrusted() != 0 }
+    }
+
+    /// Whether Input Monitoring permission is granted.
+    pub fn input_monitoring_granted(&self) -> bool {
+        unsafe { CGPreflightListenEventAccess() }
+    }
+
+    /// Ask the system for Input Monitoring permission. Returns the current
+    /// answer; the user may still need to change it in System Settings.
+    pub fn request_input_monitoring(&self) -> bool {
+        unsafe { CGRequestListenEventAccess() }
+    }
+
+    /// Whether the process may post synthetic events.
+    pub fn post_event_access(&self) -> bool {
+        unsafe { CGPreflightPostEventAccess() }
     }
 }
 
@@ -451,9 +476,10 @@ impl MacosKeyCapture {
         *SENDER
             .lock()
             .map_err(|_| PlatformError::new("macOS: capture state is poisoned"))? = Some(sender);
+        let (ready_tx, ready_rx) = mpsc::channel();
         thread::Builder::new()
             .name("retype-macos-tap".into())
-            .spawn(|| unsafe {
+            .spawn(move || unsafe {
                 let mask = (1u64 << K_CG_EVENT_KEY_DOWN) | (1u64 << K_CG_EVENT_KEY_UP);
                 let port = CGEventTapCreate(
                     K_CG_SESSION_EVENT_TAP,
@@ -464,6 +490,7 @@ impl MacosKeyCapture {
                     std::ptr::null_mut(),
                 );
                 if port.is_null() {
+                    let _ = ready_tx.send(false);
                     return;
                 }
                 TAP_PORT.store(port as usize, Ordering::Relaxed);
@@ -471,10 +498,21 @@ impl MacosKeyCapture {
                 let run_loop = CFRunLoopGetCurrent();
                 CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
                 CGEventTapEnable(port, true);
+                let _ = ready_tx.send(true);
                 CFRunLoopRun();
             })
             .map_err(|error| PlatformError::new(error.to_string()))?;
-        Ok(Self { receiver })
+        match ready_rx.recv() {
+            Ok(true) => Ok(Self { receiver }),
+            _ => {
+                if let Ok(mut sender) = SENDER.lock() {
+                    *sender = None;
+                }
+                Err(PlatformError::new(
+                    "macOS: cannot create the event tap; check Accessibility permission",
+                ))
+            }
+        }
     }
 
     /// Block until the next key event.

@@ -94,8 +94,8 @@
 ## M3 - macOS agent
 
 - [x] 3.1 Implement the event tap for capture and injection.
-- [ ] 3.2 Implement Accessibility permission checks and guidance.
-- [ ] 3.3 Implement Input Monitoring checks.
+- [x] 3.2 Implement Accessibility permission checks and guidance.
+- [x] 3.3 Implement Input Monitoring checks.
 - [x] 3.4 Implement layout get/set and focused-field inspection.
 - [x] 3.5 Implement secure-input detection.
 - [ ] 3.6 Implement the menu bar indicator, hotkeys, settings, and login item.
@@ -110,8 +110,14 @@
   `ReplacementExecutor` as Linux and Windows.
 - Verified with
   `cargo check -p retype-app-macos --target aarch64-apple-darwin`.
-- Not implemented: permission guidance, menu bar item, hotkeys, settings,
-  login item, and runtime testing on macOS.
+- Accessibility and Input Monitoring are checked with
+  `AXIsProcessTrusted`, `CGPreflightListenEventAccess`, and
+  `CGRequestListenEventAccess`; the shell prints guidance when they are
+  missing.
+- The event tap now fails fast when it cannot be created instead of leaving
+  the caller blocked forever.
+- Not implemented: menu bar item, hotkeys, settings UI, login item, and
+  runtime testing on macOS.
 
 ## M4 - Hardening
 

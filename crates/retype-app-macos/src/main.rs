@@ -21,6 +21,24 @@ mod app {
         let config = retype_config::Config::load(None).unwrap_or_default();
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
         let mut platform = MacosPlatform::new();
+        if !platform.accessibility_trusted() {
+            eprintln!("macOS: Accessibility permission is required to capture keys.");
+        }
+        if !platform.input_monitoring_granted() {
+            eprintln!("macOS: Input Monitoring permission is required to capture keys.");
+            let _ = platform.request_input_monitoring();
+        }
+        if !platform.accessibility_trusted() || !platform.input_monitoring_granted() {
+            eprintln!(
+                "Open System Settings → Privacy & Security, add `retype-mac` to \
+                 Accessibility and Input Monitoring, then restart."
+            );
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "missing macOS input permissions",
+            )
+            .into());
+        }
         let mut capture = MacosKeyCapture::start()?;
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
         if let Ok(active) = platform.active_layout() {

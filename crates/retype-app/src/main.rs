@@ -650,7 +650,6 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     target_language,
                     typed,
                     converted,
-                    layout_changed,
                 } = agent.on_hotkey(&id)
                 {
                     apply_switch(
@@ -660,7 +659,6 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         target_language,
                         typed,
                         converted,
-                        layout_changed,
                     );
                 }
                 auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
@@ -737,7 +735,6 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             target_language,
             typed,
             converted,
-            layout_changed,
         } = agent.on_key(event)
         {
             if !x11_input_is_quiet(&mut platform, &mut queued) {
@@ -754,7 +751,6 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 target_language,
                 typed,
                 converted,
-                layout_changed,
             );
             let _ = platform.update_indicator(agent.auto_switch());
             refresh_tray_layout(&layout_state, &platform);
@@ -1097,7 +1093,6 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             target_language,
             typed,
             converted,
-            layout_changed,
         } = action
         {
             if !input_is_quiet(&mut input) {
@@ -1114,7 +1109,6 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 target_language,
                 typed,
                 converted,
-                layout_changed,
             );
         }
     }
@@ -1139,7 +1133,6 @@ fn apply_switch_wayland(
     target_language: String,
     typed: String,
     converted: String,
-    layout_changed: bool,
 ) {
     let Some(target_layout) = group_for_language(input, &target_language) else {
         return;
@@ -1166,7 +1159,6 @@ fn apply_switch_wayland(
     if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
     }
-    let layout_before = input.active_layout().map(|layout| layout.id).ok();
     let request = ReplacementRequest {
         target_layout,
         typed,
@@ -1205,19 +1197,9 @@ fn apply_switch_wayland(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
-    let layout_after = input.active_layout().map(|layout| layout.id).ok();
-    // The engine's target may differ from the OS layout, but the backend can
-    // decline to switch (for example paste injection on Wayland, where the
-    // compositor owns the layout). Only signal a switch that really happened.
-    let layout_actually_changed = match (layout_before, layout_after) {
-        (Some(before), Some(after)) => before != after,
-        _ => true,
-    };
-    if outcome == ReplacementOutcome::Replaced && layout_changed && layout_actually_changed {
+    if outcome == ReplacementOutcome::Replaced {
         sound::play_switch();
-    } else if outcome == ReplacementOutcome::Replaced && layout_changed && debug_enabled() {
-        eprintln!("retype: layout did not change; switch sound suppressed");
-    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
+    } else if !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
 }
@@ -1229,7 +1211,6 @@ fn apply_switch(
     target_language: String,
     typed: String,
     converted: String,
-    layout_changed: bool,
 ) {
     if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
@@ -1238,7 +1219,6 @@ fn apply_switch(
         eprintln!("retype: no X11 layout for language `{target_language}`");
         return;
     };
-    let layout_before = platform.active_layout().map(|layout| layout.id).ok();
     let request = ReplacementRequest {
         target_layout,
         typed,
@@ -1255,16 +1235,9 @@ fn apply_switch(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
-    let layout_after = platform.active_layout().map(|layout| layout.id).ok();
-    let layout_actually_changed = match (layout_before, layout_after) {
-        (Some(before), Some(after)) => before != after,
-        _ => true,
-    };
-    if outcome == ReplacementOutcome::Replaced && layout_changed && layout_actually_changed {
+    if outcome == ReplacementOutcome::Replaced {
         sound::play_switch();
-    } else if outcome == ReplacementOutcome::Replaced && layout_changed && debug_enabled() {
-        eprintln!("retype: layout did not change; switch sound suppressed");
-    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
+    } else if !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     let injected = platform.take_injected();

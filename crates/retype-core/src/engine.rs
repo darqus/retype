@@ -19,10 +19,6 @@ pub enum EngineAction {
         target_layout: String,
         typed: String,
         converted: String,
-        /// True when the keyboard layout actually changes (layout switch,
-        /// forced conversion or undo). Autocorrect and snippet expansions
-        /// keep the current layout and set this to false.
-        layout_changed: bool,
     },
 }
 
@@ -196,13 +192,11 @@ impl Engine {
         let Some(last) = self.last_switch.take() else {
             return EngineAction::None;
         };
-        let layout_changed = last.from_layout != self.active_layout;
         self.active_layout = last.from_layout.clone();
         EngineAction::Switch {
             target_layout: last.from_layout,
             typed: last.converted,
             converted: last.typed,
-            layout_changed,
         }
     }
 
@@ -383,12 +377,10 @@ impl Engine {
     }
 
     fn commit(&mut self, target_layout: String, typed: String, converted: String) -> EngineAction {
-        let layout_changed = target_layout != self.active_layout;
         let action = EngineAction::Switch {
             target_layout: target_layout.clone(),
             typed: typed.clone(),
             converted: converted.clone(),
-            layout_changed,
         };
         self.last_switch = Some(LastSwitch {
             from_layout: self.active_layout.clone(),
@@ -451,7 +443,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
-                layout_changed: true,
             }
         );
         assert_eq!(engine.active_layout(), "ru");
@@ -467,7 +458,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ltkf".into(),
                 converted: "дела".into(),
-                layout_changed: true,
             }
         );
         assert_eq!(engine.active_layout(), "ru");
@@ -484,7 +474,6 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "привет".into(),
                 converted: "ghbdtn".into(),
-                layout_changed: true,
             }
         );
     }
@@ -508,7 +497,6 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "дела".into(),
                 converted: "ltkf".into(),
-                layout_changed: true,
             }
         );
     }
@@ -526,7 +514,6 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "ghbdtn ".into(),
                 converted: "здравствуйте ".into(),
-                layout_changed: false,
             }
         );
     }
@@ -541,7 +528,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ПРивет ".into(),
                 converted: "Привет ".into(),
-                layout_changed: false,
             }
         );
     }
@@ -556,7 +542,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "пРИВЕТ ".into(),
                 converted: "Привет ".into(),
-                layout_changed: false,
             }
         );
     }
@@ -579,7 +564,6 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "привет ".into(),
                 converted: "ghbdtn ".into(),
-                layout_changed: true,
             }
         );
         assert_eq!(engine.active_layout(), "en");
@@ -624,7 +608,6 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "внж ".into(),
                 converted: "dy; ".into(),
-                layout_changed: true,
             }
         );
     }
@@ -645,7 +628,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn,".into(),
                 converted: "привет,".into(),
-                layout_changed: true,
             }
         );
     }
@@ -660,7 +642,6 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "дд ".into(),
                 converted: "добрый день ".into(),
-                layout_changed: false,
             }
         );
     }
@@ -675,7 +656,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "звукт ".into(),
                 converted: "звуки ".into(),
-                layout_changed: false,
             }
         );
     }
@@ -700,7 +680,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ltkf&".into(),
                 converted: "дела?".into(),
-                layout_changed: true,
             }
         );
 
@@ -714,7 +693,6 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn,".into(),
                 converted: "привет,".into(),
-                layout_changed: true,
             }
         );
     }

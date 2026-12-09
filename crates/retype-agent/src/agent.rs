@@ -50,9 +50,6 @@ pub enum AgentAction {
         target_language: String,
         typed: String,
         converted: String,
-        /// True when the keyboard layout actually changes. Autocorrect and
-        /// snippet expansions keep the layout and set this to false.
-        layout_changed: bool,
     },
 }
 
@@ -226,12 +223,10 @@ impl Agent {
                 target_layout,
                 typed,
                 converted,
-                layout_changed,
             } => AgentAction::Switch {
                 target_language: target_layout,
                 typed,
                 converted,
-                layout_changed,
             },
         }
     }
@@ -283,12 +278,10 @@ fn agent_action(action: EngineAction) -> AgentAction {
             target_layout,
             typed,
             converted,
-            layout_changed,
         } => AgentAction::Switch {
             target_language: target_layout,
             typed,
             converted,
-            layout_changed,
         },
     }
 }
@@ -336,7 +329,6 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
-                layout_changed: true,
             }
         );
         assert_eq!(agent.active_layout(), "ru");
@@ -352,7 +344,6 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn&".into(),
                 converted: "привет?".into(),
-                layout_changed: true,
             }
         );
     }
@@ -367,7 +358,6 @@ mod tests {
                 target_language: "en".into(),
                 typed: "руддщ&".into(),
                 converted: "hello&".into(),
-                layout_changed: true,
             }
         );
     }
@@ -400,7 +390,6 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
-                layout_changed: true,
             }
         );
     }
@@ -454,7 +443,6 @@ mod tests {
                 target_language: "en".into(),
                 typed: "привет ".into(),
                 converted: "ghbdtn ".into(),
-                layout_changed: true,
             }
         );
     }
@@ -470,7 +458,6 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ltkf".into(),
                 converted: "дела".into(),
-                layout_changed: true,
             }
         );
     }
@@ -498,7 +485,6 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
-                layout_changed: true,
             }
         );
     }

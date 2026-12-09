@@ -90,6 +90,11 @@
 - `retype-app-windows` wires `WindowsKeyCapture` + `WindowsPlatform` +
   `Agent` + `ReplacementExecutor`, and is compile-checked with
   `cargo check -p retype-app-windows --target x86_64-pc-windows-gnu`.
+- Global hotkeys are registered with `RegisterHotKey` on the hook thread and
+  delivered as `InputEvent::Hotkey`: `Ctrl+Alt+Win+K` toggles auto-switch,
+  `Ctrl+Alt+Win+Z` undoes the last switch.
+- Settings are shared through `retype-config`. Tray and autostart on Windows
+  are still missing.
 
 ## M3 - macOS agent
 

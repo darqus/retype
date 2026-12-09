@@ -15,13 +15,27 @@ mod app {
     use retype_platform::{
         AppContextProvider, InputEvent, Key, KeyCapture, LayoutController, SecureInputProvider,
     };
-    use retype_windows::{WindowsKeyCapture, WindowsPlatform};
+    use retype_windows::{
+        WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_WIN,
+    };
 
     pub fn run() -> Result<(), Box<dyn Error>> {
         let config = retype_config::Config::load(None).unwrap_or_default();
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
         let mut platform = WindowsPlatform::new();
-        let mut capture = WindowsKeyCapture::start()?;
+        let hotkeys = vec![
+            (
+                "toggle-auto-switch".to_string(),
+                HOTKEY_MOD_CTRL | HOTKEY_MOD_ALT | HOTKEY_MOD_WIN,
+                'K' as u32,
+            ),
+            (
+                "undo-conversion".to_string(),
+                HOTKEY_MOD_CTRL | HOTKEY_MOD_ALT | HOTKEY_MOD_WIN,
+                'Z' as u32,
+            ),
+        ];
+        let mut capture = WindowsKeyCapture::start_with_hotkeys(hotkeys)?;
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
@@ -33,7 +47,18 @@ mod app {
         loop {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
-                InputEvent::Hotkey(_) | InputEvent::IndicatorClicked => continue,
+                InputEvent::Hotkey(id) => {
+                    if let AgentAction::Switch {
+                        target_language,
+                        typed,
+                        converted,
+                    } = agent.on_hotkey(&id)
+                    {
+                        apply(&mut platform, &target_language, &typed, &converted)?;
+                    }
+                    continue;
+                }
+                InputEvent::IndicatorClicked => continue,
             };
 
             if last_context.elapsed() >= Duration::from_millis(250) {

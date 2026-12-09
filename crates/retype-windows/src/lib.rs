@@ -12,4 +12,6 @@ mod capture;
 #[cfg(windows)]
 pub use backend::WindowsPlatform;
 #[cfg(windows)]
-pub use capture::WindowsKeyCapture;
+pub use capture::{
+    WindowsKeyCapture, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,
+};

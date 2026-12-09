@@ -4,6 +4,7 @@
 //! the owning [`WindowsKeyCapture`] through a channel. Injected events are
 //! ignored using the `LLKHF_INJECTED` flag.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
@@ -13,16 +14,26 @@ use retype_platform::{InputEvent, Key, KeyCapture, KeyEvent, Modifier, PlatformE
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, GetKeyboardState, ToUnicodeEx, VK_BACK, VK_CONTROL, VK_DOWN, VK_ESCAPE,
-    VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    GetKeyboardLayout, GetKeyboardState, RegisterHotKey, ToUnicodeEx, UnregisterHotKey, VK_BACK,
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN,
+    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
     SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL,
-    WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
-static SENDER: Mutex<Option<Sender<KeyEvent>>> = Mutex::new(None);
+/// Windows modifier flag for a hotkey.
+pub const HOTKEY_MOD_CTRL: u32 = 0x0002;
+/// Windows modifier flag for a hotkey.
+pub const HOTKEY_MOD_ALT: u32 = 0x0001;
+/// Windows modifier flag for a hotkey.
+pub const HOTKEY_MOD_SHIFT: u32 = 0x0004;
+/// Windows modifier flag for a hotkey.
+pub const HOTKEY_MOD_WIN: u32 = 0x0008;
+
+static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
 static MODIFIERS: AtomicU8 = AtomicU8::new(0);
 const SHIFT: u8 = 1;
 const CTRL: u8 = 2;
@@ -31,7 +42,7 @@ const META: u8 = 8;
 
 /// A running low-level keyboard hook.
 pub struct WindowsKeyCapture {
-    receiver: Receiver<KeyEvent>,
+    receiver: Receiver<InputEvent>,
     thread_id: u32,
     join: Option<JoinHandle<()>>,
 }
@@ -39,6 +50,14 @@ pub struct WindowsKeyCapture {
 impl WindowsKeyCapture {
     /// Install the hook and start the message-pump thread.
     pub fn start() -> Result<Self> {
+        Self::start_with_hotkeys(Vec::new())
+    }
+
+    /// Install the hook and register global hotkeys.
+    ///
+    /// Each entry is `(id, modifier flags, virtual key)`. The `id` is returned
+    /// as [`InputEvent::Hotkey`] when the chord is pressed.
+    pub fn start_with_hotkeys(hotkeys: Vec<(String, u32, u32)>) -> Result<Self> {
         let (sender, receiver) = mpsc::channel();
         *SENDER
             .lock()
@@ -55,11 +74,35 @@ impl WindowsKeyCapture {
                     let _ = ready_tx.send(None);
                     return;
                 }
+
+                let mut hotkey_names = HashMap::new();
+                for (index, (name, modifiers, key)) in hotkeys.iter().enumerate() {
+                    let id = index as i32 + 1;
+                    if RegisterHotKey(std::ptr::null_mut(), id, *modifiers, *key) != 0 {
+                        hotkey_names.insert(id, name.clone());
+                    }
+                }
+
                 let _ = ready_tx.send(Some(thread_id));
 
                 let mut message: MSG = std::mem::zeroed();
-                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {}
+                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                    if message.message != WM_HOTKEY {
+                        continue;
+                    }
+                    let Some(name) = hotkey_names.get(&(message.wParam as i32)) else {
+                        continue;
+                    };
+                    if let Ok(sender) = SENDER.lock() {
+                        if let Some(sender) = sender.as_ref() {
+                            let _ = sender.send(InputEvent::Hotkey(name.clone()));
+                        }
+                    }
+                }
 
+                for id in hotkey_names.keys() {
+                    UnregisterHotKey(std::ptr::null_mut(), *id);
+                }
                 UnhookWindowsHookEx(hook);
             })
             .map_err(|error| PlatformError::new(error.to_string()))?;
@@ -76,15 +119,15 @@ impl WindowsKeyCapture {
         }
     }
 
-    /// Block until the next key event.
-    pub fn next_event(&self) -> Result<KeyEvent> {
+    /// Block until the next input event.
+    pub fn next_event(&self) -> Result<InputEvent> {
         self.receiver
             .recv()
             .map_err(|_| PlatformError::new("the keyboard hook stopped"))
     }
 
     /// Take a queued event without blocking.
-    pub fn try_next_event(&self) -> Option<KeyEvent> {
+    pub fn try_next_event(&self) -> Option<InputEvent> {
         self.receiver.try_recv().ok()
     }
 
@@ -104,7 +147,7 @@ impl WindowsKeyCapture {
 
 impl KeyCapture for WindowsKeyCapture {
     fn next_input(&mut self) -> Result<InputEvent> {
-        self.next_event().map(InputEvent::Key)
+        self.next_event()
     }
 }
 
@@ -127,7 +170,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 let event = make_event(vk, info.scanCode, pressed);
                 if let Ok(sender) = SENDER.lock() {
                     if let Some(sender) = sender.as_ref() {
-                        let _ = sender.send(event);
+                        let _ = sender.send(InputEvent::Key(event));
                     }
                 }
             }

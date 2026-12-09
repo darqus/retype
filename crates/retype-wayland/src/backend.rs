@@ -374,8 +374,15 @@ impl WaylandInput {
             self.paste_shortcut,
             PasteShortcut::CtrlShiftV | PasteShortcut::ShiftInsert
         ) {
+            // Let the app consume the paste before moving the caret.
+            thread::sleep(Duration::from_millis(60));
             self.tap(KeyCode(KEY_RIGHT))?;
         }
+
+        // The clipboard is shared: the target reads it while handling the
+        // paste. Do not return (and let the next replacement stage new text)
+        // until it has had time to consume it.
+        thread::sleep(Duration::from_millis(80));
 
         self.pending_text = None;
         let staged = text.to_string();

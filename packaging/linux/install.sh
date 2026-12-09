@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Install or remove Retype for the current user on Linux.
+set -euo pipefail
+
+ACTION="${1:-install}"
+BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+
+install_files() {
+    local binary
+    if [ -n "${RETYPE_BINARY:-}" ]; then
+        binary="$RETYPE_BINARY"
+    else
+        cargo build --release -p retype-app --manifest-path "$ROOT/Cargo.toml"
+        binary="$ROOT/target/release/retype"
+    fi
+
+    install -Dm755 "$binary" "$BIN_DIR/retype"
+    install -Dm644 "$ROOT/packaging/linux/retype.desktop" \
+        "$DATA_DIR/applications/retype.desktop"
+    install -Dm644 "$ROOT/packaging/linux/retype.svg" \
+        "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
+
+    case ":$PATH:" in
+        *":$BIN_DIR:"*)
+            echo "PATH already contains $BIN_DIR"
+            ;;
+        *)
+            local rc
+            case "${SHELL:-}" in
+                */zsh) rc="$HOME/.zshrc" ;;
+                */bash) rc="$HOME/.bashrc" ;;
+                *) rc="$HOME/.profile" ;;
+            esac
+            if ! grep -q "# Retype PATH" "$rc" 2>/dev/null; then
+                {
+                    echo ""
+                    echo "# Retype PATH"
+                    echo "case \":\$PATH:\" in"
+                    echo "  *\":$BIN_DIR:\"*) ;;"
+                    echo "  *) export PATH=\"$BIN_DIR:\$PATH\" ;;"
+                    echo "esac"
+                } >>"$rc"
+                echo "Added $BIN_DIR to PATH in $rc"
+            fi
+            echo "Open a new shell or run: source $rc"
+            ;;
+    esac
+
+    echo "Installed: $BIN_DIR/retype"
+    echo "Next: retype --diagnose"
+    echo "For Wayland input access: retype input-access request"
+}
+
+uninstall_files() {
+    rm -f "$BIN_DIR/retype"
+    rm -f "$DATA_DIR/applications/retype.desktop"
+    rm -f "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
+    echo "Removed the binary, desktop entry, and icon."
+    echo "Kept configuration and input-access rules."
+    echo "To revoke input access: retype input-access revoke --yes"
+    echo "To remove configuration: rm -rf \"${XDG_CONFIG_HOME:-$HOME/.config}/retype\""
+}
+
+case "$ACTION" in
+    install) install_files ;;
+    uninstall | remove) uninstall_files ;;
+    *)
+        echo "usage: $0 [install|uninstall]" >&2
+        exit 2
+        ;;
+esac

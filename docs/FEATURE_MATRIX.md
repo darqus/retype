@@ -17,7 +17,7 @@ Legend:
 | --- | --- | --- |
 | Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries only |
 | Early switch before the word ends | ❌ | `Detector` supports it; the daemon always waits for a boundary |
-| Manual conversion of the last word | ❌ | CLI `convert` exists; no global hotkey |
+| Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends |
 | Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check |
 | Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |
 | Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |

@@ -82,6 +82,12 @@ mod app {
                 HOTKEY_MOD_CTRL | HOTKEY_MOD_ALT | HOTKEY_MOD_WIN,
                 'Z' as u32,
             ),
+            (
+                // Pause/Break with no modifiers, like Punto Switcher.
+                "convert-last-word".to_string(),
+                0,
+                0x13,
+            ),
         ];
         let mut capture = WindowsKeyCapture::start_with_hotkeys(hotkeys)?;
         if let Err(error) = retype_windows::start_tray() {

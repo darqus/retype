@@ -605,6 +605,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     if let Err(error) = platform.register_pause_hotkey("convert-selection", true) {
         eprintln!("retype: hotkey `convert-selection` is unavailable: {error}");
     }
+    if let Err(error) = platform.register_pause_hotkey("convert-last-word", false) {
+        eprintln!("retype: hotkey `convert-last-word` is unavailable: {error}");
+    }
     if let Err(error) = platform.show_indicator(agent.auto_switch()) {
         eprintln!("retype: indicator unavailable: {error}");
     }
@@ -1030,31 +1033,35 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             continue;
         }
 
+        let mut action = AgentAction::None;
         if event.key == Key::Pause {
             if event.shift {
                 // Wait for Shift to be released so the paste chord is clean.
                 input.wait_modifiers_released()?;
                 convert_selected_text_wayland(&mut input, &secure, &context_exclusions, &config);
                 refresh_tray_layout(&layout_state, &input);
+            } else {
+                action = agent.on_hotkey("convert-last-word");
             }
-            continue;
-        }
+        } else {
+            let shared = auto_switch_state.load(Ordering::Relaxed);
+            if shared != agent.auto_switch() {
+                agent.set_auto_switch(shared);
+            }
 
-        let shared = auto_switch_state.load(Ordering::Relaxed);
-        if shared != agent.auto_switch() {
-            agent.set_auto_switch(shared);
-        }
-
-        if needs_layout_sync(&event.key) {
-            if let Ok(active) = input.active_layout() {
-                if let Some(language) = active.language {
-                    if debug_enabled() {
-                        eprintln!("retype: layout synced to {language:?}");
+            if needs_layout_sync(&event.key) {
+                if let Ok(active) = input.active_layout() {
+                    if let Some(language) = active.language {
+                        if debug_enabled() {
+                            eprintln!("retype: layout synced to {language:?}");
+                        }
+                        agent.set_active_layout(&language);
                     }
-                    agent.set_active_layout(&language);
                 }
+                refresh_tray_layout(&layout_state, &input);
             }
-            refresh_tray_layout(&layout_state, &input);
+
+            action = agent.on_key(event);
         }
 
         if let AgentAction::Switch {
@@ -1062,56 +1069,75 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             typed,
             converted,
             layout_changed,
-        } = agent.on_key(event)
+        } = action
         {
-            let Some(target_layout) = group_for_language(&input, &target_language) else {
-                continue;
-            };
-            // Terminals do not paste with Ctrl+V.
-            let paste_shortcut = if secure.is_terminal() {
-                PasteShortcut::CtrlShiftV
-            } else {
-                config.paste_shortcut
-            };
-            input.set_paste_shortcut(paste_shortcut);
-            input.set_layout_switch(config.layout_switch);
-            input.set_injection_mode(config.injection);
-            if debug_enabled() {
-                eprintln!(
-                    "retype: switch decision: {} -> {} chars, layout {target_layout:?} \
-                     (injection: {}, paste: {})",
-                    typed.chars().count(),
-                    converted.chars().count(),
-                    config.injection.as_str(),
-                    paste_shortcut.as_str()
-                );
-            }
-            if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
-                eprintln!("retype: typed={typed:?} converted={converted:?}");
-            }
-            let request = ReplacementRequest {
-                target_layout,
+            apply_switch_wayland(
+                &mut input,
+                &secure,
+                &config,
+                target_language,
                 typed,
                 converted,
-            };
-            let outcome = {
-                let mut target = SecuredTarget {
-                    inner: &mut input,
-                    secure: &secure,
-                };
-                let mut executor =
-                    ReplacementExecutor::new(&mut target, ReplacementConfig::default());
-                executor.execute(&request)
-            };
-            if debug_enabled() {
-                eprintln!("retype: outcome: {outcome:?}");
-            }
-            if outcome == ReplacementOutcome::Replaced && layout_changed {
-                sound::play_switch();
-            } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
-                eprintln!("retype: replacement not applied: {outcome:?}");
-            }
+                layout_changed,
+            );
         }
+    }
+}
+
+fn apply_switch_wayland(
+    input: &mut WaylandInput,
+    secure: &secure_input::SharedSecureInput,
+    config: &Config,
+    target_language: String,
+    typed: String,
+    converted: String,
+    layout_changed: bool,
+) {
+    let Some(target_layout) = group_for_language(input, &target_language) else {
+        return;
+    };
+    // Terminals do not paste with Ctrl+V.
+    let paste_shortcut = if secure.is_terminal() {
+        PasteShortcut::CtrlShiftV
+    } else {
+        config.paste_shortcut
+    };
+    input.set_paste_shortcut(paste_shortcut);
+    input.set_layout_switch(config.layout_switch);
+    input.set_injection_mode(config.injection);
+    if debug_enabled() {
+        eprintln!(
+            "retype: switch decision: {} -> {} chars, layout {target_layout:?} \
+             (injection: {}, paste: {})",
+            typed.chars().count(),
+            converted.chars().count(),
+            config.injection.as_str(),
+            paste_shortcut.as_str()
+        );
+    }
+    if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+        eprintln!("retype: typed={typed:?} converted={converted:?}");
+    }
+    let request = ReplacementRequest {
+        target_layout,
+        typed,
+        converted,
+    };
+    let outcome = {
+        let mut target = SecuredTarget {
+            inner: &mut *input,
+            secure,
+        };
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        executor.execute(&request)
+    };
+    if debug_enabled() {
+        eprintln!("retype: outcome: {outcome:?}");
+    }
+    if outcome == ReplacementOutcome::Replaced && layout_changed {
+        sound::play_switch();
+    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
+        eprintln!("retype: replacement not applied: {outcome:?}");
     }
 }
 

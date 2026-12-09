@@ -161,6 +161,36 @@ impl Engine {
         self.last_switch = None;
     }
 
+    /// Force-convert the word currently being typed to the other layout.
+    ///
+    /// This is the manual conversion hotkey: it does not run detection, and
+    /// it works before the word is finished.
+    pub fn convert_last(&mut self) -> EngineAction {
+        let Some(token) = self.buffer.current() else {
+            return EngineAction::None;
+        };
+        if !token.is_usable() || !token.core.chars().all(char::is_alphabetic) {
+            return EngineAction::None;
+        }
+        let Some(target) = self.pair.other(&self.active_layout) else {
+            return EngineAction::None;
+        };
+        let target_id = target.id.clone();
+        let Some(converted) =
+            self.pair
+                .convert_from(&token.core, &self.active_layout, ConversionMode::Text)
+        else {
+            return EngineAction::None;
+        };
+        if converted == token.core {
+            return EngineAction::None;
+        }
+        let active_id = self.active_layout.clone();
+        let converted_raw =
+            self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id);
+        self.commit(target_id, token.raw, converted_raw)
+    }
+
     /// Undo the last automatic switch, if it is still the last action.
     pub fn undo(&mut self) -> EngineAction {
         let Some(last) = self.last_switch.take() else {
@@ -390,6 +420,62 @@ mod tests {
             }
         );
         assert_eq!(engine.active_layout(), "ru");
+    }
+
+    #[test]
+    fn manual_conversion_works_before_the_word_ends() {
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ltkf");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ltkf".into(),
+                converted: "дела".into(),
+                layout_changed: true,
+            }
+        );
+        assert_eq!(engine.active_layout(), "ru");
+    }
+
+    #[test]
+    fn manual_conversion_goes_back_to_the_previous_layout() {
+        let mut engine = Engine::default_ru_en();
+        assert!(engine.set_active_layout("ru"));
+        type_text(&mut engine, "привет");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "привет".into(),
+                converted: "ghbdtn".into(),
+                layout_changed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn manual_conversion_needs_a_pending_word() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(engine.convert_last(), EngineAction::None);
+        type_text(&mut engine, "ltkf ");
+        assert_eq!(engine.convert_last(), EngineAction::None);
+    }
+
+    #[test]
+    fn manual_conversion_can_be_undone() {
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ltkf");
+        engine.convert_last();
+        assert_eq!(
+            engine.undo(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "дела".into(),
+                converted: "ltkf".into(),
+                layout_changed: true,
+            }
+        );
     }
 
     #[test]

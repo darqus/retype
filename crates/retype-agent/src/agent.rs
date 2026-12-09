@@ -257,22 +257,31 @@ impl Agent {
                 self.toggle_auto_switch();
                 AgentAction::None
             }
-            "undo-conversion" => match self.engine.undo() {
-                EngineAction::None => AgentAction::None,
-                EngineAction::Switch {
-                    target_layout,
-                    typed,
-                    converted,
-                    layout_changed,
-                } => AgentAction::Switch {
-                    target_language: target_layout,
-                    typed,
-                    converted,
-                    layout_changed,
-                },
-            },
+            "convert-last-word" => {
+                self.apply_script_layout();
+                agent_action(self.engine.convert_last())
+            }
+            "undo-conversion" => agent_action(self.engine.undo()),
             _ => AgentAction::None,
         }
+    }
+}
+
+/// Map an engine action onto the agent surface.
+fn agent_action(action: EngineAction) -> AgentAction {
+    match action {
+        EngineAction::None => AgentAction::None,
+        EngineAction::Switch {
+            target_layout,
+            typed,
+            converted,
+            layout_changed,
+        } => AgentAction::Switch {
+            target_language: target_layout,
+            typed,
+            converted,
+            layout_changed,
+        },
     }
 }
 
@@ -440,6 +449,28 @@ mod tests {
                 layout_changed: true,
             }
         );
+    }
+
+    #[test]
+    fn convert_hotkey_uses_the_typed_script_over_a_stale_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("ru");
+        typed(&mut agent, "ltkf");
+        assert_eq!(
+            agent.on_hotkey("convert-last-word"),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ltkf".into(),
+                converted: "дела".into(),
+                layout_changed: true,
+            }
+        );
+    }
+
+    #[test]
+    fn convert_hotkey_without_a_word_does_nothing() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(agent.on_hotkey("convert-last-word"), AgentAction::None);
     }
 
     #[test]

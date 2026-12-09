@@ -70,6 +70,10 @@
   and best-effort XWayland foreground context. It requires
   `retype input-access request` and a re-login. It cannot be runtime-tested
   here because the current user has no device access.
+- Manual last-word conversion is available as a global hotkey: `Pause`/`Break`
+  on Linux (X11 and the privileged Wayland backend) and Windows, and
+  `Ctrl+Alt+Cmd+P` on macOS. It force-converts the word being typed, before it
+  ends, and participates in undo.
 - M1 is complete for the Linux/X11 MVP. Remaining platform work is M2
   (Windows) and M3 (macOS).
 - Wayland detection is implemented; the full degraded-mode UI is not.

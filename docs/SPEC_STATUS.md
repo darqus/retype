@@ -63,7 +63,7 @@ Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
-| Default binding table | 🟠 | Toggle, undo, and selection conversion only. |
+| Default binding table | 🟠 | Toggle, undo, last-word conversion, and selection conversion |
 | Hotkey customization | ❌ |  |
 | Short-press layout switching | ❌ |  |
 | Supplementary directional switching | ❌ |  |
@@ -94,7 +94,7 @@ Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 | Transliteration | 🟠 | Core + `translit` CLI on all shells; no hotkey |
 | Case inversion | 🟠 | Core + `case` CLI on all shells; no hotkey |
 | Number to words | 🟠 | Core + `number` CLI on all shells; no hotkey |
-| Manual conversion target | 🟠 | CLI on all shells; selection hotkeys on Linux/X11 (layout, translit, case, number) |
+| Manual conversion target | 🟠 | CLI on all shells; last-word hotkey on Linux (Pause), Windows (Pause), and macOS (`Ctrl+Alt+Cmd+P`); selection hotkeys on Linux/X11 (layout, translit, case, number) |
 | Conversion is non-destructive on failure | ✅ |  |
 
 ## performance-reliability

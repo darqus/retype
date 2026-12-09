@@ -133,6 +133,23 @@ impl TokenBuffer {
         })
     }
 
+    /// The token currently being typed, without consuming it.
+    pub fn current(&self) -> Option<Token> {
+        if self.raw.is_empty() {
+            return None;
+        }
+        let core = self
+            .raw
+            .trim_matches(|c: char| !c.is_alphanumeric())
+            .to_string();
+        Some(Token {
+            raw: self.raw.clone(),
+            core,
+            overflowed: self.overflowed,
+            terminator: None,
+        })
+    }
+
     /// Drop the token without producing it.
     pub fn reset(&mut self) {
         self.raw.clear();
@@ -169,6 +186,19 @@ mod tests {
             }
         }
         last
+    }
+
+    #[test]
+    fn current_token_can_be_read_without_consuming_it() {
+        let mut buffer = TokenBuffer::default();
+        feed(&mut buffer, "ltkf");
+        let token = buffer.current().unwrap();
+        assert_eq!(token.raw, "ltkf");
+        assert_eq!(token.core, "ltkf");
+        assert_eq!(token.terminator, None);
+        assert!(!buffer.is_empty());
+        assert!(buffer.push(' ').is_some());
+        assert!(buffer.current().is_none());
     }
 
     #[test]

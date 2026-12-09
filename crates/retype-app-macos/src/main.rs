@@ -83,7 +83,11 @@ mod app {
             .into());
         }
         let mut capture = MacosKeyCapture::start()?;
-        for (id, keycode) in [("toggle-auto-switch", 0x28), ("undo-conversion", 0x06)] {
+        for (id, keycode) in [
+            ("toggle-auto-switch", 0x28),
+            ("undo-conversion", 0x06),
+            ("convert-last-word", 0x23),
+        ] {
             if let Err(error) = capture.register_hotkey(id, keycode, true, true, false, true) {
                 eprintln!("retype: hotkey `{id}` is unavailable: {error}");
             }

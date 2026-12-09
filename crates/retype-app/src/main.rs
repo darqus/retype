@@ -17,7 +17,7 @@ use retype_agent::{
 };
 use retype_core::prelude::*;
 use retype_linux::session::SessionInfo;
-use retype_linux::X11Platform;
+use retype_linux::{X11Event, X11Platform};
 use retype_platform::{AppContextProvider, Key, LayoutController};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -170,7 +170,7 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
 fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let config = Config::load(config_path)?;
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
-    let auto_switch = config.auto_switch;
+    let mut auto_switch = config.auto_switch;
 
     let session = SessionInfo::detect();
     eprintln!("retype {VERSION}: {}", session.summary());
@@ -183,6 +183,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
 
     let mut platform = X11Platform::connect()?;
     platform.select_raw_keys()?;
+    for (id, key) in [("toggle-auto-switch", 'k'), ("undo-conversion", 'z')] {
+        if let Err(error) = platform.register_hotkey_chord(id, key, true, true, false, true) {
+            eprintln!("retype: hotkey `{id}` is unavailable: {error}");
+        }
+    }
 
     let mut engine = Engine::default_ru_en();
     if let Some(language) = language_for_group(&platform, platform.active_group()?) {
@@ -198,7 +203,19 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     );
 
     loop {
-        let raw = platform.wait_raw_key()?;
+        let raw = match platform.next_event()? {
+            X11Event::Key(raw) => raw,
+            X11Event::Hotkey(id) => {
+                handle_hotkey(
+                    &mut platform,
+                    &mut engine,
+                    &mut guard,
+                    &mut auto_switch,
+                    &id,
+                );
+                continue;
+            }
+        };
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {
             last_context_check = Instant::now();
@@ -228,7 +245,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             continue;
         }
         if event.ctrl || event.alt || event.meta {
-            engine.reset();
+            // The reserved Ctrl+Alt+Super chords are hotkeys; their raw
+            // events must not invalidate the undo state.
+            if !(event.ctrl && event.alt && event.meta) {
+                engine.reset();
+            }
             continue;
         }
         if !auto_switch {
@@ -269,6 +290,36 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         {
             apply_switch(&mut platform, &mut guard, target_layout, typed, converted);
         }
+    }
+}
+
+fn handle_hotkey(
+    platform: &mut X11Platform,
+    engine: &mut Engine,
+    guard: &mut SyntheticGuard,
+    auto_switch: &mut bool,
+    id: &str,
+) {
+    match id {
+        "toggle-auto-switch" => {
+            *auto_switch = !*auto_switch;
+            engine.reset();
+            eprintln!(
+                "retype: auto-switch {}",
+                if *auto_switch { "on" } else { "off" }
+            );
+        }
+        "undo-conversion" => {
+            if let EngineAction::Switch {
+                target_layout,
+                typed,
+                converted,
+            } = engine.undo()
+            {
+                apply_switch(platform, guard, target_layout, typed, converted);
+            }
+        }
+        _ => {}
     }
 }
 

@@ -19,9 +19,9 @@
 - [x] 1.2 Implement X11 key capture and injection.
 - [x] 1.3 Implement XKB layout get/set.
 - [x] 1.4 Implement the replacement transaction and injected-event guard.
-- [ ] 1.5 Implement foreground-app identity and exclusions.
+- [x] 1.5 Implement foreground-app identity and exclusions.
 - [ ] 1.6 Implement secure-input and password-field checks.
-- [ ] 1.7 Implement global hotkeys.
+- [x] 1.7 Implement global hotkeys.
 - [ ] 1.8 Implement the tray indicator and menu.
 - [ ] 1.9 Implement settings persistence and autostart.
 - [ ] 1.10 Detect Wayland and run in documented degraded mode.
@@ -34,8 +34,12 @@
 - Replacement includes the triggering space so the caret does not delete it.
   Enter and Tab boundaries do not trigger a switch because they can have side
   effects.
-- Foreground application identity and exclusion matching are implemented as
-  libraries; the daemon does not consult exclusions yet.
+- Foreground application identity, exclusion matching, and daemon wiring are
+  implemented. Exclusions are read from `config.conf`.
+- Global hotkeys are grabbed on X11: `Ctrl+Alt+Super+K` toggles automatic
+  switching and `Ctrl+Alt+Super+Z` undoes the last switch.
+- Configuration is persisted in `$XDG_CONFIG_HOME/retype/config.conf`
+  (or `~/.config/retype/config.conf`); autostart is not implemented yet.
 - Wayland detection is implemented; the full degraded-mode UI is not.
 - Live X11 tests are ignored by default and run with
   `cargo test -p retype-linux -- --ignored`.

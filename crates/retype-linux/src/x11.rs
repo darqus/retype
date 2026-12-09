@@ -4,7 +4,7 @@
 //! foreground application context, and raw key capture. Tray and global
 //! hotkey registration are separate milestones.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 
@@ -49,6 +49,13 @@ pub struct RawKey {
     pub pressed: bool,
 }
 
+/// An event from the X11 input loop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum X11Event {
+    Key(RawKey),
+    Hotkey(String),
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct ModifierState {
     shift: bool,
@@ -62,6 +69,7 @@ struct ModifierState {
 struct X11Keymap {
     slot_keycodes: Vec<Option<Keycode>>,
     keycode_to_slot: HashMap<Keycode, usize>,
+    keysym_keycodes: HashMap<Keysym, Keycode>,
     modifiers: HashMap<Keycode, Modifier>,
     special: HashMap<Keycode, Key>,
     shift: Keycode,
@@ -84,10 +92,15 @@ impl X11Keymap {
             let offset = (keycode - min) as usize * per + level;
             reply.keysyms.get(offset).copied()
         };
-        let find = |target: Keysym| -> Option<Keycode> {
-            (min..=max)
-                .find(|&keycode| (0..per).any(|level| keysym_at(keycode, level) == Some(target)))
-        };
+        let mut keysym_keycodes = HashMap::new();
+        for keycode in min..=max {
+            for level in 0..per {
+                if let Some(keysym) = keysym_at(keycode, level) {
+                    keysym_keycodes.entry(keysym).or_insert(keycode);
+                }
+            }
+        }
+        let find = |target: Keysym| -> Option<Keycode> { keysym_keycodes.get(&target).copied() };
 
         let en = english_layout();
         let mut slot_keycodes = vec![None; en.keys.len()];
@@ -144,11 +157,16 @@ impl X11Keymap {
         Ok(Self {
             slot_keycodes,
             keycode_to_slot,
+            keysym_keycodes,
             modifiers,
             special,
             shift,
             backspace,
         })
+    }
+
+    fn keycode_for_keysym(&self, keysym: Keysym) -> Option<Keycode> {
+        self.keysym_keycodes.get(&keysym).copied()
     }
 
     fn lookup(&self, layout: &Layout, c: char) -> Option<(Keycode, bool)> {
@@ -198,6 +216,8 @@ pub struct X11Platform {
     modifiers: ModifierState,
     atoms: Atoms,
     injected: Vec<RawKey>,
+    hotkeys: HashMap<(Keycode, u16), String>,
+    active_hotkeys: HashSet<(Keycode, u16)>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -252,6 +272,8 @@ impl X11Platform {
             modifiers: ModifierState::default(),
             atoms,
             injected: Vec::new(),
+            hotkeys: HashMap::new(),
+            active_hotkeys: HashSet::new(),
         })
     }
 
@@ -321,10 +343,131 @@ impl X11Platform {
         Ok(())
     }
 
+    /// Grab a global hotkey. `modifiers` is an X11 modifier mask.
+    ///
+    /// The combination is also grabbed with NumLock and CapsLock variants.
+    pub fn register_hotkey(
+        &mut self,
+        id: impl Into<String>,
+        keysym: Keysym,
+        modifiers: xproto::ModMask,
+    ) -> Result<()> {
+        let id = id.into();
+        let keycode = self.keymap.keycode_for_keysym(keysym).ok_or_else(|| {
+            PlatformError::new(format!("X11: no keycode for keysym 0x{keysym:x}"))
+        })?;
+        let base = u16::from(modifiers);
+        let lock = u16::from(xproto::ModMask::LOCK);
+        let num = u16::from(xproto::ModMask::M2);
+        for mask in [base, base | num, base | lock, base | num | lock] {
+            let mask = xproto::ModMask::from(mask);
+            self.conn
+                .grab_key(
+                    false,
+                    self.root,
+                    mask,
+                    keycode,
+                    xproto::GrabMode::ASYNC,
+                    xproto::GrabMode::ASYNC,
+                )
+                .map_err(xerr)?
+                .check()
+                .map_err(xerr)?;
+            self.hotkeys.insert((keycode, u16::from(mask)), id.clone());
+        }
+        self.conn.flush().map_err(xerr)?;
+        Ok(())
+    }
+
+    /// Grab a hotkey described by a printable key and modifier flags.
+    pub fn register_hotkey_chord(
+        &mut self,
+        id: impl Into<String>,
+        key: char,
+        ctrl: bool,
+        alt: bool,
+        shift: bool,
+        meta: bool,
+    ) -> Result<()> {
+        let mut modifiers = xproto::ModMask::from(0u8);
+        if ctrl {
+            modifiers |= xproto::ModMask::CONTROL;
+        }
+        if alt {
+            modifiers |= xproto::ModMask::M1;
+        }
+        if shift {
+            modifiers |= xproto::ModMask::SHIFT;
+        }
+        if meta {
+            modifiers |= xproto::ModMask::M4;
+        }
+        self.register_hotkey(id, key.to_ascii_lowercase() as Keysym, modifiers)
+    }
+
+    /// Release every grabbed hotkey.
+    pub fn unregister_all_hotkeys(&mut self) -> Result<()> {
+        let grabs: Vec<_> = self.hotkeys.keys().copied().collect();
+        for (keycode, mask) in grabs {
+            self.conn
+                .ungrab_key(keycode, self.root, xproto::ModMask::from(mask))
+                .map_err(xerr)?
+                .check()
+                .map_err(xerr)?;
+        }
+        self.hotkeys.clear();
+        self.active_hotkeys.clear();
+        self.conn.flush().map_err(xerr)?;
+        Ok(())
+    }
+
+    /// Block until the next input event that Retype cares about.
+    pub fn next_event(&mut self) -> Result<X11Event> {
+        loop {
+            let event = self.conn.wait_for_event().map_err(xerr)?;
+            if let Some(event) = self.handle_event(&event) {
+                return Ok(event);
+            }
+        }
+    }
+
+    /// Pop the next input event if one is queued.
+    pub fn poll_event(&mut self) -> Result<Option<X11Event>> {
+        while let Some(event) = self.conn.poll_for_event().map_err(xerr)? {
+            if let Some(event) = self.handle_event(&event) {
+                return Ok(Some(event));
+            }
+        }
+        Ok(None)
+    }
+
+    fn handle_event(&mut self, event: &Event) -> Option<X11Event> {
+        if let Some(raw) = raw_key(event) {
+            return Some(X11Event::Key(raw));
+        }
+        match event {
+            Event::KeyPress(event) => {
+                let key = (event.detail, normalize_modifiers(event.state));
+                let id = self.hotkeys.get(&key)?.clone();
+                if self.active_hotkeys.insert(key) {
+                    Some(X11Event::Hotkey(id))
+                } else {
+                    None
+                }
+            }
+            Event::KeyRelease(event) => {
+                self.active_hotkeys
+                    .remove(&(event.detail, normalize_modifiers(event.state)));
+                None
+            }
+            _ => None,
+        }
+    }
+
     /// Pop one raw key event if one is queued.
     pub fn poll_raw_key(&self) -> Result<Option<RawKey>> {
         while let Some(event) = self.conn.poll_for_event().map_err(xerr)? {
-            if let Some(raw) = raw_key(event) {
+            if let Some(raw) = raw_key(&event) {
                 return Ok(Some(raw));
             }
         }
@@ -335,7 +478,7 @@ impl X11Platform {
     pub fn wait_raw_key(&self) -> Result<RawKey> {
         loop {
             let event = self.conn.wait_for_event().map_err(xerr)?;
-            if let Some(raw) = raw_key(event) {
+            if let Some(raw) = raw_key(&event) {
                 return Ok(raw);
             }
         }
@@ -510,7 +653,7 @@ impl SecureInputProvider for X11Platform {
     }
 }
 
-fn raw_key(event: Event) -> Option<RawKey> {
+fn raw_key(event: &Event) -> Option<RawKey> {
     match event {
         Event::XinputRawKeyPress(event) => Some(RawKey {
             keycode: event.detail as Keycode,
@@ -522,6 +665,10 @@ fn raw_key(event: Event) -> Option<RawKey> {
         }),
         _ => None,
     }
+}
+
+fn normalize_modifiers(mask: xproto::KeyButMask) -> u16 {
+    u16::from(mask) & !(u16::from(xproto::KeyButMask::LOCK) | u16::from(xproto::KeyButMask::MOD2))
 }
 
 fn read_group(conn: &RustConnection) -> Result<usize> {

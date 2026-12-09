@@ -89,6 +89,9 @@ Build `retype-mac`, then:
 - `retype input-access status` explains whether input devices and uinput are
   accessible. `retype input-access request` asks for them through polkit; this
   is keylogger-level access and must be an explicit user choice.
+- `retype input-access revoke` removes the rule. The standalone equivalent is
+  `packaging/linux/retype-input-access.sh install|uninstall|status`, which also
+  supports `--dry-run`.
 
 ## Reporting
 

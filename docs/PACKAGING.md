@@ -17,6 +17,13 @@ install -Dm644 packaging/linux/retype.svg \
 The desktop entry launches the agent. Autostart is managed separately by
 `retype --autostart-enable`.
 
+For Wayland input access, ship
+`packaging/linux/99-retype-input.rules` or the helper script
+`packaging/linux/retype-input-access.sh`. The user must run it explicitly;
+it installs a udev rule granting keylogger-level access to the seat user.
+`retype-input-access.sh uninstall` (or `retype input-access revoke`) removes
+the rule again.
+
 ## Windows
 
 Build on Windows:

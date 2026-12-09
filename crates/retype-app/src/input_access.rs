@@ -174,21 +174,38 @@ pub fn request() -> Result<(), AccessError> {
     let temporary = std::env::temp_dir().join("99-retype-input.rules");
     fs::write(&temporary, RULE).map_err(|error| AccessError::new(error.to_string()))?;
     let script = install_script(&temporary, Path::new(RULE_PATH));
+    let result = run_pkexec(&script);
+    let _ = fs::remove_file(&temporary);
+    result
+}
+
+/// Remove the udev rule through a polkit prompt.
+pub fn revoke() -> Result<(), AccessError> {
+    run_pkexec(&revoke_script(Path::new(RULE_PATH)))
+}
+
+fn run_pkexec(script: &str) -> Result<(), AccessError> {
     let status = Command::new("pkexec")
-        .args(["sh", "-c", &script])
+        .args(["sh", "-c", script])
         .status()
         .map_err(|error| {
             AccessError::new(format!(
-                "cannot run pkexec: {error}. Install the rule manually:\n{script}"
+                "cannot run pkexec: {error}. Run this as root:\n{script}"
             ))
         })?;
-    let _ = fs::remove_file(&temporary);
     if !status.success() {
         return Err(AccessError::new(format!(
             "privilege request failed ({status})"
         )));
     }
     Ok(())
+}
+
+fn revoke_script(target: &Path) -> String {
+    format!(
+        "rm -f {} && udevadm control --reload-rules && udevadm trigger",
+        shell_quote(target)
+    )
 }
 
 fn install_script(source: &Path, target: &Path) -> String {
@@ -230,6 +247,14 @@ mod tests {
     #[test]
     fn shell_quote_escapes_single_quotes() {
         assert_eq!(shell_quote(Path::new("a'b")), "'a'\\''b'");
+    }
+
+    #[test]
+    fn revoke_script_removes_the_rule_and_reloads() {
+        let script = revoke_script(Path::new(RULE_PATH));
+        assert!(script.contains("rm -f '/etc/udev/rules.d/99-retype-input.rules'"));
+        assert!(script.contains("udevadm control --reload-rules"));
+        assert!(script.contains("udevadm trigger"));
     }
 
     #[test]

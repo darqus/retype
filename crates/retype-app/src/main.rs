@@ -185,7 +185,9 @@ USAGE:
     retype input-access status
     retype input-access rules
     retype input-access request [--yes]
-                                  inspect or request Wayland input access
+    retype input-access revoke [--yes]
+                                  inspect, request, or revoke Wayland input
+                                  access
     retype --version              print the version
     retype --help                 print this help
 
@@ -299,23 +301,15 @@ fn run_input_access_command(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("request") => {
-            let confirmed = args.iter().any(|arg| arg == "--yes" || arg == "yes");
-            if !confirmed {
-                println!(
-                    "This will install {} and grant your user access to keyboard \
-                     input and /dev/uinput.\nThis is equivalent to keylogger-level access. \
-                     Remove the file to revoke.\nContinue? [y/N]",
-                    input_access::RULE_PATH
-                );
-                let mut answer = String::new();
-                if std::io::stdin().read_line(&mut answer).is_err() {
-                    eprintln!("retype: cannot read the confirmation");
-                    return ExitCode::FAILURE;
-                }
-                if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
-                    println!("cancelled");
-                    return ExitCode::SUCCESS;
-                }
+            let prompt = format!(
+                "This will install {} and grant your user access to keyboard \
+                 input and /dev/uinput.\nThis is equivalent to keylogger-level access. \
+                 Use `retype input-access revoke` to remove it.",
+                input_access::RULE_PATH
+            );
+            if !confirm(args, &prompt) {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
             }
             match input_access::request() {
                 Ok(()) => {
@@ -329,11 +323,42 @@ fn run_input_access_command(args: &[String]) -> ExitCode {
                 }
             }
         }
+        Some("revoke") => {
+            if !confirm(
+                args,
+                "This will remove the Retype udev rule and revoke input access.",
+            ) {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
+            }
+            match input_access::revoke() {
+                Ok(()) => {
+                    println!("removed: {}", input_access::RULE_PATH);
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(other) => {
             eprintln!("retype: unknown input-access command `{other}`");
             ExitCode::FAILURE
         }
     }
+}
+
+fn confirm(args: &[String], prompt: &str) -> bool {
+    if args.iter().any(|arg| arg == "--yes" || arg == "yes") {
+        return true;
+    }
+    println!("{prompt}\nContinue? [y/N]");
+    let mut answer = String::new();
+    if std::io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
 }
 
 fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {

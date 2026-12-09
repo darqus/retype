@@ -44,6 +44,7 @@ comparing.
 | [`openspec/changes/add-retype-mvp/design.md`](openspec/changes/add-retype-mvp/design.md) | Architecture and platform plan |
 | [`openspec/changes/add-retype-mvp/tasks.md`](openspec/changes/add-retype-mvp/tasks.md) | Milestones M0-M4 |
 | [`docs/TESTING.md`](docs/TESTING.md) | Automated and manual test matrix for Windows/macOS |
+| [`docs/PACKAGING.md`](docs/PACKAGING.md) | Package and install on Linux, Windows, and macOS |
 | [`openspec/changes/add-retype-desktop-switcher/`](openspec/changes/add-retype-desktop-switcher/) | Detailed backlog reference (not active scope) |
 
 ## Principles

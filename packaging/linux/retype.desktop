@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Retype
+GenericName=Keyboard Layout Switcher
+Comment=Fixes words typed in the wrong keyboard layout
+Exec=retype
+Icon=retype
+Terminal=false
+Categories=Utility;
+Keywords=keyboard;layout;switcher;typing;
+StartupNotify=false

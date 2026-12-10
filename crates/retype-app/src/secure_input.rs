@@ -7,13 +7,13 @@
 //! remain in effect.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use atspi::connection::AccessibilityConnection;
 use atspi::events::focus::FocusEvents;
 use atspi::events::Event;
 use atspi::proxy::accessible::ObjectRefExt;
-use atspi::Role;
+use atspi::{ObjectRef, Role};
 use futures_lite::StreamExt;
 use retype_platform::{Result, SecureInputProvider};
 
@@ -22,6 +22,7 @@ use retype_platform::{Result, SecureInputProvider};
 pub struct SharedSecureInput {
     secure: Arc<AtomicBool>,
     terminal: Arc<AtomicBool>,
+    focused: Arc<Mutex<Option<ObjectRef>>>,
 }
 
 impl SharedSecureInput {
@@ -29,6 +30,7 @@ impl SharedSecureInput {
         Self {
             secure: Arc::new(AtomicBool::new(false)),
             terminal: Arc::new(AtomicBool::new(false)),
+            focused: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -39,6 +41,12 @@ impl SharedSecureInput {
     /// True when the focused accessible object is a terminal.
     pub fn is_terminal(&self) -> bool {
         self.terminal.load(Ordering::Relaxed)
+    }
+
+    /// The focused accessible object, if one has been seen.
+    /// Shared slot updated by the focus monitor.
+    pub fn focused_slot(&self) -> Arc<Mutex<Option<ObjectRef>>> {
+        Arc::clone(&self.focused)
     }
 }
 
@@ -59,10 +67,11 @@ pub fn start_monitor() -> SharedSecureInput {
     let shared = SharedSecureInput::new();
     let flag = Arc::clone(&shared.secure);
     let terminal = Arc::clone(&shared.terminal);
+    let focused = Arc::clone(&shared.focused);
     let spawned = std::thread::Builder::new()
         .name("retype-atspi".into())
         .spawn(move || {
-            if let Err(error) = futures_lite::future::block_on(monitor(flag, terminal)) {
+            if let Err(error) = futures_lite::future::block_on(monitor(flag, terminal, focused)) {
                 eprintln!("retype: secure-input monitor unavailable: {error}");
             }
         });
@@ -75,6 +84,7 @@ pub fn start_monitor() -> SharedSecureInput {
 async fn monitor(
     flag: Arc<AtomicBool>,
     terminal: Arc<AtomicBool>,
+    focused: Arc<Mutex<Option<ObjectRef>>>,
 ) -> std::result::Result<(), String> {
     let connection = AccessibilityConnection::new()
         .await
@@ -89,6 +99,9 @@ async fn monitor(
         let Ok(Event::Focus(FocusEvents::Focus(focus))) = event else {
             continue;
         };
+        if let Ok(mut slot) = focused.lock() {
+            *slot = Some(focus.item.clone());
+        }
         let Ok(proxy) = focus
             .item
             .as_accessible_proxy(connection.connection())

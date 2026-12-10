@@ -4,6 +4,7 @@
 //! `retype-agent`, and suppress the agent's own injected events.
 
 mod dictionaries;
+mod field_text;
 mod input_access;
 mod secure_input;
 mod secure_text;
@@ -1055,6 +1056,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     input.set_injection_mode(config.injection);
     input.set_layout_switch(config.layout_switch);
     let secure = secure_input::start_monitor();
+    let field_text = field_text::FieldText::start(secure.focused_slot());
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);
@@ -1107,7 +1109,14 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             match input.next_key_timeout(REPLACEMENT_IDLE)? {
                 Some(event) => event,
                 None => {
-                    flush_deferred(&mut input, &secure, &config, &capture_pause, &mut deferred);
+                    flush_deferred(
+                        &mut input,
+                        &secure,
+                        &config,
+                        &capture_pause,
+                        field_text.as_ref(),
+                        &mut deferred,
+                    );
                     continue;
                 }
             }
@@ -1284,6 +1293,7 @@ fn flush_deferred(
     secure: &secure_input::SharedSecureInput,
     config: &Config,
     capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
     deferred: &mut Option<Deferred>,
 ) {
     let Some(pending) = deferred.take() else {
@@ -1309,9 +1319,12 @@ fn flush_deferred(
         secure,
         config,
         capture_pause,
-        pending.target_language,
-        pending.raw,
-        pending.converted,
+        PendingSwitch {
+            field_text,
+            target_language: pending.target_language,
+            typed: pending.raw,
+            converted: pending.converted,
+        },
     );
 }
 
@@ -1346,18 +1359,52 @@ fn feed_diary(
     false
 }
 
+/// One replacement to inject.
+struct PendingSwitch<'a> {
+    field_text: Option<&'a field_text::FieldText>,
+    target_language: String,
+    typed: String,
+    converted: String,
+}
+
 fn apply_switch_wayland(
     input: &mut WaylandInput,
     secure: &secure_input::SharedSecureInput,
     config: &Config,
     capture_pause: &AtomicU64,
-    target_language: String,
-    typed: String,
-    converted: String,
+    switch: PendingSwitch<'_>,
 ) {
+    let PendingSwitch {
+        field_text,
+        target_language,
+        typed,
+        converted,
+    } = switch;
     let Some(target_layout) = group_for_language(input, &target_language) else {
         return;
     };
+
+    // Check what is really before the caret when the field exposes its text.
+    // The terminator may not have reached the application yet.
+    let typed =
+        match field_text.and_then(|field| field.around_caret(160, Duration::from_millis(200))) {
+            Some(snapshot) => match field_text::effective_typed(&typed, &snapshot.before_caret) {
+                Some(effective) if effective.len() < typed.len() => {
+                    if debug_enabled() {
+                        eprintln!("retype: field has {effective:?} instead of {typed:?}");
+                    }
+                    effective.to_string()
+                }
+                Some(_) => typed,
+                None => {
+                    if debug_enabled() {
+                        eprintln!("retype: field does not end with {typed:?}; not trimming");
+                    }
+                    typed
+                }
+            },
+            None => typed,
+        };
     // Terminals do not paste with Ctrl+V.
     let paste_shortcut = if secure.is_terminal() {
         PasteShortcut::CtrlShiftV

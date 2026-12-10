@@ -1,0 +1,147 @@
+//! Best-effort access to the focused editable text through AT-SPI.
+//!
+//! A replacement deletes text at the caret, so knowing what is actually
+//! before the caret turns blind backspaces into a checked operation. The text
+//! is queried on a dedicated thread with its own accessibility connection.
+
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use atspi::connection::AccessibilityConnection;
+use atspi::proxy::accessible::ObjectRefExt;
+use atspi::proxy::text::TextProxy;
+use atspi::ObjectRef;
+
+/// Text around the caret in the focused object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    /// Text from a bounded offset up to the caret.
+    pub before_caret: String,
+    pub caret: i32,
+    pub count: i32,
+}
+
+enum Request {
+    Around {
+        max: usize,
+        reply: Sender<Option<Snapshot>>,
+    },
+}
+
+/// Handle to the text-query thread.
+pub struct FieldText {
+    requests: Sender<Request>,
+}
+
+impl FieldText {
+    /// Start the query thread. `focused` is updated by the AT-SPI monitor.
+    pub fn start(focused: Arc<Mutex<Option<ObjectRef>>>) -> Option<Self> {
+        let (requests, receiver) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("retype-field-text".into())
+            .spawn(move || {
+                let Ok(connection) = futures_lite::future::block_on(AccessibilityConnection::new())
+                else {
+                    return;
+                };
+                while let Ok(Request::Around { max, reply }) = receiver.recv() {
+                    let object = focused.lock().ok().and_then(|slot| slot.clone());
+                    let snapshot = match object {
+                        Some(object) => {
+                            futures_lite::future::block_on(read(&connection, &object, max))
+                        }
+                        None => None,
+                    };
+                    let _ = reply.send(snapshot);
+                }
+            })
+            .ok()?;
+        Some(Self { requests })
+    }
+
+    /// Read the text before the caret, waiting at most `timeout`.
+    pub fn around_caret(&self, max: usize, timeout: Duration) -> Option<Snapshot> {
+        let (reply, response) = mpsc::channel();
+        self.requests.send(Request::Around { max, reply }).ok()?;
+        response.recv_timeout(timeout).ok().flatten()
+    }
+}
+
+async fn read(
+    connection: &AccessibilityConnection,
+    object: &ObjectRef,
+    max: usize,
+) -> Option<Snapshot> {
+    let conn = connection.connection();
+    let mut current = object.clone();
+    for _ in 0..6 {
+        let built = match TextProxy::builder(conn)
+            .destination(current.name.clone())
+            .ok()
+            .and_then(|builder| builder.path(current.path.clone()).ok())
+        {
+            Some(builder) => builder.build().await.ok(),
+            None => None,
+        };
+        if let Some(proxy) = built {
+            if let (Ok(count), Ok(caret)) =
+                (proxy.character_count().await, proxy.caret_offset().await)
+            {
+                let start = (caret - max as i32).max(0);
+                if let Ok(before_caret) = proxy.get_text(start, caret).await {
+                    return Some(Snapshot {
+                        before_caret,
+                        caret,
+                        count,
+                    });
+                }
+            }
+        }
+        let parent = match current.as_accessible_proxy(conn).await {
+            Ok(accessible) => accessible.parent().await.ok(),
+            Err(_) => None,
+        };
+        match parent {
+            Some(parent) if parent.path != current.path => current = parent,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The part of `typed` that is really in the field before the caret.
+///
+/// Only a full match, or a full match without the trailing terminator (the
+/// space may not have reached the application yet), is accepted. A partial
+/// match would mean the field drifted and trimming would corrupt it.
+pub fn effective_typed<'a>(typed: &'a str, field: &str) -> Option<&'a str> {
+    if !typed.is_empty() && field.ends_with(typed) {
+        return Some(typed);
+    }
+    let trimmed = typed.trim_end();
+    if trimmed.len() != typed.len() && !trimmed.is_empty() && field.ends_with(trimmed) {
+        return Some(trimmed);
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn effective_typed_requires_a_real_tail() {
+        assert_eq!(effective_typed("ghbdtn ", "xx ghbdtn "), Some("ghbdtn "));
+        assert_eq!(effective_typed("ghbdtn ", "xx ghbdtn"), Some("ghbdtn"));
+        assert_eq!(effective_typed("ghbdtn ", "xx hbdtn "), None);
+        assert_eq!(effective_typed("ghbdtn ", "команда"), None);
+        assert_eq!(effective_typed("ghbdtn ", ""), None);
+    }
+
+    #[test]
+    fn effective_typed_keeps_short_tokens() {
+        assert_eq!(effective_typed("я ", "я "), Some("я "));
+        assert_eq!(effective_typed("я ", "я"), Some("я"));
+    }
+}

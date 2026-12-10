@@ -45,6 +45,9 @@ pub struct Engine {
     active_layout: String,
     last_switch: Option<LastSwitch>,
     autocorrect: bool,
+    /// Decide before a word ends when its prefix is hopeless, like Punto.
+    /// Only safe where the platform can switch the layout immediately.
+    early_switch: bool,
     snippets: SnippetSet,
 }
 
@@ -69,6 +72,7 @@ impl Engine {
             active_layout,
             last_switch: None,
             autocorrect: true,
+            early_switch: false,
             snippets: SnippetSet::default(),
         }
     }
@@ -102,6 +106,14 @@ impl Engine {
 
     pub fn autocorrect(&self) -> bool {
         self.autocorrect
+    }
+
+    pub fn set_early_switch(&mut self, enabled: bool) {
+        self.early_switch = enabled;
+    }
+
+    pub fn early_switch(&self) -> bool {
+        self.early_switch
     }
 
     pub fn set_snippets(&mut self, snippets: SnippetSet) {
@@ -141,6 +153,14 @@ impl Engine {
         self.last_switch = None;
         match self.buffer.push(c) {
             Some(token) => self.evaluate(token, true),
+            // Like Punto, decide before the word ends when the prefix is
+            // impossible in the active language and clearly a word after
+            // conversion. Rules, snippets and autocorrect still wait for the
+            // whole token.
+            None if self.early_switch => match self.buffer.current() {
+                Some(token) => self.evaluate(token, false),
+                None => EngineAction::None,
+            },
             None => EngineAction::None,
         }
     }
@@ -212,15 +232,20 @@ impl Engine {
             None => "",
         };
 
-        match self.rules.decide(&token.raw) {
-            Some(RuleAction::DoNotConvert) => return EngineAction::None,
-            Some(RuleAction::Convert) => return self.force_switch(&token),
-            None => {}
+        if is_final {
+            match self.rules.decide(&token.raw) {
+                Some(RuleAction::DoNotConvert) => return EngineAction::None,
+                Some(RuleAction::Convert) => return self.force_switch(&token),
+                None => {}
+            }
         }
 
         let active_id = self.active_layout.clone();
 
-        if let Some(expansion) = self.snippet_expansion(&token.core, &active_id) {
+        if let Some(expansion) = is_final
+            .then(|| self.snippet_expansion(&token.core, &active_id))
+            .flatten()
+        {
             let replacement_raw = self.raw_with_surroundings(
                 &token.raw,
                 &token.core,
@@ -293,7 +318,7 @@ impl Engine {
             );
         }
 
-        if self.autocorrect {
+        if is_final && self.autocorrect {
             if let Some(fixed) = crate::caps::fix_capitalization(&token.core) {
                 let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
                 return self.commit(
@@ -686,6 +711,33 @@ mod tests {
     fn refuses_password_like_token() {
         let mut engine = Engine::default_ru_en();
         assert_eq!(type_text(&mut engine, "Passw0rd "), EngineAction::None);
+    }
+
+    #[test]
+    fn a_hopeless_prefix_switches_before_the_word_ends() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_early_switch(true);
+        // "ghbdt" cannot be English; after conversion it is a Russian word.
+        let mut action = EngineAction::None;
+        for c in "ghbdt".chars() {
+            action = engine.on_char(c);
+            if !action.is_none() {
+                break;
+            }
+        }
+        assert!(
+            matches!(&action, EngineAction::Switch { target_layout, .. } if target_layout == "ru"),
+            "expected an early switch, got {action:?}"
+        );
+    }
+
+    #[test]
+    fn a_plausible_prefix_waits() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_early_switch(true);
+        for c in "hell".chars() {
+            assert_eq!(engine.on_char(c), EngineAction::None);
+        }
     }
 
     #[test]

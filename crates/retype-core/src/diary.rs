@@ -1,0 +1,368 @@
+//! The optional typing diary.
+//!
+//! Recording is opt-in. Entries carry a timestamp and the source application
+//! and window, so records from different windows are never merged. The diary
+//! is a plain list of records; persistence and encryption belong to the
+//! storage layer.
+
+/// One recorded text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiaryRecord {
+    /// Unix timestamp in seconds.
+    pub timestamp: u64,
+    pub application: Option<String>,
+    pub window: Option<String>,
+    pub text: String,
+}
+
+/// Default minimum number of words for a record.
+pub const DEFAULT_MIN_WORDS: usize = 2;
+
+/// Search options exposed by the viewer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SearchOptions {
+    pub case_sensitive: bool,
+    pub whole_word: bool,
+}
+
+/// In-memory diary.
+#[derive(Clone, Debug)]
+pub struct Diary {
+    enabled: bool,
+    min_words: usize,
+    retention_days: Option<u32>,
+    records: Vec<DiaryRecord>,
+}
+
+impl Default for Diary {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            min_words: DEFAULT_MIN_WORDS,
+            retention_days: None,
+            records: Vec::new(),
+        }
+    }
+}
+
+impl Diary {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    pub fn min_words(&self) -> usize {
+        self.min_words
+    }
+
+    pub fn set_min_words(&mut self, min_words: usize) {
+        self.min_words = min_words;
+    }
+
+    pub fn retention_days(&self) -> Option<u32> {
+        self.retention_days
+    }
+
+    pub fn set_retention_days(&mut self, days: Option<u32>) {
+        self.retention_days = days;
+    }
+
+    pub fn records(&self) -> &[DiaryRecord] {
+        &self.records
+    }
+
+    pub fn len(&self) -> usize {
+        self.records.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// Record a text. Returns whether it was stored.
+    ///
+    /// Nothing is stored while the diary is disabled, and texts shorter than
+    /// the configured minimum are skipped.
+    pub fn record(
+        &mut self,
+        timestamp: u64,
+        application: Option<&str>,
+        window: Option<&str>,
+        text: &str,
+    ) -> bool {
+        if !self.enabled || word_count(text) < self.min_words.max(1) {
+            return false;
+        }
+        self.records.push(DiaryRecord {
+            timestamp,
+            application: application.map(str::to_string),
+            window: window.map(str::to_string),
+            text: text.to_string(),
+        });
+        true
+    }
+
+    /// Delete records older than the retention period, if one is set.
+    pub fn retain(&mut self, now: u64) {
+        let Some(days) = self.retention_days else {
+            return;
+        };
+        let max_age = u64::from(days) * 86_400;
+        self.records
+            .retain(|record| now.saturating_sub(record.timestamp) <= max_age);
+    }
+
+    pub fn search(&self, query: &str, options: SearchOptions) -> Vec<&DiaryRecord> {
+        self.records
+            .iter()
+            .filter(|record| matches(&record.text, query, options))
+            .collect()
+    }
+
+    pub fn clear(&mut self) {
+        self.records.clear();
+    }
+
+    /// Documented text format: a header, then one escaped record per line.
+    pub fn export_text(&self) -> String {
+        self.to_text()
+    }
+
+    /// Serialize for persistence.
+    pub fn to_text(&self) -> String {
+        let mut out = String::from(HEADER);
+        out.push('\n');
+        for record in &self.records {
+            out.push_str(&record.timestamp.to_string());
+            out.push('\t');
+            out.push_str(&escape(record.application.as_deref().unwrap_or("")));
+            out.push('\t');
+            out.push_str(&escape(record.window.as_deref().unwrap_or("")));
+            out.push('\t');
+            out.push_str(&escape(&record.text));
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Parse the persistence format. Unknown lines are rejected.
+    pub fn from_text(text: &str) -> Result<Self, String> {
+        let mut diary = Self::default();
+        let mut lines = text.lines();
+        match lines.next() {
+            Some(HEADER) => {}
+            _ => return Err("diary: missing header".into()),
+        }
+        for (index, line) in lines.enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let mut fields = line.splitn(4, '\t');
+            let timestamp = fields
+                .next()
+                .and_then(|value| value.parse().ok())
+                .ok_or_else(|| format!("diary line {}: bad timestamp", index + 2))?;
+            let application = unescape(fields.next().unwrap_or(""));
+            let window = unescape(fields.next().unwrap_or(""));
+            let text = unescape(
+                fields
+                    .next()
+                    .ok_or_else(|| format!("diary line {}: missing text", index + 2))?,
+            );
+            diary.records.push(DiaryRecord {
+                timestamp,
+                application: (!application.is_empty()).then_some(application),
+                window: (!window.is_empty()).then_some(window),
+                text,
+            });
+        }
+        Ok(diary)
+    }
+}
+
+const HEADER: &str = "# retype diary v1";
+
+fn word_count(text: &str) -> usize {
+    text.split_whitespace().count()
+}
+
+fn matches(text: &str, query: &str, options: SearchOptions) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let (text, query) = if options.case_sensitive {
+        (text.to_string(), query.to_string())
+    } else {
+        (text.to_lowercase(), query.to_lowercase())
+    };
+    if !options.whole_word {
+        return text.contains(&query);
+    }
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| word == query)
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn unescape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn diary() -> Diary {
+        let mut diary = Diary::new();
+        diary.set_enabled(true);
+        diary
+    }
+
+    #[test]
+    fn disabled_records_nothing() {
+        let mut diary = Diary::new();
+        assert!(!diary.record(1, Some("app"), None, "two words"));
+        assert!(diary.is_empty());
+    }
+
+    #[test]
+    fn enabled_records_with_context() {
+        let mut diary = diary();
+        assert!(diary.record(100, Some("editor"), Some("notes"), "hello world"));
+        let record = &diary.records()[0];
+        assert_eq!(record.timestamp, 100);
+        assert_eq!(record.application.as_deref(), Some("editor"));
+        assert_eq!(record.window.as_deref(), Some("notes"));
+        assert_eq!(record.text, "hello world");
+    }
+
+    #[test]
+    fn skips_short_records() {
+        let mut diary = diary();
+        diary.set_min_words(2);
+        assert!(!diary.record(1, None, None, "one"));
+        assert!(diary.record(2, None, None, "one two"));
+    }
+
+    #[test]
+    fn keeps_windows_separate() {
+        let mut diary = diary();
+        diary.record(1, Some("a"), Some("w1"), "first window");
+        diary.record(2, Some("a"), Some("w2"), "second window");
+        assert_eq!(diary.records().len(), 2);
+        assert_ne!(diary.records()[0].window, diary.records()[1].window);
+    }
+
+    #[test]
+    fn retention_removes_old_records() {
+        let mut diary = diary();
+        diary.record(0, None, None, "old text");
+        diary.record(86_400 * 10, None, None, "new text");
+        diary.set_retention_days(Some(30));
+        diary.retain(86_400 * 11);
+        assert_eq!(diary.records().len(), 2);
+        diary.retain(86_400 * 35);
+        assert_eq!(diary.records().len(), 1);
+        assert_eq!(diary.records()[0].text, "new text");
+    }
+
+    #[test]
+    fn retention_disabled_keeps_everything() {
+        let mut diary = diary();
+        diary.record(0, None, None, "old text");
+        diary.retain(u64::MAX);
+        assert_eq!(diary.records().len(), 1);
+    }
+
+    #[test]
+    fn search_is_case_insensitive_by_default() {
+        let mut diary = diary();
+        diary.record(1, None, None, "Hello World");
+        assert_eq!(diary.search("hello", SearchOptions::default()).len(), 1);
+        assert_eq!(
+            diary
+                .search(
+                    "hello",
+                    SearchOptions {
+                        case_sensitive: true,
+                        whole_word: false
+                    }
+                )
+                .len(),
+            0
+        );
+    }
+
+    #[test]
+    fn search_can_match_whole_words() {
+        let mut diary = diary();
+        diary.record(1, None, None, "cat category");
+        let whole = SearchOptions {
+            case_sensitive: false,
+            whole_word: true,
+        };
+        assert_eq!(diary.search("cat", whole).len(), 1);
+        assert_eq!(diary.search("cate", whole).len(), 0);
+        assert_eq!(diary.search("cate", SearchOptions::default()).len(), 1);
+    }
+
+    #[test]
+    fn text_roundtrip_preserves_records() {
+        let mut diary = diary();
+        diary.record(1, Some("app"), Some("win"), "line one\nline two\twith tab");
+        diary.record(2, None, None, "plain");
+        let parsed = Diary::from_text(&diary.to_text()).unwrap();
+        assert_eq!(parsed.records(), diary.records());
+    }
+
+    #[test]
+    fn text_requires_the_header() {
+        assert!(Diary::from_text("1\t\t\ttext\n").is_err());
+    }
+
+    #[test]
+    fn clear_removes_all_records() {
+        let mut diary = diary();
+        diary.record(1, None, None, "some text");
+        diary.clear();
+        assert!(diary.is_empty());
+    }
+}

@@ -25,6 +25,17 @@ pub struct Config {
     /// `(trigger, replacement)` pairs.
     pub snippets: Vec<(String, String)>,
     pub exclusions: Vec<ExclusionEntry>,
+    /// Opt-in clipboard history.
+    pub clipboard_history: bool,
+    pub clipboard_capacity: usize,
+    pub clipboard_max_entry: usize,
+    /// Keep the clipboard history on disk instead of memory only.
+    pub clipboard_persist: bool,
+    /// Opt-in typing diary.
+    pub diary: bool,
+    pub diary_min_words: usize,
+    /// Delete diary records older than this many days; 0 disables it.
+    pub diary_retention_days: u32,
 }
 
 impl Default for Config {
@@ -39,6 +50,13 @@ impl Default for Config {
             autocorrect: true,
             snippets: Vec::new(),
             exclusions: Vec::new(),
+            clipboard_history: false,
+            clipboard_capacity: 30,
+            clipboard_max_entry: 100_000,
+            clipboard_persist: false,
+            diary: false,
+            diary_min_words: 2,
+            diary_retention_days: 0,
         }
     }
 }
@@ -105,6 +123,13 @@ impl Config {
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
+            "clipboard-history" => self.clipboard_history = parse_bool(line, value)?,
+            "clipboard-capacity" => self.clipboard_capacity = parse_usize(line, value)?,
+            "clipboard-max-entry" => self.clipboard_max_entry = parse_usize(line, value)?,
+            "clipboard-persist" => self.clipboard_persist = parse_bool(line, value)?,
+            "diary" => self.diary = parse_bool(line, value)?,
+            "diary-min-words" => self.diary_min_words = parse_usize(line, value)?,
+            "diary-retention-days" => self.diary_retention_days = parse_u32(line, value)?,
             "paste-shortcut" => {
                 self.paste_shortcut = value
                     .parse()
@@ -158,6 +183,13 @@ impl Config {
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "sound" => Some(self.sound.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
+            "clipboard-history" => Some(self.clipboard_history.to_string()),
+            "clipboard-capacity" => Some(self.clipboard_capacity.to_string()),
+            "clipboard-max-entry" => Some(self.clipboard_max_entry.to_string()),
+            "clipboard-persist" => Some(self.clipboard_persist.to_string()),
+            "diary" => Some(self.diary.to_string()),
+            "diary-min-words" => Some(self.diary_min_words.to_string()),
+            "diary-retention-days" => Some(self.diary_retention_days.to_string()),
             "paste-shortcut" => Some(self.paste_shortcut.as_str().to_string()),
             "injection" => Some(self.injection.as_str().to_string()),
             "layout-switch" => Some(self.layout_switch.as_str().to_string()),
@@ -172,6 +204,22 @@ impl Config {
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
         out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
+        out.push_str(&format!("clipboard-history = {}\n", self.clipboard_history));
+        out.push_str(&format!(
+            "clipboard-capacity = {}\n",
+            self.clipboard_capacity
+        ));
+        out.push_str(&format!(
+            "clipboard-max-entry = {}\n",
+            self.clipboard_max_entry
+        ));
+        out.push_str(&format!("clipboard-persist = {}\n", self.clipboard_persist));
+        out.push_str(&format!("diary = {}\n", self.diary));
+        out.push_str(&format!("diary-min-words = {}\n", self.diary_min_words));
+        out.push_str(&format!(
+            "diary-retention-days = {}\n",
+            self.diary_retention_days
+        ));
         out.push_str(&format!(
             "paste-shortcut = {}\n",
             self.paste_shortcut.as_str()
@@ -246,6 +294,18 @@ fn entry(line: usize, value: &str, kind: ExclusionKind) -> Result<ExclusionEntry
         return Err(ConfigError::at(line, "empty exclusion pattern"));
     }
     Ok(ExclusionEntry::new(kind, value))
+}
+
+fn parse_usize(line: usize, value: &str) -> Result<usize, ConfigError> {
+    value
+        .parse()
+        .map_err(|_| ConfigError::at(line, format!("expected a number, got `{value}`")))
+}
+
+fn parse_u32(line: usize, value: &str) -> Result<u32, ConfigError> {
+    value
+        .parse()
+        .map_err(|_| ConfigError::at(line, format!("expected a number, got `{value}`")))
 }
 
 fn parse_bool(line: usize, value: &str) -> Result<bool, ConfigError> {
@@ -335,6 +395,29 @@ exclude-folder = /opt/games
         assert_eq!(config.exclusions[0].kind, ExclusionKind::Executable);
         assert_eq!(config.exclusions[1].pattern, "Банк");
         assert_eq!(config.exclusions[2].kind, ExclusionKind::Folder);
+    }
+
+    #[test]
+    fn text_history_settings_roundtrip() {
+        let config = Config {
+            clipboard_history: true,
+            clipboard_capacity: 100,
+            clipboard_max_entry: 500,
+            clipboard_persist: true,
+            diary: true,
+            diary_min_words: 3,
+            diary_retention_days: 7,
+            ..Config::default()
+        };
+        let parsed = Config::parse(&config.to_text()).unwrap();
+        assert_eq!(parsed, config);
+        assert_eq!(parsed.get("clipboard-capacity").as_deref(), Some("100"));
+        assert_eq!(parsed.get("diary-retention-days").as_deref(), Some("7"));
+    }
+
+    #[test]
+    fn invalid_number_is_an_error() {
+        assert!(Config::parse("clipboard-capacity = many\n").is_err());
     }
 
     #[test]

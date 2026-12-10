@@ -7,7 +7,9 @@
 pub mod buffer;
 pub mod caps;
 pub mod detect;
+pub mod diary;
 pub mod engine;
+pub mod history;
 pub mod layout;
 pub mod model;
 pub mod rules;

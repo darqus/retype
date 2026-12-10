@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, AttributeSetRef, EventType, InputEvent, KeyCode};
 use retype_linux::clipboard::SystemClipboard;
+use retype_linux::clipboard_owner::{ClipboardService, ReadSignal};
 use retype_platform::{
-    restore_clipboard, AppContext, AppContextProvider, Clipboard as _, InjectionMode,
+    AppContext, AppContextProvider, Clipboard as _, InjectionMode,
     InputEvent as PlatformInputEvent, Key, KeyCapture, KeyEvent, LayoutController, LayoutInfo,
     LayoutSwitchShortcut, Modifier, PasteShortcut, PlatformError, Result, SecureInputProvider,
     TextInjector,
@@ -75,6 +76,10 @@ pub struct WaylandInput {
     staged_text: Option<String>,
     /// Clipboard text from before the first staging, restored after the paste.
     previous_clipboard: Option<String>,
+    /// Owns the X11 clipboard so a paste can be observed.
+    clipboard: Option<ClipboardService>,
+    /// Read signal for the text currently staged.
+    pending_signal: Option<ReadSignal>,
     paste_shortcut: PasteShortcut,
     injection: InjectionMode,
     layout_switch: LayoutSwitchShortcut,
@@ -178,6 +183,8 @@ impl WaylandInput {
             pending_text: None,
             staged_text: None,
             previous_clipboard: None,
+            clipboard: None,
+            pending_signal: None,
             paste_shortcut: PasteShortcut::CtrlV,
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
@@ -322,16 +329,26 @@ impl WaylandInput {
     /// Put text into the clipboard and remember the previous contents.
     ///
     /// Called before any text is deleted, so a clipboard failure cannot
-    /// destroy the typed word.
+    /// destroy the typed word. The clipboard is owned by this backend, so a
+    /// later paste can wait for the target to actually read it.
     pub fn stage_text(&mut self, text: &str) -> Result<()> {
-        let mut clipboard = SystemClipboard::open()?;
-        let current = clipboard.get_text().ok().flatten();
+        let current = SystemClipboard::open()
+            .ok()
+            .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
         // A previous stage may still be waiting for its restore; keep the
         // original clipboard text instead of saving our own staged text.
         if self.staged_text.as_deref() != current.as_deref() {
             self.previous_clipboard = current;
         }
-        clipboard.set_text(text)?;
+        if self.clipboard.is_none() {
+            self.clipboard = Some(ClipboardService::start()?);
+        }
+        let signal = self
+            .clipboard
+            .as_ref()
+            .expect("clipboard was just created")
+            .offer(text)?;
+        self.pending_signal = Some(signal);
         self.staged_text = Some(text.to_string());
         self.pending_text = Some(text.to_string());
         Ok(())
@@ -375,31 +392,32 @@ impl WaylandInput {
             }
         }
 
+        // Wait until the target has actually read the text before touching
+        // the caret or staging the next replacement. This is the signal that
+        // removes the asynchronous-paste race.
+        let read = match self.pending_signal.take() {
+            Some(signal) => signal.wait(Duration::from_secs(2)),
+            None => false,
+        };
+        if !read {
+            eprintln!("retype: the target did not read the clipboard");
+        }
+
         // Terminal paste shortcuts often leave the pasted text selected.
         // Right collapses a selection to its end and is a no-op at end of line.
         if matches!(
             self.paste_shortcut,
             PasteShortcut::CtrlShiftV | PasteShortcut::ShiftInsert
         ) {
-            // Let the app consume the paste before moving the caret.
-            thread::sleep(Duration::from_millis(150));
+            thread::sleep(Duration::from_millis(20));
             self.tap(KeyCode(KEY_RIGHT))?;
         }
 
-        // The clipboard is shared: the target reads it while handling the
-        // paste. Do not return (and let the next replacement stage new text)
-        // until it has had time to consume it.
-        thread::sleep(Duration::from_millis(120));
-
         self.pending_text = None;
-        let staged = text.to_string();
-        let previous = self.previous_clipboard.clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(1500));
-            if let Ok(mut clipboard) = SystemClipboard::open() {
-                let _ = restore_clipboard(&mut clipboard, &staged, previous.as_deref());
-            }
-        });
+        self.staged_text = None;
+        if let Some(clipboard) = &self.clipboard {
+            clipboard.restore(self.previous_clipboard.as_deref());
+        }
         Ok(())
     }
 

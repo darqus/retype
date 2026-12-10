@@ -1174,6 +1174,7 @@ dependencies = [
  "retype-core",
  "retype-linux",
  "retype-platform",
+ "wl-clipboard-rs",
 ]
 
 [[package]]

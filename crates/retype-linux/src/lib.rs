@@ -4,6 +4,7 @@
 //! honestly; see [`session`].
 
 pub mod clipboard;
+pub mod clipboard_owner;
 pub mod session;
 pub mod x11;
 

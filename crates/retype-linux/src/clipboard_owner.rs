@@ -5,7 +5,8 @@
 //! guessing with a sleep, which is what makes backspace-and-paste safe.
 
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use retype_platform::{PlatformError, Result};
 use x11rb::connection::Connection;
@@ -21,13 +22,51 @@ fn xerr(error: impl std::fmt::Display) -> PlatformError {
     PlatformError::new(format!("X11 clipboard: {error}"))
 }
 
+/// Number of text reads served since the clipboard service started.
+type ReadCount = Arc<(Mutex<u64>, Condvar)>;
+
 /// Signal fired when a client has read the offered text.
-pub struct ReadSignal(Receiver<bool>);
+pub struct ReadSignal {
+    reads: ReadCount,
+    baseline: u64,
+}
 
 impl ReadSignal {
-    /// Wait for the read. Returns false on timeout.
+    fn new(reads: ReadCount) -> Self {
+        let baseline = *reads.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        Self { reads, baseline }
+    }
+
+    /// Ignore reads that already happened, for example clipboard managers
+    /// polling the selection before the paste chord is sent.
+    pub fn arm(mut self) -> Self {
+        self.baseline = *self
+            .reads
+            .0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        self
+    }
+
+    /// Wait for a read after the baseline. Returns false on timeout.
     pub fn wait(self, timeout: Duration) -> bool {
-        self.0.recv_timeout(timeout).unwrap_or_default()
+        let (lock, condvar) = &*self.reads;
+        let mut reads = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+        let deadline = Instant::now() + timeout;
+        while *reads <= self.baseline {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            let (guard, result) = condvar
+                .wait_timeout(reads, deadline - now)
+                .unwrap_or_else(|poison| poison.into_inner());
+            reads = guard;
+            if result.timed_out() && *reads <= self.baseline {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -37,8 +76,8 @@ pub struct ClipboardService {
 }
 
 enum Command {
-    /// Offer text and report the read on the given channel.
-    Offer { text: String, signal: Sender<bool> },
+    /// Offer text and count the reads.
+    Offer { text: String, reads: ReadCount },
     /// Put text back only if the selection is still ours.
     Restore { text: Option<String> },
 }
@@ -54,16 +93,16 @@ impl ClipboardService {
         Ok(Self { commands })
     }
 
-    /// Offer text and return the signal for its first read.
+    /// Offer text and return the signal for its reads.
     pub fn offer(&self, text: &str) -> Result<ReadSignal> {
-        let (sender, receiver) = mpsc::channel();
+        let reads: ReadCount = Arc::new((Mutex::new(0), Condvar::new()));
         self.commands
             .send(Command::Offer {
                 text: text.to_string(),
-                signal: sender,
+                reads: Arc::clone(&reads),
             })
             .map_err(|_| PlatformError::new("clipboard owner is gone"))?;
-        Ok(ReadSignal(receiver))
+        Ok(ReadSignal::new(reads))
     }
 
     /// Put the previous text back unless another application took over.
@@ -128,19 +167,17 @@ impl ClipboardOwner {
 
     fn run(mut self, commands: Receiver<Command>) {
         let mut current: Option<String> = None;
-        let mut signals: Vec<Sender<bool>> = Vec::new();
+        let mut readers: Vec<ReadCount> = Vec::new();
         let mut owns = false;
 
         loop {
             while let Ok(command) = commands.try_recv() {
                 match command {
-                    Command::Offer { text, signal } => {
+                    Command::Offer { text, reads } => {
                         if self.offer(&text).is_ok() {
                             owns = true;
                             current = Some(text);
-                            signals.push(signal);
-                        } else {
-                            let _ = signal.send(false);
+                            readers.push(reads);
                         }
                     }
                     Command::Restore { text } => {
@@ -172,14 +209,16 @@ impl ClipboardOwner {
                     Event::SelectionRequest(request) => {
                         let served_text = self.handle(request, current.as_deref()).unwrap_or(false);
                         if served_text {
-                            for signal in signals.drain(..) {
-                                let _ = signal.send(true);
+                            for reads in &readers {
+                                let (lock, condvar) = &**reads;
+                                *lock.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
+                                condvar.notify_all();
                             }
                         }
                     }
                     Event::SelectionClear(_) => {
                         owns = false;
-                        signals.clear();
+                        readers.clear();
                     }
                     _ => {}
                 }
@@ -206,17 +245,6 @@ impl ClipboardOwner {
         };
         let mut served = false;
         let mut reply = Some(property);
-        if let Ok(Ok(name)) = self
-            .conn
-            .get_atom_name(request.target)
-            .map(|cookie| cookie.reply())
-        {
-            eprintln!(
-                "request target {:?} property {}",
-                String::from_utf8_lossy(&name.name),
-                request.property
-            );
-        }
 
         if request.target == self.targets {
             let atoms = [

@@ -396,7 +396,9 @@ impl WaylandInput {
         // the caret or staging the next replacement. This is the signal that
         // removes the asynchronous-paste race.
         let read = match self.pending_signal.take() {
-            Some(signal) => signal.wait(Duration::from_secs(2)),
+            // Arm after the chord: clipboard managers may have read the text
+            // already, and only a later read means the target consumed it.
+            Some(signal) => signal.arm().wait(Duration::from_secs(2)),
             None => false,
         };
         if !read {

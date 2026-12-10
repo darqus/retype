@@ -1384,27 +1384,22 @@ fn apply_switch_wayland(
         return;
     };
 
-    // Check what is really before the caret when the field exposes its text.
-    // The terminator may not have reached the application yet.
-    let typed =
-        match field_text.and_then(|field| field.around_caret(160, Duration::from_millis(200))) {
-            Some(snapshot) => match field_text::effective_typed(&typed, &snapshot.before_caret) {
-                Some(effective) if effective.len() < typed.len() => {
-                    if debug_enabled() {
+    // Report what is really before the caret when the field exposes its text.
+    // This stays log-only: an AT-SPI snapshot can be stale, and trimming the
+    // typed span on stale data corrupts the replacement.
+    if debug_enabled() {
+        if let Some(field) = field_text {
+            if let Some(snapshot) = field.around_caret(160, Duration::from_millis(200)) {
+                match field_text::effective_typed(&typed, &snapshot.before_caret) {
+                    Some(effective) if effective.len() < typed.len() => {
                         eprintln!("retype: field has {effective:?} instead of {typed:?}");
                     }
-                    effective.to_string()
+                    Some(_) => {}
+                    None => eprintln!("retype: field does not end with {typed:?}"),
                 }
-                Some(_) => typed,
-                None => {
-                    if debug_enabled() {
-                        eprintln!("retype: field does not end with {typed:?}; not trimming");
-                    }
-                    typed
-                }
-            },
-            None => typed,
-        };
+            }
+        }
+    }
     // Terminals do not paste with Ctrl+V.
     let paste_shortcut = if secure.is_terminal() {
         PasteShortcut::CtrlShiftV

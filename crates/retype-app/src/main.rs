@@ -15,7 +15,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use retype_agent::{
@@ -1016,6 +1015,14 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     refresh_tray_layout(&layout_state, &input);
     eprintln!("retype {VERSION}: privileged Wayland input (evdev/uinput)");
     eprintln!(
+        "retype: input ownership: {}",
+        if input.owns_input() {
+            "owned (keyboards grabbed)"
+        } else {
+            "observe-only (grab unavailable)"
+        }
+    );
+    eprintln!(
         "warning: this mode can observe every keystroke; \
          revoke access with `retype input-access revoke`"
     );
@@ -1095,13 +1102,6 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             converted,
         } = action
         {
-            if !input_is_quiet(&mut input) {
-                if debug_enabled() {
-                    eprintln!("retype: more input arrived; replacement skipped");
-                }
-                agent.cancel_last_action();
-                continue;
-            }
             apply_switch_wayland(
                 &mut input,
                 &secure,
@@ -1112,18 +1112,6 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             );
         }
     }
-}
-
-/// True when no key press arrives in a short window.
-///
-/// A replacement deletes text at the caret, so it must not run while the user
-/// is still typing: the backspaces would delete the newer characters.
-fn input_is_quiet(input: &mut WaylandInput) -> bool {
-    if input.pending_text_input() {
-        return false;
-    }
-    thread::sleep(Duration::from_millis(12));
-    !input.pending_text_input()
 }
 
 fn apply_switch_wayland(
@@ -1165,10 +1153,10 @@ fn apply_switch_wayland(
         converted,
     };
     let outcome = {
-        let grabbed = input.grab();
-        if grabbed && debug_enabled() {
-            eprintln!("retype: input grabbed for replacement");
-        }
+        // Hold the user's keys while the replacement is injected: the app only
+        // sees what this backend forwards, so nothing typed now can be eaten by
+        // the backspaces.
+        input.begin_hold();
         let outcome = {
             let mut target = SecuredTarget {
                 inner: &mut *input,
@@ -1177,29 +1165,11 @@ fn apply_switch_wayland(
             let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
             executor.execute(&request)
         };
-        if grabbed {
-            // Keys pressed during the injection never reached the app. Replay
-            // them after the replacement, in order, and let the agent process
-            // them as normal input.
-            let mut replayed = 0usize;
-            loop {
-                let held = input.take_pending();
-                if held.is_empty() {
-                    break;
-                }
-                if let Err(error) = input.replay(&held) {
-                    eprintln!("retype: cannot replay held keys: {error}");
-                    input.push_back(held);
-                    break;
-                }
-                replayed += held.len();
-                input.push_back(held);
-            }
-            if replayed > 0 && debug_enabled() {
-                eprintln!("retype: replayed {replayed} held key events");
-            }
+        let held = input.end_hold();
+        if debug_enabled() && !held.is_empty() {
+            eprintln!("retype: replayed {} held key events", held.len());
         }
-        input.ungrab();
+        input.push_back(held);
         outcome
     };
     if debug_enabled() {

@@ -251,7 +251,7 @@ USAGE:
                                   transform the clipboard in place
     retype history list|clear|copy <n>|convert <n>
                                   inspect or act on the clipboard history
-    retype diary list|search <query>|export <path>|clear
+    retype diary list|search <query>|save <n>|export <path>|clear
                                   inspect or export the typing diary
     retype config list
     retype config get <key>

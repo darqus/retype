@@ -348,6 +348,25 @@ pub fn run_diary_command(args: &[String]) -> ExitCode {
                 }
             }
         }
+        Some("save") => {
+            let config = Config::load(None).unwrap_or_default();
+            let history = load_history(&config);
+            let Some(text) = entry_at(&history, args.get(1)) else {
+                return ExitCode::FAILURE;
+            };
+            diary.set_enabled(true);
+            diary.record(now_secs(), Some("clipboard"), None, &text);
+            match save_diary(&diary) {
+                Ok(()) => {
+                    println!("saved to diary");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("clear") => {
             diary.clear();
             match save_diary(&diary) {

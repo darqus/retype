@@ -33,6 +33,7 @@ use retype_platform::{
 use retype_wayland::WaylandInput;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+const BUILD: &str = env!("RETYPE_BUILD");
 /// Upper bound for manual selection conversion.
 const MAX_SELECTION_CHARS: usize = 4096;
 
@@ -144,7 +145,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Command::Version => {
-            println!("retype {VERSION}");
+            println!("retype {VERSION} (build {BUILD})");
             ExitCode::SUCCESS
         }
         Command::Help => {
@@ -486,7 +487,7 @@ fn confirm(args: &[String], prompt: &str) -> bool {
 
 fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
     let session = SessionInfo::detect();
-    println!("retype {VERSION}");
+    println!("retype {VERSION} (build {BUILD})");
     println!("session: {}", session.summary());
     println!("display server: {:?}", session.display_server);
     println!("x11 display: {:?}", session.x11_display);
@@ -569,7 +570,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     }
 
     let session = SessionInfo::detect();
-    eprintln!("retype {VERSION}: {}", session.summary());
+    eprintln!("retype {VERSION} (build {BUILD}): {}", session.summary());
     if !session.has_x11() {
         return Err("no X11 display available".into());
     }
@@ -1014,7 +1015,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         }
     }
     refresh_tray_layout(&layout_state, &input);
-    eprintln!("retype {VERSION}: privileged Wayland input (evdev/uinput)");
+    eprintln!("retype {VERSION} (build {BUILD}): privileged Wayland input (evdev/uinput)");
     eprintln!(
         "warning: this mode can observe every keystroke; \
          revoke access with `retype input-access revoke`"

@@ -457,6 +457,10 @@ impl WaylandInput {
         // modifier state, so wait for a clean keyboard first.
         self.wait_modifiers_released()?;
 
+        // Reads before the chord belong to clipboard managers, reads after it
+        // to the target that consumes the paste.
+        let baseline = self.pending_signal.as_ref().map(ReadSignal::count);
+
         // Short delays make the chord reliable in toolkits that process
         // press/release events asynchronously.
         match self.paste_shortcut {
@@ -479,14 +483,16 @@ impl WaylandInput {
         // input, and the pasted text stays available until it is consumed.
         self.pending_text = None;
         self.last_paste = Some(Instant::now());
-        if let Some(signal) = self.pending_signal.take() {
-            if let Some(clipboard) = &self.clipboard {
-                clipboard.restore_when_read(
-                    signal,
-                    self.previous_clipboard.as_deref(),
-                    Duration::from_secs(1),
-                );
-            }
+        if let (Some(signal), Some(baseline), Some(clipboard)) =
+            (self.pending_signal.take(), baseline, &self.clipboard)
+        {
+            clipboard.restore_when_read(
+                signal,
+                baseline,
+                self.previous_clipboard.as_deref(),
+                Duration::from_millis(150),
+                Duration::from_secs(2),
+            );
         }
         Ok(())
     }

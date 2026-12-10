@@ -27,17 +27,18 @@ type ReadCount = Arc<Mutex<u64>>;
 
 /// Signal fired when a client has read the offered text.
 ///
-/// Reads are counted from zero for every offer, so the baseline is the moment
-/// the text became available: a read during the paste chord counts too.
+/// Reads are counted from zero for every offer. The caller passes the count
+/// it saw before the paste chord as the baseline, so reads from clipboard
+/// managers before the chord are ignored while a read during the chord
+/// counts.
 #[derive(Clone)]
 pub struct ReadSignal {
     reads: ReadCount,
-    baseline: u64,
 }
 
 impl ReadSignal {
     fn new(reads: ReadCount) -> Self {
-        Self { reads, baseline: 0 }
+        Self { reads }
     }
 
     /// Number of reads served so far.
@@ -46,11 +47,6 @@ impl ReadSignal {
             .reads
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-    }
-
-    /// Whether a client read the text after the signal was created.
-    pub fn was_read(&self) -> bool {
-        self.count() > self.baseline
     }
 }
 
@@ -68,7 +64,12 @@ enum Command {
     /// the input loop.
     RestoreWhenRead {
         signal: ReadSignal,
+        /// Read count before the paste chord.
+        baseline: u64,
         text: Option<String>,
+        /// Give the target this long to finish reading after the first read.
+        grace: Duration,
+        /// Deadline after which the text is put back even without a read.
         timeout: Duration,
     },
     /// Put text back right away.
@@ -100,12 +101,21 @@ impl ClipboardService {
 
     /// Put the previous text back once the offered text was read.
     ///
-    /// Does not block: the owner thread restores after the target read or
-    /// after `timeout`, whichever comes first.
-    pub fn restore_when_read(&self, signal: ReadSignal, text: Option<&str>, timeout: Duration) {
+    /// Does not block: the owner thread restores after the target read plus
+    /// `grace`, or after `timeout` without a read.
+    pub fn restore_when_read(
+        &self,
+        signal: ReadSignal,
+        baseline: u64,
+        text: Option<&str>,
+        grace: Duration,
+        timeout: Duration,
+    ) {
         let _ = self.commands.send(Command::RestoreWhenRead {
             signal,
+            baseline,
             text: text.map(str::to_string),
+            grace,
             timeout,
         });
     }
@@ -121,8 +131,26 @@ impl ClipboardService {
 /// A clipboard restore waiting for the target to read the offered text.
 struct PendingRestore {
     signal: ReadSignal,
+    baseline: u64,
     text: Option<String>,
+    /// When to restore after the first read, so a target reading the data in
+    /// several steps still sees it.
+    ready_at: Option<Instant>,
+    grace: Duration,
     deadline: Instant,
+}
+
+impl PendingRestore {
+    /// Whether the text can be put back now.
+    fn is_due(&mut self) -> bool {
+        let now = Instant::now();
+        if self.signal.count() > self.baseline {
+            let ready = *self.ready_at.get_or_insert(now + self.grace);
+            now >= ready
+        } else {
+            now >= self.deadline
+        }
+    }
 }
 
 struct ClipboardOwner {
@@ -199,12 +227,17 @@ impl ClipboardOwner {
                     }
                     Command::RestoreWhenRead {
                         signal,
+                        baseline,
                         text,
+                        grace,
                         timeout,
                     } => {
                         pending_restore = Some(PendingRestore {
                             signal,
+                            baseline,
                             text,
+                            ready_at: None,
+                            grace,
                             deadline: Instant::now() + timeout,
                         });
                     }
@@ -234,8 +267,8 @@ impl ClipboardOwner {
                 }
             }
 
-            if let Some(pending) = &pending_restore {
-                if pending.signal.was_read() || Instant::now() >= pending.deadline {
+            if let Some(pending) = &mut pending_restore {
+                if pending.is_due() {
                     let text = pending.text.clone();
                     pending_restore = None;
                     self.restore(text, &mut owns, &mut current);
@@ -351,13 +384,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_read_after_the_offer_is_seen() {
+    fn reads_are_counted_from_the_offer() {
         let reads = Arc::new(Mutex::new(0));
         let signal = ReadSignal::new(Arc::clone(&reads));
-        assert!(!signal.was_read());
+        let baseline = signal.count();
+        assert_eq!(baseline, 0);
         *reads.lock().unwrap() += 1;
-        assert!(signal.was_read());
-        assert_eq!(signal.count(), 1);
+        assert!(signal.count() > baseline);
     }
 
     /// Run with an X server: `DISPLAY=:99 cargo test -p retype-linux -- --ignored`.
@@ -385,11 +418,17 @@ mod tests {
         let service = ClipboardService::start().expect("clipboard service");
         let mut clipboard = clipboard();
         let signal = service.offer("staged").expect("offer");
+        // Baseline before the paste chord, as the backend records it.
+        let baseline = signal.count();
+        // The target reads the text during the paste.
         wait_for_text(&mut clipboard, "staged");
-        // The target reads the text during the paste, before the restore is
-        // requested: that read must still count.
-        assert_eq!(clipboard.get_text().unwrap(), "staged");
-        service.restore_when_read(signal, Some("original"), Duration::from_secs(1));
+        service.restore_when_read(
+            signal,
+            baseline,
+            Some("original"),
+            Duration::from_millis(50),
+            Duration::from_secs(2),
+        );
         wait_for_text(&mut clipboard, "original");
     }
 }

@@ -1285,6 +1285,11 @@ struct Deferred {
     raw: String,
     /// What it should become after the recorded conversions.
     converted: String,
+    /// Unconverted characters at the end, already in the field.
+    ///
+    /// A replacement pastes them as they are, so the next run has to start
+    /// from them or its backspace count no longer matches the field.
+    tail: String,
     /// False when the mirror no longer matches the conversion stream.
     valid: bool,
 }
@@ -1295,6 +1300,18 @@ impl Deferred {
             target_language,
             raw: typed.to_string(),
             converted: converted.to_string(),
+            tail: String::new(),
+            valid: true,
+        }
+    }
+
+    /// Continue after a replacement that left `tail` unconverted in the field.
+    fn resume(target_language: String, tail: String) -> Self {
+        Self {
+            target_language,
+            raw: tail.clone(),
+            converted: tail.clone(),
+            tail,
             valid: true,
         }
     }
@@ -1302,11 +1319,13 @@ impl Deferred {
     fn push(&mut self, c: char) {
         self.raw.push(c);
         self.converted.push(c);
+        self.tail.push(c);
     }
 
     fn backspace(&mut self) {
         self.raw.pop();
         self.converted.pop();
+        self.tail.pop();
     }
 
     /// Fold a conversion into the pending text.
@@ -1315,6 +1334,8 @@ impl Deferred {
             Some(rest) => {
                 self.converted = format!("{rest}{converted}");
                 self.target_language = target_language.to_string();
+                // Everything up to the end of `typed` is now converted.
+                self.tail.clear();
             }
             None => self.valid = false,
         }
@@ -1333,7 +1354,16 @@ fn flush_deferred(
     let Some(pending) = deferred.take() else {
         return;
     };
-    if !pending.valid || pending.raw.is_empty() || pending.raw == pending.converted {
+    if !pending.valid {
+        return;
+    }
+    // The unconverted tail was pasted as it is and is already in the field.
+    // The next run has to start from it, otherwise its backspace count no
+    // longer matches what is before the caret.
+    let resume = (!pending.tail.is_empty())
+        .then(|| Deferred::resume(pending.target_language.clone(), pending.tail.clone()));
+    if pending.raw.is_empty() || pending.raw == pending.converted {
+        *deferred = resume;
         return;
     }
     // The previous paste may still be on its way into the field. Its
@@ -1366,6 +1396,7 @@ fn flush_deferred(
             converted: pending.converted,
         },
     );
+    *deferred = resume;
 }
 
 /// Mirror one key and the resulting action into the diary. Returns whether a
@@ -1611,6 +1642,31 @@ mod tests {
         let mut deferred = Deferred::new("ru".into(), "abc ", "абв ");
         deferred.apply("ru", "xyz ", "?");
         assert!(!deferred.valid);
+    }
+
+    #[test]
+    fn deferred_resumes_from_the_pasted_tail() {
+        // The first run converts "ghbdtn " and the user starts the next word.
+        let mut first = Deferred::new("ru".into(), "ghbdtn ", "привет ");
+        first.push('r');
+        assert_eq!(first.tail, "r");
+        // The r was pasted unconverted, so the next run starts from it.
+        let mut resumed = Deferred::resume("ru".into(), first.tail.clone());
+        for c in "fr ".chars() {
+            resumed.push(c);
+        }
+        resumed.apply("ru", "rfr ", "как ");
+        assert!(resumed.valid);
+        assert_eq!(resumed.raw, "rfr ");
+        assert_eq!(resumed.converted, "как ");
+    }
+
+    #[test]
+    fn deferred_tail_follows_backspace() {
+        let mut resumed = Deferred::resume("ru".into(), "r".into());
+        resumed.backspace();
+        assert_eq!(resumed.raw, "");
+        assert_eq!(resumed.tail, "");
     }
 
     #[test]

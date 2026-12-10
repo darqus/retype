@@ -469,7 +469,7 @@ impl WaylandInput {
         let read = match self.pending_signal.take() {
             // Arm after the chord: clipboard managers may have read the text
             // already, and only a later read means the target consumed it.
-            Some(signal) => signal.arm().wait(Duration::from_millis(400)),
+            Some(signal) => signal.arm().wait(Duration::from_secs(2)),
             None => false,
         };
         if std::env::var_os("RETYPE_DEBUG").is_some() {

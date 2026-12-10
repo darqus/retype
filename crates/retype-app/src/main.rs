@@ -1232,7 +1232,7 @@ fn input_is_quiet(input: &mut WaylandInput) -> bool {
 }
 
 /// How long typing must pause before deferred replacements are applied.
-const REPLACEMENT_IDLE: Duration = Duration::from_millis(70);
+const REPLACEMENT_IDLE: Duration = Duration::from_millis(120);
 
 /// A run of text whose conversions have not been injected yet.
 #[derive(Debug)]

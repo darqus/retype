@@ -731,16 +731,39 @@ impl TextInjector for WaylandInput {
     }
 
     fn send_backspaces(&mut self, count: usize) -> Result<()> {
-        if count > 0 {
-            // The key that ended the token may not be in the field yet. Give
-            // the target time to process it before deleting, otherwise the
-            // backspaces eat the character before the token.
-            thread::sleep(Duration::from_millis(50));
+        if count == 0 {
+            return Ok(());
         }
+        // The key that ended the token may not be in the field yet. Give the
+        // target time to process it before deleting, otherwise the backspaces
+        // eat the character before the token.
+        thread::sleep(Duration::from_millis(50));
+
+        // Keys already queued were delivered to the app; keep them for the
+        // agent but do not replay them.
+        let queued = self.take_pending();
+        self.push_back(queued);
+
+        // Hold the keyboard only for the destructive burst: no user key may
+        // land between the deletes. The hold is a few milliseconds, not the
+        // whole paste.
+        let grabbed = self.grab();
+        let mut result = Ok(());
         for _ in 0..count {
-            self.tap(KeyCode::KEY_BACKSPACE)?;
+            if let Err(error) = self.tap(KeyCode::KEY_BACKSPACE) {
+                result = Err(error);
+                break;
+            }
         }
-        Ok(())
+        if grabbed {
+            let held = self.take_pending();
+            for raw in &held {
+                let _ = self.replay(std::slice::from_ref(raw));
+            }
+            self.push_back(held);
+        }
+        self.ungrab();
+        result
     }
 }
 

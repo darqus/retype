@@ -292,6 +292,8 @@ struct X11Options {
     display: Option<String>,
     /// Paste the text through the clipboard instead of typing it.
     paste: bool,
+    /// Delay between typed keys, in milliseconds.
+    delay: u64,
 }
 
 fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
@@ -299,6 +301,7 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
     let mut daemon = None;
     let mut display = None;
     let mut paste = false;
+    let mut delay = 120;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -312,6 +315,14 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
                 index += 1;
                 display = Some(args.get(index).ok_or("`--display` needs a value")?.clone());
             }
+            "--delay" => {
+                index += 1;
+                delay = args
+                    .get(index)
+                    .ok_or("`--delay` needs milliseconds")?
+                    .parse()
+                    .map_err(|_| "`--delay` needs a number")?;
+            }
             "--paste" => paste = true,
             other if text.is_none() => text = Some(other.to_string()),
             other => return Err(format!("unexpected argument `{other}`")),
@@ -323,6 +334,7 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
         daemon,
         display,
         paste,
+        delay,
     })
 }
 
@@ -465,7 +477,16 @@ fn run_x11(args: &[String]) -> Result<(), String> {
                 .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
         );
         thread::sleep(Duration::from_millis(700));
-        xdotool(&display, &["type", "--delay", "120", "--", &options.text])?;
+        xdotool(
+            &display,
+            &[
+                "type",
+                "--delay",
+                &options.delay.to_string(),
+                "--",
+                &options.text,
+            ],
+        )?;
         thread::sleep(Duration::from_millis(1500));
     }
     xdotool(&display, &["key", "Return"])?;

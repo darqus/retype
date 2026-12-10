@@ -1,46 +1,117 @@
 //! Query the compositor's active keyboard layout group.
 //!
 //! XWayland's XKB group can lag behind the Wayland compositor, so on GNOME we
-//! read the authoritative setting with `gsettings`. Other desktops fall back
-//! to the X11 group.
+//! read the authoritative setting with `gsettings`. The `current` key is
+//! deprecated and stuck at 0; `mru-sources` lists the input sources most
+//! recently used first, so its first entry is the active layout. Other
+//! desktops fall back to the X11 group.
 
 use std::process::Command;
+
+/// An input source: the provider (`xkb`, `ibus`, ...) and its layout name.
+type Source = (String, String);
 
 /// Current layout group from the compositor, if it can be determined.
 pub fn current_group() -> Option<usize> {
     gnome_group()
 }
 
-fn gnome_group() -> Option<usize> {
+fn gsettings(key: &str) -> Option<String> {
     let output = Command::new("gsettings")
-        .args(["get", "org.gnome.desktop.input-sources", "current"])
+        .args(["get", "org.gnome.desktop.input-sources", key])
         .output()
         .ok()?;
     if !output.status.success() {
         return None;
     }
-    parse_gsettings_group(&String::from_utf8_lossy(&output.stdout))
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn parse_gsettings_group(value: &str) -> Option<usize> {
+fn gnome_group() -> Option<usize> {
+    let sources = parse_sources(&gsettings("sources")?)?;
+    let mru = parse_sources(&gsettings("mru-sources")?)?;
+    group_from_sources(&sources, &mru)
+}
+
+/// Group index of the active source among the XKB ones.
+///
+/// Non-XKB sources (`ibus`, ...) have no XKB group, so they must not shift
+/// the index.
+fn group_from_sources(sources: &[Source], mru: &[Source]) -> Option<usize> {
+    let active = mru.first()?;
+    sources
+        .iter()
+        .filter(|(provider, _)| provider == "xkb")
+        .position(|source| source == active)
+}
+
+/// Parse a gsettings `a(ss)` value like `[('xkb', 'us'), ('xkb', 'ru')]`.
+fn parse_sources(value: &str) -> Option<Vec<Source>> {
     let value = value.trim();
-    let value = value.strip_prefix("uint32 ").unwrap_or(value);
-    value.parse().ok()
+    let value = value.strip_prefix("@a(ss)").unwrap_or(value).trim();
+    let inner = value.strip_prefix('[')?.strip_suffix(']')?;
+    let mut sources = Vec::new();
+    for entry in inner.split(')') {
+        if entry.trim().is_empty() {
+            continue;
+        }
+        let parts: Vec<&str> = entry.split('\'').collect();
+        if parts.len() < 4 {
+            return None;
+        }
+        sources.push((parts[1].to_string(), parts[3].to_string()));
+    }
+    Some(sources)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn source(provider: &str, name: &str) -> Source {
+        (provider.to_string(), name.to_string())
+    }
+
     #[test]
-    fn parses_gsettings_output() {
-        assert_eq!(parse_gsettings_group("uint32 1\n"), Some(1));
-        assert_eq!(parse_gsettings_group("0\n"), Some(0));
+    fn parses_gsettings_sources() {
+        assert_eq!(
+            parse_sources("[('xkb', 'us'), ('xkb', 'ru')]\n"),
+            Some(vec![source("xkb", "us"), source("xkb", "ru")])
+        );
+        assert_eq!(parse_sources("@a(ss) []"), Some(vec![]));
     }
 
     #[test]
     fn rejects_garbage() {
-        assert_eq!(parse_gsettings_group(""), None);
-        assert_eq!(parse_gsettings_group("uint32 nope"), None);
+        assert_eq!(parse_sources(""), None);
+        assert_eq!(parse_sources("uint32 1"), None);
+        assert_eq!(parse_sources("[('xkb')]"), None);
+    }
+
+    #[test]
+    fn active_layout_is_the_first_mru_entry() {
+        let sources = [source("xkb", "us"), source("xkb", "ru")];
+        let russian = [source("xkb", "ru"), source("xkb", "us")];
+        let english = [source("xkb", "us"), source("xkb", "ru")];
+        assert_eq!(group_from_sources(&sources, &russian), Some(1));
+        assert_eq!(group_from_sources(&sources, &english), Some(0));
+    }
+
+    #[test]
+    fn non_xkb_sources_do_not_shift_the_group() {
+        let sources = [
+            source("xkb", "us"),
+            source("ibus", "mozc"),
+            source("xkb", "ru"),
+        ];
+        let russian = [source("xkb", "ru"), source("xkb", "us")];
+        assert_eq!(group_from_sources(&sources, &russian), Some(1));
+    }
+
+    #[test]
+    fn unknown_or_empty_mru_has_no_group() {
+        let sources = [source("xkb", "us"), source("xkb", "ru")];
+        assert_eq!(group_from_sources(&sources, &[]), None);
+        assert_eq!(group_from_sources(&sources, &[source("xkb", "de")]), None);
     }
 }

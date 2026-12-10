@@ -658,16 +658,11 @@ impl LayoutController for WaylandInput {
             InjectionMode::LayoutSwitch => match self.switch_to_group(id) {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    // The compositor ignored the synthetic shortcut. Clipboard
-                    // paste does not depend on the layout, so degrade instead
-                    // of failing every conversion for the rest of the session.
-                    self.injection = InjectionMode::Paste;
-                    eprintln!("retype: layout switch unavailable; falling back to clipboard paste");
-                    if self.layouts()?.iter().any(|layout| layout.id == id) {
-                        Ok(())
-                    } else {
-                        Err(error)
-                    }
+                    // Do not degrade to an asynchronous paste here: while it
+                    // is read, the user's next keys land in the middle of it
+                    // and corrupt the text. Leave the text unchanged instead.
+                    eprintln!("retype: could not switch layout: {error}");
+                    Err(error)
                 }
             },
         }
@@ -705,14 +700,20 @@ impl WaylandInput {
         }
         for _ in 0..2 {
             self.send_layout_shortcut()?;
-            let deadline = Instant::now() + Duration::from_millis(250);
+            // Reading the layout starts a process, so check a few times, not
+            // on every 10 ms tick.
+            let deadline = Instant::now() + Duration::from_millis(300);
+            let mut next_check = Instant::now();
             while Instant::now() < deadline {
-                if self.current_group()? == target {
-                    // Direct typing must use the layout that is now active.
-                    self.group = target;
-                    return Ok(());
+                if Instant::now() >= next_check {
+                    if self.current_group()? == target {
+                        // Direct typing must use the layout that is now active.
+                        self.group = target;
+                        return Ok(());
+                    }
+                    next_check = Instant::now() + Duration::from_millis(100);
                 }
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(10));
             }
         }
         Err(PlatformError::new(format!(
@@ -957,6 +958,35 @@ mod tests {
         if let Err(error) = WaylandInput::open() {
             panic!("{error}");
         }
+    }
+
+    #[test]
+    #[ignore = "requires input access and a live session with two layouts"]
+    fn live_layout_switch_reaches_the_compositor() {
+        if !InputAccess::detect().is_ready() {
+            return;
+        }
+        let Ok(mut input) = WaylandInput::open() else {
+            return;
+        };
+        let layouts = input.layouts().expect("layouts");
+        if layouts.len() < 2 {
+            return;
+        }
+        let start = input.active_layout().expect("active layout").id;
+        let target = layouts
+            .iter()
+            .find(|layout| layout.id != start)
+            .expect("another layout")
+            .id
+            .clone();
+        let target_index: usize = target.parse().expect("group index");
+        let switched = input.set_layout(&target);
+        // Read the compositor itself, not the cached group.
+        let reached = crate::layout_group::current_group();
+        let _ = input.set_layout(&start);
+        switched.expect("switch layout");
+        assert_eq!(reached, Some(target_index), "the compositor did not switch");
     }
 
     #[test]

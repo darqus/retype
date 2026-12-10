@@ -552,9 +552,29 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
                     }
                     Err(error) => println!("layouts: error: {error}"),
                 }
-                match platform.active_layout() {
-                    Ok(layout) => println!("active layout: {} ({})", layout.name, layout.id),
-                    Err(error) => println!("active layout: error: {error}"),
+                // On Wayland the XWayland group lags behind the compositor,
+                // so report the compositor's own choice when it is known.
+                let compositor_group = if session.display_server == DisplayServer::Wayland {
+                    retype_wayland::layout_group::current_group()
+                } else {
+                    None
+                };
+                match compositor_group {
+                    Some(group) => {
+                        match platform.layouts().ok().and_then(|l| l.get(group).cloned()) {
+                            Some(layout) => {
+                                println!(
+                                    "active layout: {} ({}) [compositor]",
+                                    layout.name, layout.id
+                                )
+                            }
+                            None => println!("active layout: unknown group {group}"),
+                        }
+                    }
+                    None => match platform.active_layout() {
+                        Ok(layout) => println!("active layout: {} ({})", layout.name, layout.id),
+                        Err(error) => println!("active layout: error: {error}"),
+                    },
                 }
             }
             Err(error) => println!("x11 backend: unavailable: {error}"),

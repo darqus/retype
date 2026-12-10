@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 46 · 🟡 2 · 🟠 46 · ❌ 26.
+Total: 120 requirements — ✅ 47 · 🟡 2 · 🟠 45 · ❌ 26.
 
 ## app-integration
 
@@ -135,7 +135,7 @@ Total: 120 requirements — ✅ 46 · 🟡 2 · 🟠 46 · ❌ 26.
 | Data minimization and retention | 🟠 |  |
 | Sensitive input protection | 🟠 |  |
 | Local file protection | 🟠 |  |
-| Encryption at rest | ❌ | Diary and clipboard persistence do not exist yet. |
+| Encryption at rest | 🟠 | The diary is encrypted when a password is set; the clipboard history is not. |
 | Just-in-time permission requests | 🟠 |  |
 | User data deletion | 🟠 |  |
 | Update integrity | ❌ | No updater exists yet. |
@@ -170,7 +170,7 @@ Total: 120 requirements — ✅ 46 · 🟡 2 · 🟠 46 · ❌ 26.
 | Diary is opt-in | ✅ |  |
 | Diary record rules | 🟠 | Lines recorded on Enter per window, with exclusions and secure input respected; clipboard auto-save and hotkeys missing. |
 | Diary retention | ✅ | Optional day-based retention. |
-| Diary protection | 🟠 | User-only file permissions; no password encryption yet. |
+| Diary protection | ✅ | User-only permissions; with `RETYPE_DIARY_PASSWORD` the file is sealed with Argon2id + ChaCha20-Poly1305 and the password is never stored. |
 | Diary viewer | 🟠 | CLI `retype diary list\|search\|export\|clear`; no GUI viewer. |
 
 ## text-replacement

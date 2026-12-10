@@ -21,3 +21,5 @@ retype-wayland = { path = "../retype-wayland" }
 ksni = { version = "0.3", features = ["blocking"] }
 futures-lite = "2"
 atspi = "0.24.0"
+argon2 = "0.5"
+ring = "0.17"

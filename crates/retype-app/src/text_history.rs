@@ -43,15 +43,40 @@ pub fn save_history(history: &ClipboardHistory) -> Result<(), String> {
     write_private(history_path(), &history.to_text())
 }
 
+/// Password configured for the diary, if any.
+pub fn diary_password() -> Option<String> {
+    std::env::var("RETYPE_DIARY_PASSWORD").ok()
+}
+
 pub fn load_diary() -> Diary {
-    diary_path()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| Diary::from_text(&text).ok())
-        .unwrap_or_default()
+    let Some(text) = diary_path().and_then(|path| fs::read_to_string(path).ok()) else {
+        return Diary::default();
+    };
+    let text = if crate::diary_crypto::is_encrypted(&text) {
+        let Some(password) = diary_password() else {
+            eprintln!("retype: diary is encrypted; set RETYPE_DIARY_PASSWORD");
+            return Diary::default();
+        };
+        match crate::diary_crypto::decrypt(&password, &text) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("retype: {error}");
+                return Diary::default();
+            }
+        }
+    } else {
+        text
+    };
+    Diary::from_text(&text).unwrap_or_default()
 }
 
 pub fn save_diary(diary: &Diary) -> Result<(), String> {
-    write_private(diary_path(), &diary.to_text())
+    let text = diary.to_text();
+    let text = match diary_password() {
+        Some(password) => crate::diary_crypto::encrypt(&password, &text)?,
+        None => text,
+    };
+    write_private(diary_path(), &text)
 }
 
 /// Mirror of the focused line, used to feed the diary.

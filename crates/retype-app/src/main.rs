@@ -4,6 +4,7 @@
 //! `retype-agent`, and suppress the agent's own injected events.
 
 mod dictionaries;
+mod diary_crypto;
 mod input_access;
 mod secure_input;
 mod sound;

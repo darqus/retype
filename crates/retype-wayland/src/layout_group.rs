@@ -6,14 +6,32 @@
 //! recently used first, so its first entry is the active layout. Other
 //! desktops fall back to the X11 group.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// An input source: the provider (`xkb`, `ibus`, ...) and its layout name.
 type Source = (String, String);
 
 /// Current layout group from the compositor, if it can be determined.
+///
+/// A small GNOME Shell extension writes the focused window's group to
+/// `$XDG_RUNTIME_DIR/retype-layout`; it is the only exact source. Without it,
+/// GNOME's global `mru-sources` is the best guess.
 pub fn current_group() -> Option<usize> {
-    gnome_group()
+    runtime_group().or_else(gnome_group)
+}
+
+fn runtime_file() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+    Some(Path::new(&dir).join("retype-layout"))
+}
+
+fn runtime_group() -> Option<usize> {
+    read_group_file(&runtime_file()?)
+}
+
+fn read_group_file(path: &Path) -> Option<usize> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
 }
 
 fn gsettings(key: &str) -> Option<String> {
@@ -70,6 +88,17 @@ mod tests {
 
     fn source(provider: &str, name: &str) -> Source {
         (provider.to_string(), name.to_string())
+    }
+
+    #[test]
+    fn reads_the_runtime_group_file() {
+        let path = std::env::temp_dir().join(format!("retype-layout-test-{}", std::process::id()));
+        std::fs::write(&path, "1\n").unwrap();
+        assert_eq!(read_group_file(&path), Some(1));
+        std::fs::write(&path, "garbage").unwrap();
+        assert_eq!(read_group_file(&path), None);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(read_group_file(&path), None);
     }
 
     #[test]

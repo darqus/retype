@@ -21,6 +21,8 @@ pub struct Config {
     pub injection: InjectionMode,
     pub layout_switch: LayoutSwitchShortcut,
     pub sound: bool,
+    /// Show the tray and floating layout indicators.
+    pub indicator: bool,
     pub autocorrect: bool,
     /// Restore the last layout used in each running application.
     pub per_app_layout: bool,
@@ -49,6 +51,7 @@ impl Default for Config {
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
+            indicator: true,
             autocorrect: false,
             per_app_layout: false,
             snippets: Vec::new(),
@@ -125,6 +128,7 @@ impl Config {
             "auto-switch" => self.auto_switch = parse_bool(line, value)?,
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
+            "indicator" => self.indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "per-app-layout" => self.per_app_layout = parse_bool(line, value)?,
             "clipboard-history" => self.clipboard_history = parse_bool(line, value)?,
@@ -186,6 +190,7 @@ impl Config {
             "auto-switch" => Some(self.auto_switch.to_string()),
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "sound" => Some(self.sound.to_string()),
+            "indicator" => Some(self.indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
             "per-app-layout" => Some(self.per_app_layout.to_string()),
             "clipboard-history" => Some(self.clipboard_history.to_string()),
@@ -208,6 +213,7 @@ impl Config {
         out.push_str(&format!("auto-switch = {}\n", self.auto_switch));
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
+        out.push_str(&format!("indicator = {}\n", self.indicator));
         out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
         out.push_str(&format!("per-app-layout = {}\n", self.per_app_layout));
         out.push_str(&format!("clipboard-history = {}\n", self.clipboard_history));
@@ -635,6 +641,18 @@ exclude-folder = /opt/games
         assert!(config.set("exclude-exe", "").is_err());
         assert!(config.exclusions.is_empty());
         assert!(config.set("nope", "1").is_err());
+    }
+
+    #[test]
+    fn parses_indicator_setting() {
+        assert!(Config::default().indicator);
+        assert!(!Config::parse("indicator = false\n").unwrap().indicator);
+        assert_eq!(
+            Config::parse("indicator = false\n")
+                .unwrap()
+                .get("indicator"),
+            Some("false".to_string())
+        );
     }
 
     #[test]

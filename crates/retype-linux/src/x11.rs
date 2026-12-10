@@ -255,6 +255,8 @@ pub struct X11Platform {
     injected: Vec<RawKey>,
     /// User keys pressed and not released yet, in press order.
     held: Vec<Keycode>,
+    /// Whether the floating layout indicator is shown.
+    indicator_enabled: bool,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -318,6 +320,7 @@ impl X11Platform {
             atoms,
             injected: Vec::new(),
             held: Vec::new(),
+            indicator_enabled: true,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -641,6 +644,16 @@ impl X11Platform {
         }
     }
 
+    /// Enable or disable the floating layout indicator.
+    pub fn set_indicator_enabled(&mut self, enabled: bool) {
+        self.indicator_enabled = enabled;
+        if !enabled {
+            if let Some(indicator) = &self.indicator {
+                let _ = self.conn.unmap_window(indicator.window);
+            }
+        }
+    }
+
     /// Create and show the floating layout indicator.
     pub fn show_indicator(&mut self, auto_switch: bool) -> Result<()> {
         if self.indicator.is_none() {
@@ -651,6 +664,9 @@ impl X11Platform {
 
     /// Redraw the indicator with the current layout and auto-switch state.
     pub fn update_indicator(&mut self, auto_switch: bool) -> Result<()> {
+        if !self.indicator_enabled {
+            return Ok(());
+        }
         let group = read_group(&self.conn)?;
         let text = match self
             .layout_infos

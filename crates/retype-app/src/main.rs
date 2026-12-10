@@ -607,8 +607,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
-    if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
-        eprintln!("retype: tray unavailable: {error}");
+    if config.indicator {
+        if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
+            eprintln!("retype: tray unavailable: {error}");
+        }
     }
 
     let session = SessionInfo::detect();
@@ -634,6 +636,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     }
 
     let mut platform = X11Platform::connect()?;
+    platform.set_indicator_enabled(config.indicator);
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
     for (id, key) in [
@@ -1268,8 +1271,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
-    if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
-        eprintln!("retype: tray unavailable: {error}");
+    if config.indicator {
+        if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
+            eprintln!("retype: tray unavailable: {error}");
+        }
     }
     let mut input = WaylandInput::open()?;
     input.set_paste_shortcut(config.paste_shortcut);

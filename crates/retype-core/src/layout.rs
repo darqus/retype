@@ -247,6 +247,23 @@ mod tests {
     }
 
     #[test]
+    fn strict_conversion_maps_internal_punctuation_to_letters() {
+        let pair = pair();
+        // `;` is the letter `ж`: a word typed on the wrong layout must come
+        // out whole, while an edge comma stays a comma.
+        assert_eq!(
+            pair.convert_from("ghjljk;fq", "en", ConversionMode::Strict)
+                .unwrap(),
+            "продолжай"
+        );
+        assert_eq!(
+            pair.convert_from("ghbdtn,", "en", ConversionMode::Strict)
+                .unwrap(),
+            "приветб"
+        );
+    }
+
+    #[test]
     fn english_to_russian() {
         let pair = pair();
         assert_eq!(

@@ -78,25 +78,16 @@ impl TokenBuffer {
             return None;
         }
 
-        if continues_token(c) {
-            if self.chars < self.max_len {
-                self.raw.push(c);
-                self.chars += 1;
-            } else {
-                self.overflowed = true;
-            }
-            return None;
-        }
-
-        // Terminating punctuation belongs to the raw token (so rules can see
-        // it) but not to the core.
+        // Everything else joins the token, punctuation included: `;` is the
+        // letter `ж` typed in the other layout, so only a whitespace boundary
+        // tells whether it was punctuation. `core` still trims the edges.
         if self.chars < self.max_len {
             self.raw.push(c);
             self.chars += 1;
         } else {
             self.overflowed = true;
         }
-        self.flush()
+        None
     }
 
     /// Remove the last character. Returns false when the buffer was empty.
@@ -170,10 +161,6 @@ fn starts_token(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-fn continues_token(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '\'' | '-' | '@' | '.' | '/' | ':' | '\\')
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,9 +210,22 @@ mod tests {
     }
 
     #[test]
-    fn terminating_punctuation_flushes() {
+    fn punctuation_waits_for_the_word_boundary() {
         let mut buffer = TokenBuffer::default();
-        let token = feed(&mut buffer, "ghbdtn,").unwrap();
+        // `;` is the letter `ж` in the other layout, so it stays in the core
+        // until the space decides the word ended.
+        assert!(feed(&mut buffer, "ghjljk;fq").is_none());
+        let token = buffer.push(' ').unwrap();
+        assert_eq!(token.raw, "ghjljk;fq");
+        assert_eq!(token.core, "ghjljk;fq");
+        assert_eq!(token.terminator, Some(' '));
+    }
+
+    #[test]
+    fn trailing_punctuation_stays_in_raw_but_not_core() {
+        let mut buffer = TokenBuffer::default();
+        assert!(feed(&mut buffer, "ghbdtn,").is_none());
+        let token = buffer.push(' ').unwrap();
         assert_eq!(token.raw, "ghbdtn,");
         assert_eq!(token.core, "ghbdtn");
     }

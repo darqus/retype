@@ -254,22 +254,38 @@ impl Engine {
             return EngineAction::None;
         };
         let target_id = target.id.clone();
+        // Judge the letters only: punctuation between them is ambiguous
+        // (`;` is the letter `ж` in the other layout), so it must not hide a
+        // mis-typed word from the detector.
+        let probe: String = token.core.chars().filter(|c| c.is_alphabetic()).collect();
+        let probe = if probe.is_empty() {
+            token.core.clone()
+        } else {
+            probe
+        };
         let Some(converted) = self
             .pair
-            .convert_from(&token.core, &active_id, ConversionMode::Text)
+            .convert_from(&probe, &active_id, ConversionMode::Text)
         else {
             return EngineAction::None;
         };
-        if converted == token.core {
+        if converted == probe {
             return EngineAction::None;
         }
 
-        let decision =
-            self.detector
-                .decide(&token.core, &converted, active_lang, target_lang, is_final);
+        let decision = self
+            .detector
+            .decide(&probe, &converted, active_lang, target_lang, is_final);
         if matches!(decision, Decision::Switch { .. }) {
+            // Replace the whole token: internal punctuation is typed as the
+            // corresponding letter in the target layout (`;` -> `ж`), while
+            // the edges keep their punctuation.
+            let converted_core = self
+                .pair
+                .convert_from(&token.core, &active_id, ConversionMode::Strict)
+                .unwrap_or_else(|| converted.clone());
             let converted_raw =
-                self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id);
+                self.raw_with_surroundings(&token.raw, &token.core, &converted_core, &active_id);
             return self.commit(
                 target_id,
                 format!("{}{suffix}", token.raw),
@@ -675,13 +691,13 @@ mod tests {
     #[test]
     fn punctuation_is_preserved_in_replacement() {
         let mut engine = Engine::default_ru_en();
-        let action = type_text(&mut engine, "ghbdtn,");
+        let action = type_text(&mut engine, "ghbdtn, ");
         assert_eq!(
             action,
             EngineAction::Switch {
                 target_layout: "ru".into(),
-                typed: "ghbdtn,".into(),
-                converted: "привет,".into(),
+                typed: "ghbdtn, ".into(),
+                converted: "привет, ".into(),
             }
         );
     }
@@ -729,11 +745,11 @@ mod tests {
             "en",
         );
         assert_eq!(
-            type_text(&mut engine, "ltkf&"),
+            type_text(&mut engine, "ltkf& "),
             EngineAction::Switch {
                 target_layout: "ru".into(),
-                typed: "ltkf&".into(),
-                converted: "дела?".into(),
+                typed: "ltkf& ".into(),
+                converted: "дела? ".into(),
             }
         );
 
@@ -742,11 +758,11 @@ mod tests {
             "en",
         );
         assert_eq!(
-            type_text(&mut engine, "ghbdtn,"),
+            type_text(&mut engine, "ghbdtn, "),
             EngineAction::Switch {
                 target_layout: "ru".into(),
-                typed: "ghbdtn,".into(),
-                converted: "привет,".into(),
+                typed: "ghbdtn, ".into(),
+                converted: "привет, ".into(),
             }
         );
     }

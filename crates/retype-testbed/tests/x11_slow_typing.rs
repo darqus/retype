@@ -35,6 +35,7 @@ fn typed_text_is_not_mangled() {
         ("600", "ghbdtn ", "привет "),
         ("300", "Ghbdtn ", "Привет "),
         ("300", "ghbdtn x", "привет x"),
+        ("300", "ghjljk;fq ", "продолжай "),
     ];
 
     for (delay, text, expected) in cases {

@@ -340,11 +340,11 @@ mod tests {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_active_layout("ru");
         assert_eq!(
-            typed(&mut agent, "ghbdtn&"),
+            typed(&mut agent, "ghbdtn& "),
             AgentAction::Switch {
                 target_language: "ru".into(),
-                typed: "ghbdtn&".into(),
-                converted: "привет?".into(),
+                typed: "ghbdtn& ".into(),
+                converted: "привет? ".into(),
             }
         );
     }
@@ -354,11 +354,11 @@ mod tests {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_active_layout("en");
         assert_eq!(
-            typed(&mut agent, "руддщ&"),
+            typed(&mut agent, "руддщ& "),
             AgentAction::Switch {
                 target_language: "en".into(),
-                typed: "руддщ&".into(),
-                converted: "hello&".into(),
+                typed: "руддщ& ".into(),
+                converted: "hello& ".into(),
             }
         );
     }

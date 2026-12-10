@@ -104,7 +104,7 @@ mod tests {
         );
         agent.set_active_layout("en");
         let mut action = retype_agent::AgentAction::None;
-        for c in "ltkf&".chars() {
+        for c in "ltkf& ".chars() {
             action = agent.on_key(retype_platform::KeyEvent {
                 key: retype_platform::Key::Char(c),
                 pressed: true,
@@ -121,7 +121,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(target_language, "ru");
-                assert_eq!(converted, "дела?");
+                assert_eq!(converted, "дела? ");
             }
             other => panic!("expected switch, got {other:?}"),
         }
@@ -182,11 +182,11 @@ mod tests {
     fn full_phrase_switches_every_token() {
         let mut agent = new_agent();
         assert_eq!(
-            type_text(&mut agent, "ghbdtn rfr ltkf&"),
+            type_text(&mut agent, "ghbdtn rfr ltkf& "),
             [
                 ("ghbdtn ".into(), "привет ".into()),
                 ("rfr ".into(), "как ".into()),
-                ("ltkf&".into(), "дела?".into()),
+                ("ltkf& ".into(), "дела? ".into()),
             ]
         );
     }
@@ -218,10 +218,10 @@ mod tests {
     fn punctuation_boundaries_are_converted() {
         let mut agent = new_agent();
         assert_eq!(
-            type_text(&mut agent, "ghbdtn, ltkf&"),
+            type_text(&mut agent, "ghbdtn, ltkf& "),
             [
-                ("ghbdtn,".into(), "привет,".into()),
-                ("ltkf&".into(), "дела?".into()),
+                ("ghbdtn, ".into(), "привет, ".into()),
+                ("ltkf& ".into(), "дела? ".into()),
             ]
         );
     }

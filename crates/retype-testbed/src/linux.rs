@@ -3,7 +3,8 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::BorrowedFd;
-use std::process::{ExitCode, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitCode, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,9 +22,10 @@ pub fn main() -> ExitCode {
         "click" => click(&rest),
         "vkbd" => dump_vkbd(&rest),
         "pty" => run_pty(&rest),
+        "x11" => run_x11(&rest),
         other => {
             eprintln!("retype-testbed: unknown command `{other}`");
-            eprintln!("commands: type, click, vkbd, pty");
+            eprintln!("commands: type, click, vkbd, pty, x11");
             return ExitCode::FAILURE;
         }
     };
@@ -280,4 +282,315 @@ fn escaped_output(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+/// Options for the isolated X11 run.
+#[derive(Debug, PartialEq, Eq)]
+struct X11Options {
+    text: String,
+    daemon: Option<PathBuf>,
+    display: Option<String>,
+}
+
+fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
+    let mut text = None;
+    let mut daemon = None;
+    let mut display = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--daemon" => {
+                index += 1;
+                daemon = Some(PathBuf::from(
+                    args.get(index).ok_or("`--daemon` needs a path")?,
+                ));
+            }
+            "--display" => {
+                index += 1;
+                display = Some(args.get(index).ok_or("`--display` needs a value")?.clone());
+            }
+            other if text.is_none() => text = Some(other.to_string()),
+            other => return Err(format!("unexpected argument `{other}`")),
+        }
+        index += 1;
+    }
+    Ok(X11Options {
+        text: text.ok_or("x11 needs text")?,
+        daemon,
+        display,
+    })
+}
+
+/// Child processes and server files cleaned up when the run ends.
+#[derive(Default)]
+struct Children {
+    processes: Vec<Child>,
+    files: Vec<PathBuf>,
+}
+
+impl Children {
+    fn spawn(&mut self, child: Child) {
+        self.processes.push(child);
+    }
+}
+
+impl Drop for Children {
+    fn drop(&mut self) {
+        for child in &mut self.processes {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        // A killed X server leaves its socket and lock behind.
+        for path in &self.files {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn run_x11(args: &[String]) -> Result<(), String> {
+    let options = parse_x11_args(args)?;
+    let display = match options.display.clone() {
+        Some(display) => display,
+        None => free_display()?,
+    };
+    if xdotool(&display, &["getdisplaygeometry"]).is_ok() {
+        return Err(format!("display {display} is already in use"));
+    }
+
+    let dir = work_dir();
+    let config_home = dir.join("config");
+    let config_file = config_home.join("retype").join("config.conf");
+    std::fs::create_dir_all(config_file.parent().unwrap())
+        .map_err(|error| format!("cannot create {}: {error}", config_file.display()))?;
+    std::fs::write(
+        &config_file,
+        "auto-switch = true\nsound = false\ninjection = paste\npaste-shortcut = ctrl-shift-v\n",
+    )
+    .map_err(|error| error.to_string())?;
+    let received = dir.join("received.txt");
+    let _ = std::fs::remove_file(&received);
+
+    let mut children = Children::default();
+
+    // -noreset keeps the keyboard layout when the last client disconnects.
+    children.spawn(
+        Command::new("Xvfb")
+            .args([&display, "-noreset", "-screen", "0", "1024x768x24"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start Xvfb: {error}"))?,
+    );
+    children.files.push(x_socket(&display));
+    children.files.push(x_lock(&display));
+    wait_for(
+        &format!("X server on {display}"),
+        Duration::from_secs(5),
+        || xdotool(&display, &["getdisplaygeometry"]).ok().map(|_| ()),
+    )?;
+
+    // The daemon caches the layout list at connect time.
+    run_tool(None, "setxkbmap", &["-layout", "us,ru"], Some(&display))?;
+
+    let command = format!("cat > {}", received.display());
+    children.spawn(
+        Command::new("xterm")
+            .args([
+                "-title",
+                "retype-testbed",
+                "-e",
+                "bash",
+                "--norc",
+                "-c",
+                &command,
+            ])
+            .env("DISPLAY", &display)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start xterm: {error}"))?,
+    );
+    let window = wait_for("the test window", Duration::from_secs(5), || {
+        xdotool(&display, &["search", "--name", "retype-testbed"])
+            .ok()
+            .and_then(|out| out.lines().next().map(str::to_string))
+    })?;
+    xdotool(&display, &["windowfocus", &window])?;
+
+    let daemon = options
+        .daemon
+        .or_else(default_daemon)
+        .ok_or("no retype binary: pass `--daemon PATH` or set RETYPE_BIN")?;
+    children.spawn(
+        Command::new(&daemon)
+            .env("DISPLAY", &display)
+            .env("XDG_SESSION_TYPE", "x11")
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
+    );
+    thread::sleep(Duration::from_millis(700));
+
+    xdotool(&display, &["type", "--delay", "120", "--", &options.text])?;
+    thread::sleep(Duration::from_millis(1500));
+    xdotool(&display, &["key", "Return"])?;
+
+    let text = wait_for("the text in the window", Duration::from_secs(3), || {
+        std::fs::read_to_string(&received)
+            .ok()
+            .filter(|text| !text.is_empty())
+    })?;
+    println!("received: {}", text.trim_end_matches('\n'));
+    Ok(())
+}
+
+fn work_dir() -> PathBuf {
+    let base = if Path::new("/tmp/opencode").is_dir() {
+        PathBuf::from("/tmp/opencode")
+    } else {
+        std::env::temp_dir()
+    };
+    base.join(format!("retype-testbed-x11-{}", std::process::id()))
+}
+
+fn x_socket(display: &str) -> PathBuf {
+    let number = display
+        .split_once(':')
+        .map(|(_, rest)| rest)
+        .unwrap_or(display)
+        .split('.')
+        .next()
+        .unwrap_or("0");
+    PathBuf::from(format!("/tmp/.X11-unix/X{number}"))
+}
+
+fn x_lock(display: &str) -> PathBuf {
+    let number = display
+        .split_once(':')
+        .map(|(_, rest)| rest)
+        .unwrap_or(display)
+        .split('.')
+        .next()
+        .unwrap_or("0");
+    PathBuf::from(format!("/tmp/.X{number}-lock"))
+}
+
+/// First display number without a socket or lock file.
+fn free_display() -> Result<String, String> {
+    (90..=120)
+        .map(|number| format!(":{number}"))
+        .find(|display| !x_socket(display).exists() && !x_lock(display).exists())
+        .ok_or_else(|| "no free X display".to_string())
+}
+
+fn default_daemon() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("RETYPE_BIN") {
+        return Some(PathBuf::from(path));
+    }
+    let local = PathBuf::from("target/debug/retype");
+    Some(if local.exists() {
+        local
+    } else {
+        PathBuf::from("retype")
+    })
+}
+
+fn xdotool(display: &str, args: &[&str]) -> Result<String, String> {
+    let output = run_tool(None, "xdotool", args, Some(display))?;
+    Ok(output.trim().to_string())
+}
+
+fn run_tool(
+    input: Option<&str>,
+    program: &str,
+    args: &[&str],
+    display: Option<&str>,
+) -> Result<String, String> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(display) = display {
+        command.env("DISPLAY", display);
+    }
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("cannot start {program}: {error}"))?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        stdin
+            .write_all(input.as_bytes())
+            .map_err(|error| error.to_string())?;
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| format!("{program}: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{program} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn wait_for<T>(
+    what: &str,
+    timeout: Duration,
+    mut check: impl FnMut() -> Option<T>,
+) -> Result<T, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Some(value) = check() {
+            return Ok(value);
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("timed out waiting for {what}"));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_x11_arguments() {
+        let args = |text: &[&str]| -> Vec<String> { text.iter().map(|a| a.to_string()).collect() };
+        let options = parse_x11_args(&args(&[
+            "ghbdtn ",
+            "--daemon",
+            "/bin/retype",
+            "--display",
+            ":42",
+        ]))
+        .unwrap();
+        assert_eq!(
+            options,
+            X11Options {
+                text: "ghbdtn ".into(),
+                daemon: Some(PathBuf::from("/bin/retype")),
+                display: Some(":42".into()),
+            }
+        );
+        assert!(parse_x11_args(&args(&[])).is_err());
+        assert!(parse_x11_args(&args(&["a", "b"])).is_err());
+        assert!(parse_x11_args(&args(&["a", "--daemon"])).is_err());
+    }
+
+    #[test]
+    fn display_socket_number() {
+        assert_eq!(x_socket(":99"), PathBuf::from("/tmp/.X11-unix/X99"));
+        assert_eq!(x_socket(":0.1"), PathBuf::from("/tmp/.X11-unix/X0"));
+    }
 }

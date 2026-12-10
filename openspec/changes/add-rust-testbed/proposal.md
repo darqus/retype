@@ -19,7 +19,11 @@ The project is written in Rust; its developer tooling should be too.
   - `pty <bytes>` - feed escaped bytes to an interactive bash in a pty and
     print what it renders, to model the target application without touching
     the user's session.
-- Unit tests for the escaped-byte parser.
+  - `x11 <text>` - start an isolated `Xvfb` server, an `xterm` and the daemon,
+    type `text` with `xdotool`, and print exactly what the window received.
+    This closes the loop without the user's desktop: no screen recordings
+    needed and no keystrokes outside the test display.
+- Unit tests for the escaped-byte parser and the X11 argument/socket helpers.
 
 ## Impact
 

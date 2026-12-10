@@ -2,7 +2,10 @@
 
 - [x] Add the crate to the workspace.
 - [x] Implement `type`, `click`, `vkbd`, and `pty`.
-- [x] Unit tests for the escaped-byte parser.
-- [ ] Use it for the live input regression: virtual keyboard -> daemon ->
+- [x] Implement `x11`: isolated `Xvfb` display with an `xterm` target and the
+      daemon, reporting the text the window actually received.
+- [x] Unit tests for the escaped-byte parser and the X11 helpers.
+- [x] Use it for the live input regression: virtual keyboard -> daemon ->
       captured virtual-keyboard stream -> pty model.
+- [x] Isolated windowed loop: `retype-testbed x11 'ghbdtn '` -> `привет `.
 - [ ] Move the remaining ad-hoc harness scripts into it.

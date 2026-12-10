@@ -635,10 +635,12 @@ mod tests {
                 daemon: Some(PathBuf::from("/bin/retype")),
                 display: Some(":42".into()),
                 paste: false,
+                delay: 120,
             }
         );
-        let pasted = parse_x11_args(&args(&["привет ", "--paste"])).unwrap();
+        let pasted = parse_x11_args(&args(&["привет ", "--paste", "--delay", "300"])).unwrap();
         assert!(pasted.paste);
+        assert_eq!(pasted.delay, 300);
         assert!(parse_x11_args(&args(&[])).is_err());
         assert!(parse_x11_args(&args(&["a", "b"])).is_err());
         assert!(parse_x11_args(&args(&["a", "--daemon"])).is_err());

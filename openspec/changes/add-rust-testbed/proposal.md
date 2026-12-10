@@ -1,0 +1,27 @@
+# Change: add-rust-testbed
+
+## Why
+
+Live input debugging relied on throwaway shell and Python snippets that were
+never part of the project: virtual keyboard helpers, clipboard probes, and a
+pty model of the shell. They were written, used once, and deleted, so every
+session started from scratch and nothing could be rerun.
+
+The project is written in Rust; its developer tooling should be too.
+
+## What Changes
+
+- Add `retype-testbed`, a developer binary in the workspace.
+- Commands:
+  - `type <text> [delay-ms] [wait-file]` - type on a virtual keyboard.
+  - `click <x> <y>` - click with a virtual absolute pointer (0..32767).
+  - `vkbd <seconds>` - dump events emitted by the Retype virtual keyboard.
+  - `pty <bytes>` - feed escaped bytes to an interactive bash in a pty and
+    print what it renders, to model the target application without touching
+    the user's session.
+- Unit tests for the escaped-byte parser.
+
+## Impact
+
+- New crate: `crates/retype-testbed` (Linux only, no runtime dependency).
+- No change to shipped binaries or their dependencies.

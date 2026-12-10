@@ -33,8 +33,8 @@ pub fn encrypt(password: &str, plaintext: &str) -> Result<String, String> {
         .map_err(|_| "diary: no randomness".to_string())?;
 
     let key = derive_key(password, &salt)?;
-    let unbound = UnboundKey::new(&CHACHA20_POLY1305, &key)
-        .map_err(|_| "diary: bad key".to_string())?;
+    let unbound =
+        UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| "diary: bad key".to_string())?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::assume_unique_for_key(nonce_bytes);
 
@@ -56,19 +56,17 @@ pub fn decrypt(password: &str, text: &str) -> Result<String, String> {
     if lines.next() != Some(MAGIC) {
         return Err("diary: not encrypted".into());
     }
-    let salt = unhex(lines.next().ok_or("diary: missing salt")?)
-        .ok_or("diary: bad salt")?;
-    let nonce_bytes = unhex(lines.next().ok_or("diary: missing nonce")?)
-        .ok_or("diary: bad nonce")?;
-    let mut sealed = unhex(lines.next().ok_or("diary: missing data")?)
-        .ok_or("diary: bad data")?;
+    let salt = unhex(lines.next().ok_or("diary: missing salt")?).ok_or("diary: bad salt")?;
+    let nonce_bytes =
+        unhex(lines.next().ok_or("diary: missing nonce")?).ok_or("diary: bad nonce")?;
+    let mut sealed = unhex(lines.next().ok_or("diary: missing data")?).ok_or("diary: bad data")?;
     if salt.len() != SALT_LEN || nonce_bytes.len() != NONCE_LEN {
         return Err("diary: damaged file".into());
     }
 
     let key = derive_key(password, &salt)?;
-    let unbound = UnboundKey::new(&CHACHA20_POLY1305, &key)
-        .map_err(|_| "diary: bad key".to_string())?;
+    let unbound =
+        UnboundKey::new(&CHACHA20_POLY1305, &key).map_err(|_| "diary: bad key".to_string())?;
     let key = LessSafeKey::new(unbound);
     let nonce = Nonce::assume_unique_for_key(
         nonce_bytes
@@ -84,8 +82,8 @@ pub fn decrypt(password: &str, text: &str) -> Result<String, String> {
 
 fn derive_key(password: &str, salt: &[u8]) -> Result<[u8; KEY_LEN], String> {
     // 19 MiB, 2 passes: memory-hard but acceptable for an interactive unlock.
-    let params = Params::new(19 * 1024, 2, 1, Some(KEY_LEN))
-        .map_err(|error| format!("diary: {error}"))?;
+    let params =
+        Params::new(19 * 1024, 2, 1, Some(KEY_LEN)).map_err(|error| format!("diary: {error}"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     let mut key = [0u8; KEY_LEN];
     argon
@@ -144,7 +142,10 @@ mod tests {
     #[test]
     fn plaintext_is_not_encrypted() {
         assert!(!is_encrypted("# retype diary v1\n"));
-        assert_eq!(decrypt("x", "# retype diary v1\n").unwrap_err(), "diary: not encrypted");
+        assert_eq!(
+            decrypt("x", "# retype diary v1\n").unwrap_err(),
+            "diary: not encrypted"
+        );
     }
 
     #[test]

@@ -3,8 +3,8 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
-mod dictionaries;
 mod diary_crypto;
+mod dictionaries;
 mod input_access;
 mod secure_input;
 mod sound;
@@ -635,6 +635,25 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         agent.set_active_layout(&language);
     }
     let secure = secure_input::start_monitor();
+
+    let mut diary = text_history::load_diary();
+    diary.set_enabled(config.diary);
+    diary.set_min_words(config.diary_min_words);
+    diary.set_retention_days(
+        (config.diary_retention_days > 0).then_some(config.diary_retention_days),
+    );
+    diary.retain(text_history::now_secs());
+    let mut diary_capture = text_history::DiaryCapture::default();
+    let capture_pause = Arc::new(AtomicU64::new(0));
+    let history = Arc::new(Mutex::new(text_history::load_history(&config)));
+    if config.clipboard_history {
+        text_history::spawn_clipboard_capture(
+            Arc::clone(&history),
+            secure.clone(),
+            Arc::clone(&capture_pause),
+            config.clipboard_persist,
+        );
+    }
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
     let mut pending_selection: Option<SelectionTool> = None;
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
@@ -673,6 +692,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         &mut platform,
                         &mut guard,
                         &secure,
+                        &capture_pause,
                         target_language,
                         typed,
                         converted,
@@ -713,6 +733,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         app.window_title.is_some()
                     );
                 }
+                diary_capture.set_context(
+                    app.executable.as_deref().and_then(|path| path.to_str()),
+                    app.window_title.as_deref(),
+                );
                 agent.set_context(&app);
             }
         }
@@ -748,11 +772,17 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             sync_layout(&mut platform, &mut agent, auto, &layout_state);
         }
 
+        let key = event.key.clone();
+        let action = agent.on_key(event);
+        if diary.enabled() && feed_diary(&key, &action, &mut diary_capture, &mut diary) {
+            let _ = text_history::save_diary(&diary);
+        }
+
         if let AgentAction::Switch {
             target_language,
             typed,
             converted,
-        } = agent.on_key(event)
+        } = action
         {
             if !x11_input_is_quiet(&mut platform, &mut queued) {
                 if debug_enabled() {
@@ -765,6 +795,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 &mut platform,
                 &mut guard,
                 &secure,
+                &capture_pause,
                 target_language,
                 typed,
                 converted,
@@ -1306,6 +1337,7 @@ fn apply_switch(
     platform: &mut X11Platform,
     guard: &mut SyntheticGuard,
     secure: &secure_input::SharedSecureInput,
+    capture_pause: &AtomicU64,
     target_language: String,
     typed: String,
     converted: String,
@@ -1322,6 +1354,7 @@ fn apply_switch(
         typed,
         converted,
     };
+    capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let outcome = {
         let mut target = SecuredTarget {
             inner: &mut *platform,

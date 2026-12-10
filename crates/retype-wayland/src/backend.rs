@@ -738,6 +738,19 @@ mod tests {
     }
 
     #[test]
+    fn autorepeat_keeps_modifier_state() {
+        let mut state = ModifierState::default();
+        for value in [1, 2, 2, 2] {
+            if let Some(down) = modifier_change(value) {
+                state.update(KEY_LEFTSHIFT, down);
+            }
+        }
+        assert!(state.shift, "autorepeat must not release Shift");
+        state.update(KEY_LEFTSHIFT, modifier_change(0).unwrap());
+        assert!(!state.shift);
+    }
+
+    #[test]
     fn keyboard_detection_requires_text_keys() {
         let mut keys = AttributeSet::<KeyCode>::new();
         keys.insert(KeyCode::KEY_A);

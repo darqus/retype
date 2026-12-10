@@ -253,6 +253,8 @@ pub struct X11Platform {
     modifiers: ModifierState,
     atoms: Atoms,
     injected: Vec<RawKey>,
+    /// User keys pressed and not released yet, in press order.
+    held: Vec<Keycode>,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -315,6 +317,7 @@ impl X11Platform {
             modifiers: ModifierState::default(),
             atoms,
             injected: Vec::new(),
+            held: Vec::new(),
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -331,6 +334,26 @@ impl X11Platform {
     /// Drain the key events injected since the last call.
     pub fn take_injected(&mut self) -> Vec<RawKey> {
         std::mem::take(&mut self.injected)
+    }
+
+    /// Remember a user key event so a replacement can wait for its release.
+    ///
+    /// Only events that passed the synthetic guard belong here: an injected
+    /// press swallowed by the X server would otherwise leave a phantom key
+    /// down forever.
+    pub fn track_key(&mut self, raw: RawKey) {
+        if raw.pressed {
+            if !self.held.contains(&raw.keycode) {
+                self.held.push(raw.keycode);
+            }
+        } else {
+            self.held.retain(|keycode| *keycode != raw.keycode);
+        }
+    }
+
+    /// Whether a user key is still held down.
+    pub fn key_held(&self) -> bool {
+        !self.held.is_empty()
     }
 
     /// Re-read the active XKB group into the capture cache.
@@ -952,12 +975,9 @@ impl TextInjector for X11Platform {
     }
 
     fn send_backspaces(&mut self, count: usize) -> Result<()> {
-        if count > 0 {
-            // The key that ended the token may not be in the field yet. Give
-            // the target time to process it before deleting, otherwise the
-            // backspaces eat the character before the token.
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+        // The caller only replaces after the input went idle, so the key that
+        // ended the token is already in the field. Sleeping here would leave a
+        // window in which the next user key can arrive and be deleted.
         for _ in 0..count {
             self.send_key(self.keymap.backspace, false)?;
         }

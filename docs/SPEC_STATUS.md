@@ -104,7 +104,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | Keyboard hook latency | 🟠 | Core benchmark only; no OS hook measurement. |
 | Bounded memory | ✅ |  |
 | Idle resource usage | ❌ |  |
-| Input ordering and no loss | 🟠 |  |
+| Input ordering and no loss | 🟠 | Slow-typing regression in the X11 testbed passes at 120/300/600 ms; the Wayland path still relies on an idle check, not input ownership. |
 | Watchdog and self-recovery | 🟠 |  |
 | Crash isolation | 🟠 |  |
 | Startup time | ❌ |  |
@@ -131,7 +131,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | No network access by default | ✅ |  |
-| No typed text in logs | ✅ |  |
+| No typed text in logs | ✅ | Characters are never logged by default; text appears only with the explicit `RETYPE_DEBUG_TEXT` switch. |
 | Data minimization and retention | 🟠 |  |
 | Sensitive input protection | 🟠 |  |
 | Local file protection | 🟠 |  |
@@ -180,7 +180,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | Delete-and-retype replacement | ✅ |  |
 | Preflight editability check | 🟠 |  |
 | Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
-| Input serialization during replacement | 🟠 | Backspacing waits 50 ms so the key that ended the token is processed first; a pending-input check and a short grab cover the rest. X11 and privileged Wayland. |
+| Input serialization during replacement | 🟠 | Replacements wait for the triggering key's release and for a typing pause, and the unconverted tail is not retyped in the target layout. Full grab-plus-replay ownership on Wayland is deferred. |
 | Transaction timeout and rollback | ✅ |  |
 | Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
 | Characters not reachable from the active layout | 🟠 |  |

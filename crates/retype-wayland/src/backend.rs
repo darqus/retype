@@ -65,6 +65,8 @@ pub struct WaylandInput {
     receiver: Receiver<RawKey>,
     /// Events moved out of the channel and waiting to be processed again.
     pending: VecDeque<RawKey>,
+    /// Physical keys pressed and not released yet.
+    held: Vec<u16>,
     /// Duplicated keyboard fds, used to grab input during a replacement.
     grab_fds: Vec<OwnedFd>,
     virtual_keyboard: VirtualDevice,
@@ -178,6 +180,7 @@ impl WaylandInput {
         Ok(Self {
             receiver,
             pending: VecDeque::new(),
+            held: Vec::new(),
             grab_fds,
             virtual_keyboard,
             keymap,
@@ -206,6 +209,7 @@ impl WaylandInput {
                     .recv()
                     .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?,
             };
+            self.track_held(&raw);
             if std::env::var_os("RETYPE_DEBUG").is_some() {
                 eprintln!("retype: raw key {} value {}", raw.keycode, raw.value);
             }
@@ -284,6 +288,7 @@ impl WaylandInput {
                 }
             };
 
+            self.track_held(&raw);
             let pressed = raw.value == 1;
             if let Some(tracked) = ModifierState::tracked(raw.keycode) {
                 if let Some(down) = modifier_change(raw.value) {
@@ -360,6 +365,20 @@ impl WaylandInput {
         for raw in events {
             self.pending.push_back(raw);
         }
+    }
+
+    /// Remember a physical key event for the release checks.
+    fn track_held(&mut self, raw: &RawKey) {
+        if raw.value == 0 {
+            self.held.retain(|keycode| *keycode != raw.keycode);
+        } else if !self.held.contains(&raw.keycode) {
+            self.held.push(raw.keycode);
+        }
+    }
+
+    /// Whether a physical key is still held down.
+    pub fn key_held(&self) -> bool {
+        !self.held.is_empty()
     }
 
     /// Whether a non-modifier key press is already queued.
@@ -519,6 +538,7 @@ impl WaylandInput {
         // dropping the other keys.
         let queued: Vec<RawKey> = self.pending.drain(..).collect();
         for raw in queued {
+            self.track_held(&raw);
             if ModifierState::tracked(raw.keycode).is_some() {
                 if let Some(down) = modifier_change(raw.value) {
                     self.modifiers.update(raw.keycode, down);
@@ -544,6 +564,7 @@ impl WaylandInput {
                     return Err(PlatformError::new("Wayland input: capture stopped"))
                 }
             };
+            self.track_held(&raw);
             if ModifierState::tracked(raw.keycode).is_some() {
                 if let Some(down) = modifier_change(raw.value) {
                     self.modifiers.update(raw.keycode, down);

@@ -30,8 +30,8 @@ use retype_core::prelude::{Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
-    AppContextProvider, Clipboard as _, Key, LayoutController, LayoutInfo, PasteShortcut,
-    Result as PlatformResult, SecureInputProvider, TextInjector,
+    AppContextProvider, Clipboard as _, InjectionMode, Key, LayoutController, LayoutInfo,
+    PasteShortcut, Result as PlatformResult, SecureInputProvider, TextInjector,
 };
 use retype_wayland::WaylandInput;
 
@@ -666,6 +666,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     );
 
     let mut queued: VecDeque<X11Event> = VecDeque::new();
+    // A run of typed text whose conversion waits for the input to pause, so a
+    // replacement never races the next keystroke.
+    let mut deferred: Option<Deferred> = None;
     loop {
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
@@ -673,9 +676,25 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             let _ = platform.update_indicator(shared);
         }
 
-        let event = match queued.pop_front() {
-            Some(event) => event,
-            None => platform.next_event()?,
+        let event = if deferred.is_some() {
+            match next_x11_event_timeout(&mut platform, &mut queued, REPLACEMENT_IDLE)? {
+                Some(event) => event,
+                None => {
+                    flush_x11_deferred(
+                        &mut platform,
+                        &mut guard,
+                        &secure,
+                        &capture_pause,
+                        &mut deferred,
+                    );
+                    continue;
+                }
+            }
+        } else {
+            match queued.pop_front() {
+                Some(event) => event,
+                None => platform.next_event()?,
+            }
         };
         let raw = match event {
             X11Event::Key(raw) => raw,
@@ -690,6 +709,8 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     converted,
                 } = agent.on_hotkey(&id)
                 {
+                    // The manual action covers the same text.
+                    deferred = None;
                     apply_switch(
                         &mut platform,
                         &mut guard,
@@ -759,8 +780,17 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             KeySignature::new(raw.keycode as u32, raw.pressed),
             Instant::now(),
         ) {
+            if debug_enabled() {
+                eprintln!(
+                    "retype: guard dropped key {} {} (still armed: {})",
+                    raw.keycode,
+                    if raw.pressed { "down" } else { "up" },
+                    guard.is_armed()
+                );
+            }
             continue;
         }
+        platform.track_key(raw);
 
         let event = platform.translate(raw);
         let shared = auto_switch_state.load(Ordering::Relaxed);
@@ -769,6 +799,25 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             let _ = platform.update_indicator(shared);
         }
         agent.set_secure(secure.get());
+
+        // Only presses change the text: X11 delivers releases too.
+        if event.pressed {
+            if let Some(pending) = deferred.as_mut() {
+                match &event.key {
+                    Key::Char(c) => pending.push(*c),
+                    Key::Space => pending.push(' '),
+                    Key::Backspace => pending.backspace(),
+                    Key::Enter
+                    | Key::Tab
+                    | Key::ArrowLeft
+                    | Key::ArrowRight
+                    | Key::ArrowUp
+                    | Key::ArrowDown
+                    | Key::Escape => deferred = None,
+                    _ => {}
+                }
+            }
+        }
 
         if needs_layout_sync(&event.key) {
             let auto = agent.auto_switch();
@@ -787,41 +836,159 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             converted,
         } = action
         {
-            if !x11_input_is_quiet(&mut platform, &mut queued) {
-                if debug_enabled() {
-                    eprintln!("retype: more input arrived; replacement skipped");
+            let at_boundary = match deferred.as_mut() {
+                Some(pending) => {
+                    pending.apply(&target_language, &typed, &converted);
+                    pending.tail.is_empty()
                 }
-                agent.cancel_last_action();
-                continue;
+                None => {
+                    deferred = Some(Deferred::new(target_language, &typed, &converted));
+                    true
+                }
+            };
+            // At a boundary there is nothing unconverted after the word, so
+            // the replacement is exact. Run it as soon as the key that ended
+            // the word comes up, instead of waiting for the next pause.
+            if at_boundary && x11_wait_for_release(&mut platform, &mut queued, raw.keycode) {
+                flush_x11_deferred(
+                    &mut platform,
+                    &mut guard,
+                    &secure,
+                    &capture_pause,
+                    &mut deferred,
+                );
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
             }
-            apply_switch(
-                &mut platform,
-                &mut guard,
-                &secure,
-                &capture_pause,
-                target_language,
-                typed,
-                converted,
-            );
-            let _ = platform.update_indicator(agent.auto_switch());
-            refresh_tray_layout(&layout_state, &platform);
         }
     }
 }
 
-/// True when no key press is already queued in the X11 connection.
+/// Next X11 event, or `None` when `timeout` passes with no event.
 ///
-/// A replacement deletes text at the caret, so it must not run while newer
-/// keystrokes are waiting: the backspaces would delete them instead.
-fn x11_input_is_quiet(platform: &mut X11Platform, queued: &mut VecDeque<X11Event>) -> bool {
-    while let Ok(Some(event)) = platform.poll_event() {
-        queued.push_back(event);
+/// The connection has no timeout of its own here, so poll in small steps:
+/// 5 ms is far below a typing pause and costs nothing while idle.
+fn next_x11_event_timeout(
+    platform: &mut X11Platform,
+    queued: &mut VecDeque<X11Event>,
+    timeout: Duration,
+) -> PlatformResult<Option<X11Event>> {
+    if let Some(event) = queued.pop_front() {
+        return Ok(Some(event));
     }
-    !queued.iter().any(|event| match event {
-        X11Event::Key(raw) => raw.pressed,
-        X11Event::Hotkey(_) => true,
-        X11Event::IndicatorClicked | X11Event::LayoutChanged(_) => false,
-    })
+    if let Some(event) = platform.poll_event()? {
+        return Ok(Some(event));
+    }
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(remaining.min(Duration::from_millis(5)));
+        if let Some(event) = platform.poll_event()? {
+            return Ok(Some(event));
+        }
+    }
+}
+
+/// Wait for the key that ended the token to come up.
+///
+/// A press injected for a key that is still held is swallowed by the X
+/// server, so the last character of the replacement would never arrive.
+/// Returns false as soon as newer input arrives: that run is mirrored first
+/// and the idle wait takes over.
+fn x11_wait_for_release(
+    platform: &mut X11Platform,
+    queued: &mut VecDeque<X11Event>,
+    trigger: u8,
+) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(1000);
+    loop {
+        while let Ok(Some(event)) = platform.poll_event() {
+            queued.push_back(event);
+        }
+        let mut released = false;
+        for event in queued.iter() {
+            match event {
+                X11Event::Key(raw) => {
+                    // The main loop tracks these again when it reads them;
+                    // tracking is idempotent and keeps the held set current.
+                    platform.track_key(*raw);
+                    if raw.keycode == trigger {
+                        released |= !raw.pressed;
+                    } else if raw.pressed {
+                        return false;
+                    }
+                }
+                X11Event::Hotkey(_) => return false,
+                _ => {}
+            }
+        }
+        if released && !platform.key_held() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Apply a deferred X11 replacement once the input is idle and no key is held.
+///
+/// A press injected for a key that is still held is swallowed by the X
+/// server, so the last character of the replacement would never arrive.
+fn flush_x11_deferred(
+    platform: &mut X11Platform,
+    guard: &mut SyntheticGuard,
+    secure: &secure_input::SharedSecureInput,
+    capture_pause: &AtomicU64,
+    deferred: &mut Option<Deferred>,
+) {
+    let Some(pending) = deferred.take() else {
+        return;
+    };
+    if !pending.valid {
+        return;
+    }
+    // The unconverted tail was typed as it is and is already in the field.
+    // The next run has to start from it, otherwise its backspace count no
+    // longer matches what is before the caret.
+    let resume = (!pending.tail.is_empty())
+        .then(|| Deferred::resume(pending.target_language.clone(), pending.tail.clone()));
+    if pending.raw.is_empty() || pending.raw == pending.converted {
+        *deferred = resume;
+        return;
+    }
+    // Direct typing cannot reproduce the tail: it was typed in the previous
+    // layout, and typing it again in the target one would change it. Wait for
+    // the next conversion to cover it.
+    if !pending.tail.is_empty() {
+        *deferred = Some(pending);
+        return;
+    }
+    if platform.key_held() {
+        // Wait for the release: the next event re-arms the idle wait.
+        *deferred = Some(pending);
+        return;
+    }
+    if debug_enabled() {
+        eprintln!(
+            "retype: deferred replacement {} -> {} chars",
+            pending.raw.chars().count(),
+            pending.converted.chars().count()
+        );
+    }
+    apply_switch(
+        platform,
+        guard,
+        secure,
+        capture_pause,
+        pending.target_language,
+        pending.raw,
+        pending.converted,
+    );
 }
 
 /// Tool applied to the selected text.
@@ -1231,7 +1398,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             }
 
             if debug_enabled() {
-                eprintln!("retype: key {event:?}");
+                eprintln!("retype: key {}", key_label(&event.key));
             }
             action = agent.on_key(event);
         }
@@ -1259,16 +1426,35 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     }
 }
 
+/// Key category for logs: never the typed character.
+fn key_label(key: &Key) -> &'static str {
+    match key {
+        Key::Char(_) => "Char",
+        Key::Backspace => "Backspace",
+        Key::Enter => "Enter",
+        Key::Tab => "Tab",
+        Key::Escape => "Escape",
+        Key::Space => "Space",
+        Key::Pause => "Pause",
+        Key::ArrowLeft => "ArrowLeft",
+        Key::ArrowRight => "ArrowRight",
+        Key::ArrowUp => "ArrowUp",
+        Key::ArrowDown => "ArrowDown",
+        Key::Modifier(_) => "Modifier",
+        Key::Other => "Other",
+    }
+}
+
 /// True when no key press arrives in a short window.
 ///
 /// A replacement deletes text at the caret, so it must not run while the user
 /// is still typing: the backspaces would delete the newer characters.
 fn input_is_quiet(input: &mut WaylandInput) -> bool {
-    if input.pending_text_input() {
+    if input.pending_text_input() || input.key_held() {
         return false;
     }
     thread::sleep(Duration::from_millis(12));
-    !input.pending_text_input()
+    !input.pending_text_input() && !input.key_held()
 }
 
 /// How long typing must pause before deferred replacements are applied.
@@ -1364,6 +1550,13 @@ fn flush_deferred(
         .then(|| Deferred::resume(pending.target_language.clone(), pending.tail.clone()));
     if pending.raw.is_empty() || pending.raw == pending.converted {
         *deferred = resume;
+        return;
+    }
+    // Direct typing cannot reproduce the tail: it was typed in the previous
+    // layout, and typing it again in the target one would change it. Wait for
+    // the next conversion to cover it. A paste carries it unchanged.
+    if config.injection == InjectionMode::LayoutSwitch && !pending.tail.is_empty() {
+        *deferred = Some(pending);
         return;
     }
     // The previous paste may still be on its way into the field. Its

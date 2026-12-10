@@ -476,7 +476,9 @@ fn run_x11(args: &[String]) -> Result<(), String> {
                 .spawn()
                 .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
         );
-        thread::sleep(Duration::from_millis(700));
+        // Give the daemon time to connect and select raw key events: keys
+        // typed before that are never delivered to it.
+        thread::sleep(Duration::from_millis(1500));
         xdotool(
             &display,
             &[

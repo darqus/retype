@@ -10,4 +10,4 @@ pub mod x11;
 
 pub use clipboard::SystemClipboard;
 pub use session::{DisplayServer, SessionInfo};
-pub use x11::{PlannedKey, X11Event, X11Platform};
+pub use x11::{PlannedKey, RawKey, X11Event, X11Platform};

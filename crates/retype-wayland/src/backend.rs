@@ -191,7 +191,7 @@ impl WaylandInput {
             pending_signal: None,
             last_paste: None,
             paste_shortcut: PasteShortcut::CtrlV,
-            injection: InjectionMode::Paste,
+            injection: InjectionMode::LayoutSwitch,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
         })
     }
@@ -679,13 +679,16 @@ impl WaylandInput {
             .parse()
             .map_err(|_| PlatformError::new(format!("invalid layout id `{id}`")))?;
         if self.current_group()? == target {
+            self.group = target;
             return Ok(());
         }
-        for _ in 0..3 {
+        for _ in 0..2 {
             self.send_layout_shortcut()?;
-            let deadline = Instant::now() + Duration::from_millis(500);
+            let deadline = Instant::now() + Duration::from_millis(250);
             while Instant::now() < deadline {
                 if self.current_group()? == target {
+                    // Direct typing must use the layout that is now active.
+                    self.group = target;
                     return Ok(());
                 }
                 thread::sleep(Duration::from_millis(20));

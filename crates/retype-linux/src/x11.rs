@@ -194,6 +194,14 @@ impl X11Keymap {
     }
 
     fn lookup(&self, layout: &Layout, c: char) -> Option<(Keycode, bool)> {
+        // The layout tables describe character keys only; Space is a special
+        // key and is not one of the slots.
+        if c == ' ' {
+            return self
+                .keysym_keycodes
+                .get(&XK_SPACE)
+                .map(|keycode| (*keycode, false));
+        }
         for (slot, key) in layout.keys.iter().enumerate() {
             if key.unshifted == c {
                 return self

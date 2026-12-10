@@ -343,6 +343,58 @@ pub fn default_path() -> Option<PathBuf> {
     None
 }
 
+/// The platform data directory for Retype (clipboard history, diary).
+#[cfg(target_os = "linux")]
+pub fn data_dir() -> Option<PathBuf> {
+    linux_data_dir(
+        std::env::var_os("XDG_DATA_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub fn data_dir() -> Option<PathBuf> {
+    macos_data_dir(std::env::var_os("HOME").as_deref())
+}
+
+#[cfg(target_os = "windows")]
+pub fn data_dir() -> Option<PathBuf> {
+    windows_data_dir(std::env::var_os("APPDATA").as_deref())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+pub fn data_dir() -> Option<PathBuf> {
+    None
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn linux_data_dir(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
+    if let Some(dir) = xdg_data_home {
+        return Some(PathBuf::from(dir).join("retype"));
+    }
+    home.map(|home| {
+        PathBuf::from(home)
+            .join(".local")
+            .join("share")
+            .join("retype")
+    })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn macos_data_dir(home: Option<&OsStr>) -> Option<PathBuf> {
+    home.map(|home| {
+        PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("Retype")
+    })
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn windows_data_dir(appdata: Option<&OsStr>) -> Option<PathBuf> {
+    appdata.map(|dir| PathBuf::from(dir).join("Retype"))
+}
+
 #[cfg_attr(not(test), allow(dead_code))]
 fn linux_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
     if let Some(dir) = xdg_config_home {
@@ -375,6 +427,19 @@ fn windows_path(appdata: Option<&OsStr>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn data_dir_follows_the_platform_convention() {
+        assert_eq!(
+            linux_data_dir(Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/xdg/retype"))
+        );
+        assert_eq!(
+            linux_data_dir(None, Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.local/share/retype"))
+        );
+        assert_eq!(linux_data_dir(None, None), None);
+    }
 
     #[test]
     fn parses_a_full_config() {
@@ -508,6 +573,34 @@ exclude-folder = /opt/games
                 .join("Retype")
                 .join("config.conf")
         );
+    }
+
+    #[test]
+    fn macos_data_dir_uses_application_support() {
+        let path = macos_data_dir(Some(OsStr::new("/Users/u"))).unwrap();
+        assert_eq!(
+            path,
+            PathBuf::from("/Users/u")
+                .join("Library")
+                .join("Application Support")
+                .join("Retype")
+        );
+    }
+
+    #[test]
+    fn windows_data_dir_uses_appdata() {
+        let path = windows_data_dir(Some(OsStr::new("C:\\Users\\u\\AppData\\Roaming"))).unwrap();
+        assert_eq!(
+            path,
+            PathBuf::from("C:\\Users\\u\\AppData\\Roaming").join("Retype")
+        );
+    }
+
+    #[test]
+    fn no_data_dir_without_environment() {
+        assert_eq!(linux_data_dir(None, None), None);
+        assert_eq!(macos_data_dir(None), None);
+        assert_eq!(windows_data_dir(None), None);
     }
 
     #[test]

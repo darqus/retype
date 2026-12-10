@@ -7,6 +7,7 @@ mod dictionaries;
 mod input_access;
 mod secure_input;
 mod sound;
+mod text_history;
 mod tray;
 
 use std::collections::VecDeque;
@@ -47,6 +48,8 @@ enum Command {
     InvertCase,
     Number,
     Clipboard,
+    History,
+    Diary,
     Config,
     InputAccess,
     AutostartEnable,
@@ -104,6 +107,10 @@ fn main() -> ExitCode {
         Command::InvertCase => run_tool_command("case", &cli.positionals),
         Command::Number => run_tool_command("number", &cli.positionals),
         Command::Clipboard => run_clipboard_command(&cli.positionals),
+        Command::History => {
+            text_history::run_history_command(&cli.positionals, cli.config_path.as_deref())
+        }
+        Command::Diary => text_history::run_diary_command(&cli.positionals),
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::AutostartEnable => match retype_startup::enable() {
@@ -172,6 +179,8 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "case" => cli.command = Command::InvertCase,
             "number" => cli.command = Command::Number,
             "clipboard" => cli.command = Command::Clipboard,
+            "history" => cli.command = Command::History,
+            "diary" => cli.command = Command::Diary,
             "config" => cli.command = Command::Config,
             "input-access" => cli.command = Command::InputAccess,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
@@ -196,6 +205,8 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::InvertCase
                         | Command::Number
                         | Command::Clipboard
+                        | Command::History
+                        | Command::Diary
                         | Command::Config
                         | Command::InputAccess
                 ) =>
@@ -237,6 +248,10 @@ USAGE:
     retype number <number|N-M>     number to Russian words
     retype clipboard convert|translit|case
                                   transform the clipboard in place
+    retype history list|clear|copy <n>|convert <n>
+                                  inspect or act on the clipboard history
+    retype diary list|search <query>|export <path>|clear
+                                  inspect or export the typing diary
     retype config list
     retype config get <key>
     retype config set <key> <value>

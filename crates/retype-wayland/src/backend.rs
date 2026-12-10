@@ -403,15 +403,9 @@ impl WaylandInput {
             eprintln!("retype: the target did not read the clipboard");
         }
 
-        // Terminal paste shortcuts often leave the pasted text selected.
-        // Right collapses a selection to its end and is a no-op at end of line.
-        if matches!(
-            self.paste_shortcut,
-            PasteShortcut::CtrlShiftV | PasteShortcut::ShiftInsert
-        ) {
-            thread::sleep(Duration::from_millis(20));
-            self.tap(KeyCode(KEY_RIGHT))?;
-        }
+        // Do not send Right after the paste: an ESC[C in the middle of a
+        // bracketed paste makes readline end the paste early, which truncates
+        // the inserted text and can leave a stray `C`.
 
         self.pending_text = None;
         self.staged_text = None;

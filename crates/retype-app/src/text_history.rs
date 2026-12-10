@@ -26,21 +26,47 @@ pub fn diary_path() -> Option<PathBuf> {
     retype_config::data_dir().map(|dir| dir.join("diary.txt"))
 }
 
+/// Password configured for the clipboard history, if any.
+pub fn history_password() -> Option<String> {
+    std::env::var("RETYPE_HISTORY_PASSWORD").ok()
+}
+
 pub fn load_history(config: &Config) -> ClipboardHistory {
+    let empty = || ClipboardHistory::new(config.clipboard_capacity, config.clipboard_max_entry);
     let Some(path) = history_path() else {
-        return ClipboardHistory::new(config.clipboard_capacity, config.clipboard_max_entry);
+        return empty();
     };
     let Ok(text) = fs::read_to_string(path) else {
-        return ClipboardHistory::new(config.clipboard_capacity, config.clipboard_max_entry);
+        return empty();
+    };
+    let text = if crate::secure_text::is_encrypted(&text, crate::secure_text::HISTORY_MAGIC) {
+        let Some(password) = history_password() else {
+            eprintln!("retype: history is encrypted; set RETYPE_HISTORY_PASSWORD");
+            return empty();
+        };
+        match crate::secure_text::decrypt(&password, crate::secure_text::HISTORY_MAGIC, &text) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("retype: {error}");
+                return empty();
+            }
+        }
+    } else {
+        text
     };
     ClipboardHistory::from_text(&text, config.clipboard_capacity, config.clipboard_max_entry)
-        .unwrap_or_else(|_| {
-            ClipboardHistory::new(config.clipboard_capacity, config.clipboard_max_entry)
-        })
+        .unwrap_or_else(|_| empty())
 }
 
 pub fn save_history(history: &ClipboardHistory) -> Result<(), String> {
-    write_private(history_path(), &history.to_text())
+    let text = history.to_text();
+    let text = match history_password() {
+        Some(password) => {
+            crate::secure_text::encrypt(&password, crate::secure_text::HISTORY_MAGIC, &text)?
+        }
+        None => text,
+    };
+    write_private(history_path(), &text)
 }
 
 /// Password configured for the diary, if any.
@@ -52,12 +78,12 @@ pub fn load_diary() -> Diary {
     let Some(text) = diary_path().and_then(|path| fs::read_to_string(path).ok()) else {
         return Diary::default();
     };
-    let text = if crate::diary_crypto::is_encrypted(&text) {
+    let text = if crate::secure_text::is_encrypted(&text, crate::secure_text::DIARY_MAGIC) {
         let Some(password) = diary_password() else {
             eprintln!("retype: diary is encrypted; set RETYPE_DIARY_PASSWORD");
             return Diary::default();
         };
-        match crate::diary_crypto::decrypt(&password, &text) {
+        match crate::secure_text::decrypt(&password, crate::secure_text::DIARY_MAGIC, &text) {
             Ok(text) => text,
             Err(error) => {
                 eprintln!("retype: {error}");
@@ -73,7 +99,9 @@ pub fn load_diary() -> Diary {
 pub fn save_diary(diary: &Diary) -> Result<(), String> {
     let text = diary.to_text();
     let text = match diary_password() {
-        Some(password) => crate::diary_crypto::encrypt(&password, &text)?,
+        Some(password) => {
+            crate::secure_text::encrypt(&password, crate::secure_text::DIARY_MAGIC, &text)?
+        }
         None => text,
     };
     write_private(diary_path(), &text)

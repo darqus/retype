@@ -3,10 +3,10 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
-mod diary_crypto;
 mod dictionaries;
 mod input_access;
 mod secure_input;
+mod secure_text;
 mod sound;
 mod text_history;
 mod tray;

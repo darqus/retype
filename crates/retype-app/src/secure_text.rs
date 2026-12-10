@@ -1,4 +1,4 @@
-//! Authenticated encryption for the diary file.
+//! Authenticated encryption for the history and diary files.
 //!
 //! The key is derived from the user's password with Argon2id (memory-hard)
 //! and the records are sealed with ChaCha20-Poly1305. The password itself is
@@ -9,19 +9,21 @@ use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};
 use ring::rand::{SecureRandom, SystemRandom};
 
 /// First line of an encrypted diary.
-pub const MAGIC: &str = "# retype diary v1 encrypted";
+pub const DIARY_MAGIC: &str = "# retype diary v1 encrypted";
+/// First line of an encrypted clipboard history.
+pub const HISTORY_MAGIC: &str = "# retype clipboard history v1 encrypted";
 
 const SALT_LEN: usize = 16;
 const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
 
 /// Whether a diary file is encrypted.
-pub fn is_encrypted(text: &str) -> bool {
-    text.starts_with(MAGIC)
+pub fn is_encrypted(text: &str, magic: &str) -> bool {
+    text.starts_with(magic)
 }
 
 /// Encrypt a plain diary text.
-pub fn encrypt(password: &str, plaintext: &str) -> Result<String, String> {
+pub fn encrypt(password: &str, magic: &str, plaintext: &str) -> Result<String, String> {
     let random = SystemRandom::new();
     let mut salt = [0u8; SALT_LEN];
     random
@@ -43,7 +45,7 @@ pub fn encrypt(password: &str, plaintext: &str) -> Result<String, String> {
         .map_err(|_| "diary: encryption failed".to_string())?;
 
     Ok(format!(
-        "{MAGIC}\n{}\n{}\n{}\n",
+        "{magic}\n{}\n{}\n{}\n",
         hex(&salt),
         hex(&nonce_bytes),
         hex(&sealed)
@@ -51,9 +53,9 @@ pub fn encrypt(password: &str, plaintext: &str) -> Result<String, String> {
 }
 
 /// Decrypt an encrypted diary text.
-pub fn decrypt(password: &str, text: &str) -> Result<String, String> {
+pub fn decrypt(password: &str, magic: &str, text: &str) -> Result<String, String> {
     let mut lines = text.lines();
-    if lines.next() != Some(MAGIC) {
+    if lines.next() != Some(magic) {
         return Err("diary: not encrypted".into());
     }
     let salt = unhex(lines.next().ok_or("diary: missing salt")?).ok_or("diary: bad salt")?;
@@ -116,44 +118,58 @@ mod tests {
 
     #[test]
     fn roundtrip() {
-        let sealed = encrypt("secret", "# retype diary v1\n1\tapp\twin\thello\n").unwrap();
-        assert!(is_encrypted(&sealed));
-        let opened = decrypt("secret", &sealed).unwrap();
+        let sealed = encrypt(
+            "secret",
+            DIARY_MAGIC,
+            "# retype diary v1\n1\tapp\twin\thello\n",
+        )
+        .unwrap();
+        assert!(is_encrypted(&sealed, DIARY_MAGIC));
+        let opened = decrypt("secret", DIARY_MAGIC, &sealed).unwrap();
         assert_eq!(opened, "# retype diary v1\n1\tapp\twin\thello\n");
     }
 
     #[test]
     fn wrong_password_fails() {
-        let sealed = encrypt("secret", "hello").unwrap();
-        assert!(decrypt("other", &sealed).is_err());
+        let sealed = encrypt("secret", DIARY_MAGIC, "hello").unwrap();
+        assert!(decrypt("other", DIARY_MAGIC, &sealed).is_err());
     }
 
     #[test]
     fn tampering_fails() {
-        let sealed = encrypt("secret", "hello").unwrap();
+        let sealed = encrypt("secret", DIARY_MAGIC, "hello").unwrap();
         let mut lines: Vec<String> = sealed.lines().map(str::to_string).collect();
         let last = lines.len() - 1;
         let mut data = lines[last].clone();
         data.replace_range(0..2, "00");
         lines[last] = data;
-        assert!(decrypt("secret", &lines.join("\n")).is_err());
+        assert!(decrypt("secret", DIARY_MAGIC, &lines.join("\n")).is_err());
+    }
+
+    #[test]
+    fn magic_separates_the_file_kinds() {
+        let sealed = encrypt("secret", HISTORY_MAGIC, "entry").unwrap();
+        assert!(is_encrypted(&sealed, HISTORY_MAGIC));
+        assert!(!is_encrypted(&sealed, DIARY_MAGIC));
+        assert!(decrypt("secret", DIARY_MAGIC, &sealed).is_err());
+        assert_eq!(decrypt("secret", HISTORY_MAGIC, &sealed).unwrap(), "entry");
     }
 
     #[test]
     fn plaintext_is_not_encrypted() {
-        assert!(!is_encrypted("# retype diary v1\n"));
+        assert!(!is_encrypted("# retype diary v1\n", DIARY_MAGIC));
         assert_eq!(
-            decrypt("x", "# retype diary v1\n").unwrap_err(),
+            decrypt("x", DIARY_MAGIC, "# retype diary v1\n").unwrap_err(),
             "diary: not encrypted"
         );
     }
 
     #[test]
     fn every_encryption_uses_a_fresh_nonce() {
-        let first = encrypt("secret", "hello").unwrap();
-        let second = encrypt("secret", "hello").unwrap();
+        let first = encrypt("secret", DIARY_MAGIC, "hello").unwrap();
+        let second = encrypt("secret", DIARY_MAGIC, "hello").unwrap();
         assert_ne!(first, second);
-        assert_eq!(decrypt("secret", &first).unwrap(), "hello");
-        assert_eq!(decrypt("secret", &second).unwrap(), "hello");
+        assert_eq!(decrypt("secret", DIARY_MAGIC, &first).unwrap(), "hello");
+        assert_eq!(decrypt("secret", DIARY_MAGIC, &second).unwrap(), "hello");
     }
 }

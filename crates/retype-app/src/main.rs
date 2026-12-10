@@ -1097,12 +1097,23 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
 
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut excluded = false;
+    let mut deferred: Option<Deferred> = None;
     loop {
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
         }
-        let event = input.next_key()?;
+        let event = if deferred.is_some() {
+            match input.next_key_timeout(REPLACEMENT_IDLE)? {
+                Some(event) => event,
+                None => {
+                    flush_deferred(&mut input, &secure, &config, &capture_pause, &mut deferred);
+                    continue;
+                }
+            }
+        } else {
+            input.next_key()?
+        };
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {
             last_context_check = Instant::now();
@@ -1123,13 +1134,31 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             }
         }
         if excluded {
+            deferred = None;
             continue;
         }
 
         agent.set_secure(secure.get());
         if secure.get() {
             diary_capture.reset();
+            deferred = None;
             continue;
+        }
+
+        if let Some(pending) = deferred.as_mut() {
+            match &event.key {
+                Key::Char(c) => pending.push(*c),
+                Key::Space => pending.push(' '),
+                Key::Backspace => pending.backspace(),
+                Key::Enter
+                | Key::Tab
+                | Key::ArrowLeft
+                | Key::ArrowRight
+                | Key::ArrowUp
+                | Key::ArrowDown
+                | Key::Escape => deferred = None,
+                _ => {}
+            }
         }
 
         let key = event.key.clone();
@@ -1177,22 +1206,15 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             converted,
         } = action
         {
-            if !input_is_quiet(&mut input) {
-                if debug_enabled() {
-                    eprintln!("retype: more input arrived; replacement skipped");
+            // Do not inject at every boundary: keep the raw span and its final
+            // text, and replace them in one go once typing pauses. One paste
+            // with a stable caret cannot race the next one.
+            match deferred.as_mut() {
+                Some(pending) => pending.apply(&target_language, &typed, &converted),
+                None => {
+                    deferred = Some(Deferred::new(target_language, &typed, &converted));
                 }
-                agent.cancel_last_action();
-                continue;
             }
-            apply_switch_wayland(
-                &mut input,
-                &secure,
-                &config,
-                &capture_pause,
-                target_language,
-                typed,
-                converted,
-            );
         }
     }
 }
@@ -1207,6 +1229,90 @@ fn input_is_quiet(input: &mut WaylandInput) -> bool {
     }
     thread::sleep(Duration::from_millis(12));
     !input.pending_text_input()
+}
+
+/// How long typing must pause before deferred replacements are applied.
+const REPLACEMENT_IDLE: Duration = Duration::from_millis(250);
+
+/// A run of text whose conversions have not been injected yet.
+#[derive(Debug)]
+struct Deferred {
+    target_language: String,
+    /// Exactly what the user typed, as it should be in the field.
+    raw: String,
+    /// What it should become after the recorded conversions.
+    converted: String,
+    /// False when the mirror no longer matches the conversion stream.
+    valid: bool,
+}
+
+impl Deferred {
+    fn new(target_language: String, typed: &str, converted: &str) -> Self {
+        Self {
+            target_language,
+            raw: typed.to_string(),
+            converted: converted.to_string(),
+            valid: true,
+        }
+    }
+
+    fn push(&mut self, c: char) {
+        self.raw.push(c);
+        self.converted.push(c);
+    }
+
+    fn backspace(&mut self) {
+        self.raw.pop();
+        self.converted.pop();
+    }
+
+    /// Fold a conversion into the pending text.
+    fn apply(&mut self, target_language: &str, typed: &str, converted: &str) {
+        match self.converted.strip_suffix(typed) {
+            Some(rest) => {
+                self.converted = format!("{rest}{converted}");
+                self.target_language = target_language.to_string();
+            }
+            None => self.valid = false,
+        }
+    }
+}
+
+/// Apply a deferred replacement once the input is idle.
+fn flush_deferred(
+    input: &mut WaylandInput,
+    secure: &secure_input::SharedSecureInput,
+    config: &Config,
+    capture_pause: &AtomicU64,
+    deferred: &mut Option<Deferred>,
+) {
+    let Some(pending) = deferred.take() else {
+        return;
+    };
+    if !pending.valid || pending.raw.is_empty() || pending.raw == pending.converted {
+        return;
+    }
+    if !input_is_quiet(input) {
+        // New keys are waiting; keep the run and mirror them first.
+        *deferred = Some(pending);
+        return;
+    }
+    if debug_enabled() {
+        eprintln!(
+            "retype: deferred replacement {} -> {} chars",
+            pending.raw.chars().count(),
+            pending.converted.chars().count()
+        );
+    }
+    apply_switch_wayland(
+        input,
+        secure,
+        config,
+        capture_pause,
+        pending.target_language,
+        pending.raw,
+        pending.converted,
+    );
 }
 
 /// Mirror one key and the resulting action into the diary. Returns whether a
@@ -1420,6 +1526,37 @@ impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_coalesces_conversions() {
+        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ");
+        for c in "rfr ".chars() {
+            deferred.push(c);
+        }
+        deferred.apply("ru", "rfr ", "как ");
+        assert!(deferred.valid);
+        assert_eq!(deferred.raw, "ghbdtn rfr ");
+        assert_eq!(deferred.converted, "привет как ");
+    }
+
+    #[test]
+    fn deferred_mirrors_plain_text_and_backspace() {
+        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ");
+        for c in "тут".chars() {
+            deferred.push(c);
+        }
+        deferred.push('x');
+        deferred.backspace();
+        assert_eq!(deferred.raw, "ghbdtn тут");
+        assert_eq!(deferred.converted, "привет тут");
+    }
+
+    #[test]
+    fn deferred_invalidates_on_mismatch() {
+        let mut deferred = Deferred::new("ru".into(), "abc ", "абв ");
+        deferred.apply("ru", "xyz ", "?");
+        assert!(!deferred.valid);
+    }
 
     #[test]
     fn diary_mirrors_switches_and_commits_on_enter() {

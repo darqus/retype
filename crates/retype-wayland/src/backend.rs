@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -253,6 +253,74 @@ impl WaylandInput {
                 },
             };
             return Ok(self.event(key, true));
+        }
+    }
+
+    /// Next translated key, or `None` when `timeout` expires first.
+    pub fn next_key_timeout(&mut self, timeout: Duration) -> Result<Option<KeyEvent>> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let raw = match self.pending.pop_front() {
+                Some(raw) => raw,
+                None => {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        return Ok(None);
+                    }
+                    match self.receiver.recv_timeout(remaining) {
+                        Ok(raw) => raw,
+                        Err(RecvTimeoutError::Timeout) => return Ok(None),
+                        Err(RecvTimeoutError::Disconnected) => {
+                            return Err(PlatformError::new("Wayland input: capture stopped"))
+                        }
+                    }
+                }
+            };
+
+            let pressed = raw.value == 1;
+            if let Some(tracked) = ModifierState::tracked(raw.keycode) {
+                if let Some(down) = modifier_change(raw.value) {
+                    self.modifiers.update(raw.keycode, down);
+                }
+                if tracked == TrackedKey::CapsLock || !pressed {
+                    continue;
+                }
+                let modifier = match tracked {
+                    TrackedKey::Shift => Modifier::Shift,
+                    TrackedKey::Ctrl => Modifier::Ctrl,
+                    TrackedKey::Alt => Modifier::Alt,
+                    TrackedKey::Meta => Modifier::Meta,
+                    TrackedKey::CapsLock => unreachable!(),
+                };
+                return Ok(Some(self.event(Key::Modifier(modifier), true)));
+            }
+
+            if !pressed {
+                continue;
+            }
+
+            let key = match raw.keycode {
+                KEY_BACKSPACE => Key::Backspace,
+                KEY_TAB => Key::Tab,
+                KEY_ENTER => Key::Enter,
+                KEY_SPACE => Key::Space,
+                KEY_ESC => Key::Escape,
+                KEY_LEFT => Key::ArrowLeft,
+                KEY_RIGHT => Key::ArrowRight,
+                KEY_UP => Key::ArrowUp,
+                KEY_DOWN => Key::ArrowDown,
+                KEY_PAUSE => Key::Pause,
+                _ => match self.keymap.char_for(
+                    raw.keycode,
+                    self.modifiers.shift,
+                    self.modifiers.caps_lock,
+                    self.group,
+                ) {
+                    Some(c) => Key::Char(c),
+                    None => Key::Other,
+                },
+            };
+            return Ok(Some(self.event(key, true)));
         }
     }
 

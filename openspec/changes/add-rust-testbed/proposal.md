@@ -23,6 +23,9 @@ The project is written in Rust; its developer tooling should be too.
     type `text` with `xdotool`, and print exactly what the window received.
     This closes the loop without the user's desktop: no screen recordings
     needed and no keystrokes outside the test display.
+  - `x11 --paste <text>` - stage `text` in the clipboard and paste it into the
+    isolated window, exercising the clipboard path the Wayland backend uses
+    for replacements.
 - Unit tests for the escaped-byte parser and the X11 argument/socket helpers.
 
 ## Impact

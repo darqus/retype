@@ -8,4 +8,6 @@
 - [x] Use it for the live input regression: virtual keyboard -> daemon ->
       captured virtual-keyboard stream -> pty model.
 - [x] Isolated windowed loop: `retype-testbed x11 'ghbdtn '` -> `привет `.
+- [x] Clipboard paste scenario: `retype-testbed x11 --paste 'привет мир '` ->
+      `привет мир `.
 - [ ] Move the remaining ad-hoc harness scripts into it.

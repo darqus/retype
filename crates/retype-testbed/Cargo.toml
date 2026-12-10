@@ -11,5 +11,6 @@ name = "retype-testbed"
 path = "src/main.rs"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false }
 evdev = "0.13"
 libc = "0.2"

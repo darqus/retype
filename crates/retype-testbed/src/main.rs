@@ -6,8 +6,9 @@
 //! - `vkbd <seconds>` - dump events from the Retype virtual keyboard
 //! - `pty <bytes>` - feed escaped bytes to an interactive bash in a pty and
 //!   print what it renders
-//! - `x11 <text>` - run the daemon against an isolated Xvfb window and print
-//!   what the window received
+//! - `x11 [--paste] [--daemon PATH] [--display :N] <text>` - run the daemon
+//!   against an isolated Xvfb window, or with `--paste` stage the text in the
+//!   clipboard and paste it, and print what the window received
 //!
 //! Escaped bytes understand `\n`, `\r`, `\t`, `\0`, `\\`, and `\xNN`.
 

@@ -290,12 +290,15 @@ struct X11Options {
     text: String,
     daemon: Option<PathBuf>,
     display: Option<String>,
+    /// Paste the text through the clipboard instead of typing it.
+    paste: bool,
 }
 
 fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
     let mut text = None;
     let mut daemon = None;
     let mut display = None;
+    let mut paste = false;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -309,6 +312,7 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
                 index += 1;
                 display = Some(args.get(index).ok_or("`--display` needs a value")?.clone());
             }
+            "--paste" => paste = true,
             other if text.is_none() => text = Some(other.to_string()),
             other => return Err(format!("unexpected argument `{other}`")),
         }
@@ -318,6 +322,7 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
         text: text.ok_or("x11 needs text")?,
         daemon,
         display,
+        paste,
     })
 }
 
@@ -392,12 +397,16 @@ fn run_x11(args: &[String]) -> Result<(), String> {
     // The daemon caches the layout list at connect time.
     run_tool(None, "setxkbmap", &["-layout", "us,ru"], Some(&display))?;
 
+    // Modern terminals paste CLIPBOARD with Ctrl+Shift+V; xterm needs the
+    // binding spelled out.
     let command = format!("cat > {}", received.display());
     children.spawn(
         Command::new("xterm")
             .args([
                 "-title",
                 "retype-testbed",
+                "-xrm",
+                "XTerm*VT100*translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)",
                 "-e",
                 "bash",
                 "--norc",
@@ -417,26 +426,43 @@ fn run_x11(args: &[String]) -> Result<(), String> {
     })?;
     xdotool(&display, &["windowfocus", &window])?;
 
-    let daemon = options
-        .daemon
-        .or_else(default_daemon)
-        .ok_or("no retype binary: pass `--daemon PATH` or set RETYPE_BIN")?;
-    children.spawn(
-        Command::new(&daemon)
-            .env("DISPLAY", &display)
-            .env("XDG_SESSION_TYPE", "x11")
-            .env("XDG_CONFIG_HOME", &config_home)
-            .env_remove("WAYLAND_DISPLAY")
-            .env_remove("WAYLAND_SOCKET")
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
-    );
-    thread::sleep(Duration::from_millis(700));
-
-    xdotool(&display, &["type", "--delay", "120", "--", &options.text])?;
-    thread::sleep(Duration::from_millis(1500));
+    // In paste mode the text is staged in the clipboard and pasted into the
+    // window, the way the Wayland backend inserts replacements. The owner must
+    // stay alive until the target has read the selection.
+    let mut clipboard = None;
+    if options.paste {
+        // arboard reads DISPLAY from the process environment, not from a
+        // child command, so point it at the test server explicitly.
+        std::env::set_var("DISPLAY", &display);
+        let mut owner =
+            arboard::Clipboard::new().map_err(|error| format!("no clipboard: {error}"))?;
+        owner
+            .set_text(options.text.clone())
+            .map_err(|error| format!("cannot set the clipboard: {error}"))?;
+        clipboard = Some(owner);
+        thread::sleep(Duration::from_millis(200));
+        xdotool(&display, &["key", "--clearmodifiers", "ctrl+shift+v"])?;
+    } else {
+        let daemon = options
+            .daemon
+            .or_else(default_daemon)
+            .ok_or("no retype binary: pass `--daemon PATH` or set RETYPE_BIN")?;
+        children.spawn(
+            Command::new(&daemon)
+                .env("DISPLAY", &display)
+                .env("XDG_SESSION_TYPE", "x11")
+                .env("XDG_CONFIG_HOME", &config_home)
+                .env_remove("WAYLAND_DISPLAY")
+                .env_remove("WAYLAND_SOCKET")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
+        );
+        thread::sleep(Duration::from_millis(700));
+        xdotool(&display, &["type", "--delay", "120", "--", &options.text])?;
+        thread::sleep(Duration::from_millis(1500));
+    }
     xdotool(&display, &["key", "Return"])?;
 
     let text = wait_for("the text in the window", Duration::from_secs(3), || {
@@ -444,6 +470,7 @@ fn run_x11(args: &[String]) -> Result<(), String> {
             .ok()
             .filter(|text| !text.is_empty())
     })?;
+    drop(clipboard);
     println!("received: {}", text.trim_end_matches('\n'));
     Ok(())
 }
@@ -581,8 +608,11 @@ mod tests {
                 text: "ghbdtn ".into(),
                 daemon: Some(PathBuf::from("/bin/retype")),
                 display: Some(":42".into()),
+                paste: false,
             }
         );
+        let pasted = parse_x11_args(&args(&["привет ", "--paste"])).unwrap();
+        assert!(pasted.paste);
         assert!(parse_x11_args(&args(&[])).is_err());
         assert!(parse_x11_args(&args(&["a", "b"])).is_err());
         assert!(parse_x11_args(&args(&["a", "--daemon"])).is_err());

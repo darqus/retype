@@ -232,7 +232,9 @@ impl WaylandInput {
             }
 
             // Only key presses matter to the agent; releases update modifiers.
-            if !pressed {
+            // Autorepeat (value 2) is a press: the target types the character
+            // again, so the agent's view of the field must count it too.
+            if raw.value == 0 {
                 continue;
             }
 
@@ -300,7 +302,9 @@ impl WaylandInput {
                 return Ok(Some(self.event(Key::Modifier(modifier), true)));
             }
 
-            if !pressed {
+            // Autorepeat (value 2) is a press: the target types the character
+            // again, so the agent's view of the field must count it too.
+            if raw.value == 0 {
                 continue;
             }
 

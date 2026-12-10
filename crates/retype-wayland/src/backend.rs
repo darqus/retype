@@ -465,12 +465,16 @@ impl WaylandInput {
         // Wait until the target has actually read the text before touching
         // the caret or staging the next replacement. This is the signal that
         // removes the asynchronous-paste race.
+        let started = Instant::now();
         let read = match self.pending_signal.take() {
             // Arm after the chord: clipboard managers may have read the text
             // already, and only a later read means the target consumed it.
-            Some(signal) => signal.arm().wait(Duration::from_secs(2)),
+            Some(signal) => signal.arm().wait(Duration::from_millis(400)),
             None => false,
         };
+        if std::env::var_os("RETYPE_DEBUG").is_some() {
+            eprintln!("retype: paste read={read} after {:?}", started.elapsed());
+        }
         if !read {
             eprintln!("retype: the target did not read the clipboard");
         }

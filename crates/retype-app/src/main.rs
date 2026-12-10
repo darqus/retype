@@ -1274,6 +1274,9 @@ fn input_is_quiet(input: &mut WaylandInput) -> bool {
 /// How long typing must pause before deferred replacements are applied.
 const REPLACEMENT_IDLE: Duration = Duration::from_millis(120);
 
+/// How long a paste needs to reach the field before the next replacement.
+const PASTE_SETTLE: Duration = Duration::from_millis(200);
+
 /// A run of text whose conversions have not been injected yet.
 #[derive(Debug)]
 struct Deferred {
@@ -1331,6 +1334,12 @@ fn flush_deferred(
         return;
     };
     if !pending.valid || pending.raw.is_empty() || pending.raw == pending.converted {
+        return;
+    }
+    // The previous paste may still be on its way into the field. Its
+    // backspaces would land in front of the inserted text.
+    if !input.paste_settled(PASTE_SETTLE) {
+        *deferred = Some(pending);
         return;
     }
     if !input_is_quiet(input) {

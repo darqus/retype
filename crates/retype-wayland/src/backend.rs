@@ -81,6 +81,8 @@ pub struct WaylandInput {
     clipboard: Option<ClipboardService>,
     /// Read signal for the text currently staged.
     pending_signal: Option<ReadSignal>,
+    /// When the last paste chord was sent.
+    last_paste: Option<Instant>,
     paste_shortcut: PasteShortcut,
     injection: InjectionMode,
     layout_switch: LayoutSwitchShortcut,
@@ -187,6 +189,7 @@ impl WaylandInput {
             previous_clipboard: None,
             clipboard: None,
             pending_signal: None,
+            last_paste: None,
             paste_shortcut: PasteShortcut::CtrlV,
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
@@ -445,6 +448,11 @@ impl WaylandInput {
             self.stage_text(text)?;
         }
 
+        // The chord presses and releases Ctrl and Shift itself. If the user
+        // still holds one of them, the release would desync the target's
+        // modifier state, so wait for a clean keyboard first.
+        self.wait_modifiers_released()?;
+
         // Short delays make the chord reliable in toolkits that process
         // press/release events asynchronously.
         match self.paste_shortcut {
@@ -466,6 +474,7 @@ impl WaylandInput {
         // thread does the waiting, so a slow or silent target cannot freeze
         // input, and the pasted text stays available until it is consumed.
         self.pending_text = None;
+        self.last_paste = Some(Instant::now());
         if let Some(signal) = self.pending_signal.take() {
             if let Some(clipboard) = &self.clipboard {
                 clipboard.restore_when_read(
@@ -478,12 +487,36 @@ impl WaylandInput {
         Ok(())
     }
 
+    /// Whether the last paste had time to be inserted by the target.
+    ///
+    /// The paste is asynchronous: the chord is delivered long before the
+    /// target writes the text. Starting another replacement too early makes
+    /// its backspaces land in front of the pasted text.
+    pub fn paste_settled(&self, settle: Duration) -> bool {
+        match self.last_paste {
+            Some(at) => at.elapsed() >= settle,
+            None => true,
+        }
+    }
+
     /// Block until every held modifier is released.
     ///
     /// Key events read while waiting are kept for the agent instead of being
     /// discarded. Gives up after a short timeout so a lost release event
     /// cannot freeze the daemon.
     pub fn wait_modifiers_released(&mut self) -> Result<()> {
+        // Modifier events may already be queued: apply them first, without
+        // dropping the other keys.
+        let queued: Vec<RawKey> = self.pending.drain(..).collect();
+        for raw in queued {
+            if ModifierState::tracked(raw.keycode).is_some() {
+                if let Some(down) = modifier_change(raw.value) {
+                    self.modifiers.update(raw.keycode, down);
+                }
+            } else {
+                self.pending.push_back(raw);
+            }
+        }
         let deadline = Instant::now() + Duration::from_millis(500);
         while self.modifiers.any() {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -732,6 +765,10 @@ impl TextInjector for WaylandInput {
         if count == 0 {
             return Ok(());
         }
+        // A held Shift would turn the deletes into delete-forward in many
+        // applications, and a held Ctrl into delete-word: wait for clean
+        // modifiers before the destructive burst.
+        self.wait_modifiers_released()?;
         // The key that ended the token may not be in the field yet. Give the
         // target time to process it before deleting, otherwise the backspaces
         // eat the character before the token.

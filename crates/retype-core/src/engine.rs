@@ -235,6 +235,12 @@ impl Engine {
             );
         }
 
+        // A token that mixes scripts was probably typed across a layout
+        // change; converting it would garble one of the halves.
+        if is_mixed_script(&token.core) || is_technical(&token.core) {
+            return EngineAction::None;
+        }
+
         let Some(active) = self.pair.layout(&active_id) else {
             return EngineAction::None;
         };
@@ -393,6 +399,29 @@ impl Engine {
     }
 }
 
+/// True when a token contains both Latin and Cyrillic letters.
+fn is_mixed_script(text: &str) -> bool {
+    let mut latin = false;
+    let mut cyrillic = false;
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            latin = true;
+        } else if ('\u{0400}'..='\u{04ff}').contains(&c) {
+            cyrillic = true;
+        }
+    }
+    latin && cyrillic
+}
+
+/// True for URLs, e-mail addresses, paths, and similar technical tokens.
+fn is_technical(text: &str) -> bool {
+    text.contains("://")
+        || text.contains('@')
+        || text.contains('/')
+        || text.contains('\\')
+        || text.starts_with("www.")
+}
+
 /// Replace the first occurrence of `core` inside `raw`, keeping everything
 /// around it unchanged.
 fn replace_core(raw: &str, core: &str, replacement: &str) -> String {
@@ -544,6 +573,31 @@ mod tests {
                 converted: "Привет ".into(),
             }
         );
+    }
+
+    #[test]
+    fn mixed_script_is_not_switched() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(type_text(&mut engine, "ghbт "), EngineAction::None);
+        assert_eq!(type_text(&mut engine, "приd "), EngineAction::None);
+    }
+
+    #[test]
+    fn technical_tokens_are_not_switched() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(
+            type_text(&mut engine, "https://example.com "),
+            EngineAction::None
+        );
+        assert_eq!(
+            type_text(&mut engine, "user@example.com "),
+            EngineAction::None
+        );
+        assert_eq!(
+            type_text(&mut engine, "usr/bin/retype "),
+            EngineAction::None
+        );
+        assert_eq!(type_text(&mut engine, "C:\\Temp "), EngineAction::None);
     }
 
     #[test]

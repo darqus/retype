@@ -1008,6 +1008,7 @@ impl AppContextProvider for X11Platform {
         Ok(AppContext {
             executable,
             process_name,
+            process_id: pid,
             window_title,
         })
     }

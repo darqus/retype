@@ -7,12 +7,14 @@
 pub mod agent;
 pub mod clipboard;
 pub mod exclusion;
+pub mod layout_memory;
 pub mod replacement;
 pub mod synthetic;
 pub mod text;
 
 pub use agent::{Agent, AgentAction};
 pub use exclusion::{ExclusionEntry, ExclusionKind, ExclusionSet};
+pub use layout_memory::LayoutMemory;
 pub use replacement::{
     ReplacementConfig, ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SkipReason,
 };

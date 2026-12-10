@@ -4,7 +4,7 @@ Define how Retype identifies the foreground application, respects exclusions,
 remembers layout per application, protects secure input, and handles platform
 permissions and elevated windows.
 
-> **Status:** Partial. Foreground identity, exclusions, AT-SPI/ES_PASSWORD/secure-input checks, and elevated-target detection on Windows are implemented. Per-app layout memory and full permission UI are not.
+> **Status:** Partial. Foreground identity, exclusions, AT-SPI/ES_PASSWORD/secure-input checks, and elevated-target detection on Windows are implemented. Per-app layout memory is implemented with `per-app-layout`; full permission UI is not.
 
 ## ADDED Requirements
 

@@ -315,6 +315,7 @@ mod tests {
         AppContext {
             executable: Some(PathBuf::from("/usr/bin/keeper")),
             process_name: Some("keeper".into()),
+            process_id: None,
             window_title: Some("Keeper".into()),
         }
     }

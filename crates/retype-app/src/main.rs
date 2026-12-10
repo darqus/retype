@@ -22,8 +22,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use retype_agent::{
-    Agent, AgentAction, ExclusionSet, KeySignature, ReplacementConfig, ReplacementExecutor,
-    ReplacementOutcome, ReplacementRequest, SyntheticGuard,
+    Agent, AgentAction, ExclusionSet, KeySignature, LayoutMemory, ReplacementConfig,
+    ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
 use retype_config::Config;
 use retype_core::prelude::{Snippet, SnippetSet};
@@ -580,6 +580,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
             .collect(),
     ));
+    let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
@@ -739,6 +740,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     app.window_title.as_deref(),
                 );
                 agent.set_context(&app);
+                restore_app_layout(&config, &mut layout_memory, app.process_id, &mut platform);
             }
         }
 
@@ -1027,6 +1029,32 @@ fn group_for_language(platform: &impl LayoutController, language: &str) -> Optio
         .map(|layout| layout.id)
 }
 
+/// Restore the layout remembered for the newly focused application.
+fn restore_app_layout<L: LayoutController>(
+    config: &Config,
+    memory: &mut LayoutMemory,
+    process_id: Option<u32>,
+    platform: &mut L,
+) {
+    if !config.per_app_layout {
+        return;
+    }
+    let Some(process_id) = process_id else {
+        return;
+    };
+    if memory.is_current(process_id) {
+        return;
+    }
+    let Ok(active) = platform.active_layout() else {
+        return;
+    };
+    if let Some(remembered) = memory.focus(process_id, &active.id) {
+        if remembered != active.id {
+            let _ = platform.set_layout(&remembered);
+        }
+    }
+}
+
 fn debug_enabled() -> bool {
     std::env::var_os("RETYPE_DEBUG").is_some()
 }
@@ -1046,6 +1074,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
             .collect(),
     ));
+    let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
@@ -1132,11 +1161,13 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     if excluded {
                         agent.reset();
                         diary_capture.reset();
+                        layout_memory.clear();
                     } else {
                         diary_capture.set_context(
                             app.executable.as_deref().and_then(|path| path.to_str()),
                             app.window_title.as_deref(),
                         );
+                        restore_app_layout(&config, &mut layout_memory, app.process_id, &mut input);
                     }
                 }
                 Err(_) => excluded = false,

@@ -58,6 +58,7 @@ Legend:
 | --- | --- | --- |
 | Tray indicator | ✅ | Linux StatusNotifier; Windows native tray |
 | Temporarily pause auto-switch | ✅ | Tray action, inactive tray icon, `Ctrl+Alt+Super+K`; not persisted |
+| Per-app layout memory | ✅ | `per-app-layout = true`; restores the last layout of each running application |
 | Floating indicator | ✅ | X11 only |
 | Flag-style indicator | ❌ | Text/badge label |
 | Menu bar item | ✅ | macOS, Objective-C runtime |

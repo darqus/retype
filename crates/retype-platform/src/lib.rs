@@ -93,6 +93,8 @@ pub struct KeyEvent {
 pub struct AppContext {
     pub executable: Option<PathBuf>,
     pub process_name: Option<String>,
+    /// Process id of the foreground application, when the platform knows it.
+    pub process_id: Option<u32>,
     pub window_title: Option<String>,
 }
 

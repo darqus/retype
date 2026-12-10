@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 47 · 🟡 2 · 🟠 45 · ❌ 26.
+Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 
 ## app-integration
 
@@ -16,7 +16,7 @@ Total: 120 requirements — ✅ 47 · 🟡 2 · 🟠 45 · ❌ 26.
 | Exclusions by window title | ✅ |  |
 | Exclusions by folder | ✅ |  |
 | Soft and hard exclusion modes | ✅ |  |
-| Per-application layout memory | ❌ |  |
+| Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Secure input detection | ✅ |  |
 | Password-like content protection | ✅ |  |
 | Elevated target handling on Windows | 🟠 | Detected and explained; does not restart elevated. |

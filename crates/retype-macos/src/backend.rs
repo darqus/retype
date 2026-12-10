@@ -360,6 +360,7 @@ impl AppContextProvider for MacosPlatform {
             Ok(AppContext {
                 executable,
                 process_name,
+                process_id: (pid > 0).then_some(pid as u32),
                 window_title,
             })
         }

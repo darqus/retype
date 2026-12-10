@@ -22,6 +22,8 @@ pub struct Config {
     pub layout_switch: LayoutSwitchShortcut,
     pub sound: bool,
     pub autocorrect: bool,
+    /// Restore the last layout used in each running application.
+    pub per_app_layout: bool,
     /// `(trigger, replacement)` pairs.
     pub snippets: Vec<(String, String)>,
     pub exclusions: Vec<ExclusionEntry>,
@@ -48,6 +50,7 @@ impl Default for Config {
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
             autocorrect: true,
+            per_app_layout: false,
             snippets: Vec::new(),
             exclusions: Vec::new(),
             clipboard_history: false,
@@ -123,6 +126,7 @@ impl Config {
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
+            "per-app-layout" => self.per_app_layout = parse_bool(line, value)?,
             "clipboard-history" => self.clipboard_history = parse_bool(line, value)?,
             "clipboard-capacity" => self.clipboard_capacity = parse_usize(line, value)?,
             "clipboard-max-entry" => self.clipboard_max_entry = parse_usize(line, value)?,
@@ -183,6 +187,7 @@ impl Config {
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "sound" => Some(self.sound.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
+            "per-app-layout" => Some(self.per_app_layout.to_string()),
             "clipboard-history" => Some(self.clipboard_history.to_string()),
             "clipboard-capacity" => Some(self.clipboard_capacity.to_string()),
             "clipboard-max-entry" => Some(self.clipboard_max_entry.to_string()),
@@ -204,6 +209,7 @@ impl Config {
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
         out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
+        out.push_str(&format!("per-app-layout = {}\n", self.per_app_layout));
         out.push_str(&format!("clipboard-history = {}\n", self.clipboard_history));
         out.push_str(&format!(
             "clipboard-capacity = {}\n",

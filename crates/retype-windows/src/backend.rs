@@ -184,9 +184,12 @@ impl AppContextProvider for WindowsPlatform {
     fn foreground(&self) -> Result<AppContext> {
         let hwnd = foreground_window();
         let (executable, process_name) = process_info(hwnd);
+        let mut process_id = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut process_id) };
         Ok(AppContext {
             executable,
             process_name,
+            process_id: (process_id != 0).then_some(process_id),
             window_title: window_title(hwnd),
         })
     }

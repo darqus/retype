@@ -201,7 +201,11 @@ impl WaylandInput {
             self.refresh_group();
 
             let pressed = raw.value == 1;
-            if let Some(tracked) = self.modifiers.update(raw.keycode, pressed) {
+            if let Some(tracked) = ModifierState::tracked(raw.keycode) {
+                // Autorepeat (value 2) keeps the state; only 1 and 0 change it.
+                if let Some(down) = modifier_change(raw.value) {
+                    self.modifiers.update(raw.keycode, down);
+                }
                 if tracked == TrackedKey::CapsLock || !pressed {
                     continue;
                 }
@@ -684,6 +688,16 @@ fn has_text_input(events: &[RawKey]) -> bool {
     events
         .iter()
         .any(|raw| raw.value == 1 && !is_modifier(raw.keycode))
+}
+
+/// Modifier state change for a raw key value: press (1), release (0), or
+/// `None` for autorepeat (2), which must keep the current state.
+fn modifier_change(value: i32) -> Option<bool> {
+    match value {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
 }
 
 /// A device is treated as a keyboard when it can produce ordinary text.

@@ -1717,9 +1717,14 @@ fn apply_switch_wayland(
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let layout_before = input.active_layout().map(|layout| layout.id).ok();
+    // Direct typing is synchronous, so the input can be held for the whole
+    // transaction and replayed afterwards. A paste is not held: its target
+    // reads the clipboard asynchronously.
+    let hold = match config.injection {
+        InjectionMode::LayoutSwitch => input.hold_input(),
+        InjectionMode::Paste => None,
+    };
     let outcome = {
-        // No keyboard grab: holding it while the paste is read froze input
-        // system-wide. Replacements run at idle, so the window is small.
         let mut target = SecuredTarget {
             inner: &mut *input,
             secure,
@@ -1727,6 +1732,9 @@ fn apply_switch_wayland(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
+    if let Some(before) = hold {
+        input.release_input(before);
+    }
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }

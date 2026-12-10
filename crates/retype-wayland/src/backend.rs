@@ -69,6 +69,8 @@ pub struct WaylandInput {
     held: Vec<u16>,
     /// Duplicated keyboard fds, used to grab input during a replacement.
     grab_fds: Vec<OwnedFd>,
+    /// Nesting depth of the keyboard grab.
+    grab_holds: usize,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
     modifiers: ModifierState,
@@ -182,6 +184,7 @@ impl WaylandInput {
             pending: VecDeque::new(),
             held: Vec::new(),
             grab_fds,
+            grab_holds: 0,
             virtual_keyboard,
             keymap,
             modifiers: ModifierState::default(),
@@ -396,18 +399,67 @@ impl WaylandInput {
     /// while a replacement is injected. Returns false when nothing was
     /// grabbed.
     pub fn grab(&mut self) -> bool {
+        if self.grab_holds > 0 {
+            self.grab_holds += 1;
+            return true;
+        }
         let mut grabbed = false;
         for fd in &self.grab_fds {
             let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
             grabbed |= result == 0;
         }
+        if grabbed {
+            self.grab_holds = 1;
+        }
         grabbed
     }
 
-    /// Release the keyboard grab.
+    /// Release one keyboard grab; the keyboard is released at the last one.
     pub fn ungrab(&mut self) {
+        if self.grab_holds == 0 {
+            return;
+        }
+        self.grab_holds -= 1;
+        if self.grab_holds > 0 {
+            return;
+        }
         for fd in &self.grab_fds {
             unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
+        }
+    }
+
+    /// Take the keyboard for a whole replacement.
+    ///
+    /// Returns the keys that were queued before the grab, so the caller can
+    /// hand them to [`Self::release_input`] afterwards. `None` when no
+    /// keyboard could be grabbed: input keeps flowing and the replacement
+    /// runs best-effort.
+    pub fn hold_input(&mut self) -> Option<Vec<RawKey>> {
+        let mut before: Vec<RawKey> = self.pending.drain(..).collect();
+        before.extend(self.take_pending());
+        if !self.grab() {
+            self.push_back(before);
+            return None;
+        }
+        Some(before)
+    }
+
+    /// Release the keyboard and replay everything typed meanwhile in order.
+    pub fn release_input(&mut self, before: Vec<RawKey>) {
+        let after = self.take_pending();
+        self.ungrab();
+        let mut keys = before;
+        keys.extend(after);
+        if keys.is_empty() {
+            return;
+        }
+        match self.replay(&keys) {
+            Ok(()) => {
+                // The target got them from the virtual keyboard, which the
+                // capture excludes: mirror them again for the agent.
+                self.push_back(keys);
+            }
+            Err(error) => eprintln!("retype: could not replay held keys: {error}"),
         }
     }
 

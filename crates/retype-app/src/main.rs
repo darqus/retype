@@ -1388,47 +1388,14 @@ fn apply_switch_wayland(
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let layout_before = input.active_layout().map(|layout| layout.id).ok();
     let outcome = {
-        let grabbed = input.grab();
-        if grabbed && debug_enabled() {
-            eprintln!("retype: input grabbed for replacement");
-        }
-        let outcome = {
-            let mut target = SecuredTarget {
-                inner: &mut *input,
-                secure,
-            };
-            let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
-            executor.execute(&request)
+        // No keyboard grab: holding it while the paste is read froze input
+        // system-wide. Replacements run at idle, so the window is small.
+        let mut target = SecuredTarget {
+            inner: &mut *input,
+            secure,
         };
-        if grabbed {
-            // Keys pressed during the injection never reached the app. Replay
-            // them after the replacement, in order, and let the agent process
-            // them as normal input.
-            let mut replayed = 0usize;
-            loop {
-                let held = input.take_pending();
-                if held.is_empty() {
-                    break;
-                }
-                if let Err(error) = input.replay(&held) {
-                    eprintln!("retype: cannot replay held keys: {error}");
-                    input.push_back(held);
-                    break;
-                }
-                replayed += held.len();
-                if debug_enabled() {
-                    for raw in &held {
-                        eprintln!("retype: held key {} value {}", raw.keycode, raw.value);
-                    }
-                }
-                input.push_back(held);
-            }
-            if replayed > 0 && debug_enabled() {
-                eprintln!("retype: replayed {replayed} held key events");
-            }
-        }
-        input.ungrab();
-        outcome
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        executor.execute(&request)
     };
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");

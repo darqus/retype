@@ -5,7 +5,7 @@
 //! device access and why it can see everything, including passwords.
 
 use std::collections::VecDeque;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -39,9 +39,14 @@ const KEY_UP: u16 = 103;
 const KEY_DOWN: u16 = 108;
 const KEY_PAUSE: u16 = 119;
 const KEY_LEFTMETA: u16 = 125;
+const KEY_RIGHTMETA: u16 = 126;
 const KEY_LEFTALT: u16 = 56;
+const KEY_RIGHTALT: u16 = 100;
 const KEY_LEFTSHIFT: u16 = 42;
+const KEY_RIGHTSHIFT: u16 = 54;
 const KEY_LEFTCTRL: u16 = 29;
+const KEY_RIGHTCTRL: u16 = 97;
+const KEY_CAPSLOCK: u16 = 58;
 const KEY_K: u16 = 37;
 const KEY_V: u16 = 47;
 const KEY_INSERT: u16 = 110;
@@ -58,11 +63,8 @@ pub struct WaylandInput {
     receiver: Receiver<RawKey>,
     /// Events moved out of the channel and waiting to be processed again.
     pending: VecDeque<RawKey>,
-    /// Whether the physical keyboards are grabbed, so the app only receives
-    /// what this backend forwards.
-    grabbed: bool,
-    /// Decides whether a captured event is forwarded now or held.
-    queue: ForwardQueue,
+    /// Duplicated keyboard fds, used to grab input during a replacement.
+    grab_fds: Vec<OwnedFd>,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
     modifiers: ModifierState,
@@ -93,7 +95,8 @@ impl WaylandInput {
         let group = keymap.group()?;
         let (sender, receiver) = mpsc::channel();
 
-        let mut keyboards: Vec<(std::path::PathBuf, evdev::Device)> = Vec::new();
+        let mut keyboards = 0usize;
+        let mut grab_fds = Vec::new();
         for (path, device) in evdev::enumerate() {
             if device.name() == Some(VIRTUAL_DEVICE_NAME) {
                 continue;
@@ -104,30 +107,17 @@ impl WaylandInput {
             if !is_keyboard(keys) {
                 continue;
             }
-            keyboards.push((path, device));
-        }
-        if keyboards.is_empty() {
-            return Err(PlatformError::new(
-                "Wayland input: no readable keyboard devices",
-            ));
-        }
-
-        // Own the input path when possible: while a replacement is injected the
-        // focused app must not also receive the user's keys.
-        let mut grabbed = true;
-        for (_, device) in &keyboards {
-            if !grab_device(device) {
-                grabbed = false;
+            keyboards += 1;
+            // A dup shares the open file description, so grabbing through it
+            // also holds back the focused app while the reader thread keeps
+            // receiving events.
+            if let Ok(fd) =
+                unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) }.try_clone_to_owned()
+            {
+                grab_fds.push(fd);
             }
-        }
-        if !grabbed {
-            for (_, device) in &keyboards {
-                unsafe { libc::ioctl(device.as_raw_fd(), EVIOCGRAB, 0usize) };
-            }
-        }
-
-        for (path, mut device) in keyboards {
             let sender = sender.clone();
+            let mut device = device;
             thread::Builder::new()
                 .name(format!("retype-evdev-{}", path.display()))
                 .spawn(move || loop {
@@ -148,6 +138,11 @@ impl WaylandInput {
                     }
                 })
                 .map_err(|error| PlatformError::new(error.to_string()))?;
+        }
+        if keyboards == 0 {
+            return Err(PlatformError::new(
+                "Wayland input: no readable keyboard devices",
+            ));
         }
 
         let mut virtual_keys: Vec<u16> = keymap
@@ -174,8 +169,7 @@ impl WaylandInput {
         Ok(Self {
             receiver,
             pending: VecDeque::new(),
-            grabbed,
-            queue: ForwardQueue::default(),
+            grab_fds,
             virtual_keyboard,
             keymap,
             modifiers: ModifierState::default(),
@@ -200,12 +194,6 @@ impl WaylandInput {
                     .recv()
                     .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?,
             };
-
-            // When the keyboards are grabbed the app only sees what we
-            // forward; during a replacement events are held and replayed.
-            if self.grabbed && self.queue.push(raw) {
-                self.emit(raw)?;
-            }
 
             self.refresh_group();
 
@@ -265,6 +253,16 @@ impl WaylandInput {
         }
     }
 
+    /// Move queued raw events out of the channel so the caller can inspect
+    /// them before injecting anything.
+    pub fn take_pending(&mut self) -> Vec<RawKey> {
+        let mut events = Vec::new();
+        while let Ok(raw) = self.receiver.try_recv() {
+            events.push(raw);
+        }
+        events
+    }
+
     /// Put inspected events back at the end of the queue, after anything that
     /// was already waiting.
     pub fn push_back(&mut self, events: Vec<RawKey>) {
@@ -273,36 +271,45 @@ impl WaylandInput {
         }
     }
 
-    /// Whether this backend owns the input path (keyboards grabbed).
-    pub fn owns_input(&self) -> bool {
-        self.grabbed
-    }
-
-    /// Stop forwarding keys to the application until [`end_hold`] runs.
+    /// Whether a non-modifier key press is already queued.
     ///
-    /// Used around a replacement: the app must not receive the user's keys
-    /// while backspaces and the paste are injected.
-    pub fn begin_hold(&mut self) {
-        self.queue.begin_hold();
+    /// Modifier presses do not move the caret, so they must not block a
+    /// replacement. The events are left in the queue.
+    pub fn pending_text_input(&mut self) -> bool {
+        let events = self.take_pending();
+        let busy = has_text_input(&events);
+        self.push_back(events);
+        busy
     }
 
-    /// Forward held events in order and return them so the agent can process
-    /// them as normal input afterwards.
-    pub fn end_hold(&mut self) -> Vec<RawKey> {
-        let held = self.queue.end_hold();
-        if self.grabbed {
-            for raw in &held {
-                let _ = self.emit(*raw);
-            }
+    /// Grab the physical keyboards so the focused app stops receiving keys
+    /// while a replacement is injected. Returns false when nothing was
+    /// grabbed.
+    pub fn grab(&mut self) -> bool {
+        let mut grabbed = false;
+        for fd in &self.grab_fds {
+            let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
+            grabbed |= result == 0;
         }
-        held
+        grabbed
     }
 
-    fn emit(&mut self, raw: RawKey) -> Result<()> {
-        let event = InputEvent::new(EventType::KEY.0, raw.keycode, raw.value);
-        self.virtual_keyboard
-            .emit(&[event])
-            .map_err(|error| PlatformError::new(format!("uinput: {error}")))
+    /// Release the keyboard grab.
+    pub fn ungrab(&mut self) {
+        for fd in &self.grab_fds {
+            unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
+        }
+    }
+
+    /// Re-emit raw events through the virtual keyboard, preserving order.
+    pub fn replay(&mut self, events: &[RawKey]) -> Result<()> {
+        for raw in events {
+            let event = InputEvent::new(EventType::KEY.0, raw.keycode, raw.value);
+            self.virtual_keyboard
+                .emit(&[event])
+                .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
+        }
+        Ok(())
     }
 
     /// Put text into the clipboard and remember the previous contents.
@@ -396,16 +403,10 @@ impl WaylandInput {
     /// Shift.
     pub fn wait_modifiers_released(&mut self) -> Result<()> {
         while self.modifiers.any() {
-            let raw = match self.pending.pop_front() {
-                Some(raw) => raw,
-                None => self
-                    .receiver
-                    .recv()
-                    .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?,
-            };
-            if self.grabbed {
-                self.emit(raw)?;
-            }
+            let raw = self
+                .receiver
+                .recv()
+                .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?;
             self.modifiers.update(raw.keycode, raw.value == 1);
         }
         Ok(())
@@ -652,87 +653,28 @@ impl SecureInputProvider for WaylandInput {
 
 /// `EVIOCGRAB` from `linux/input.h`: `_IOW('E', 0x90, int)`.
 const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
-/// `EVIOCGKEY(KEY_MAX/8+1)` from `linux/input.h`.
-const EVIOCGKEY: libc::c_ulong = 0x8060_4518;
-/// Size of the key-state bitmap (`KEY_MAX / 8 + 1`).
-const KEY_STATE_LEN: usize = 96;
 
-/// Decides whether a captured key event is forwarded now or held until a
-/// replacement finishes.
-#[derive(Debug, Default)]
-struct ForwardQueue {
-    holding: bool,
-    held: Vec<RawKey>,
+/// Key codes that only change modifier state.
+fn is_modifier(keycode: u16) -> bool {
+    matches!(
+        keycode,
+        KEY_LEFTSHIFT
+            | KEY_RIGHTSHIFT
+            | KEY_LEFTCTRL
+            | KEY_RIGHTCTRL
+            | KEY_LEFTALT
+            | KEY_RIGHTALT
+            | KEY_LEFTMETA
+            | KEY_RIGHTMETA
+            | KEY_CAPSLOCK
+    )
 }
 
-impl ForwardQueue {
-    /// Returns true when the event should be forwarded immediately.
-    fn push(&mut self, raw: RawKey) -> bool {
-        if self.holding {
-            self.held.push(raw);
-            false
-        } else {
-            true
-        }
-    }
-
-    fn begin_hold(&mut self) {
-        self.holding = true;
-    }
-
-    fn end_hold(&mut self) -> Vec<RawKey> {
-        self.holding = false;
-        std::mem::take(&mut self.held)
-    }
-}
-
-/// Grab one keyboard after waiting for a neutral key state and draining
-/// events queued before the grab.
-fn grab_device(device: &evdev::Device) -> bool {
-    let fd = device.as_raw_fd();
-    if !wait_for_neutral_keys(fd) {
-        return false;
-    }
-    if unsafe { libc::ioctl(fd, EVIOCGRAB, 1usize) } != 0 {
-        return false;
-    }
-    drain_events(fd);
-    true
-}
-
-/// Wait until no key is held, so no key-up is left behind after the grab.
-fn wait_for_neutral_keys(fd: RawFd) -> bool {
-    let mut state = [0u8; KEY_STATE_LEN];
-    for _ in 0..200 {
-        if unsafe { libc::ioctl(fd, EVIOCGKEY, state.as_mut_ptr()) } < 0 {
-            return false;
-        }
-        if state.iter().all(|byte| *byte == 0) {
-            return true;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-    false
-}
-
-/// Discard events that were queued before the grab.
-fn drain_events(fd: RawFd) {
-    loop {
-        let mut pollfd = libc::pollfd {
-            fd,
-            events: libc::POLLIN,
-            revents: 0,
-        };
-        if unsafe { libc::poll(&mut pollfd, 1, 0) } <= 0 {
-            return;
-        }
-        let mut buffer = [0u8; 32];
-        let read =
-            unsafe { libc::read(fd, buffer.as_mut_ptr() as *mut libc::c_void, buffer.len()) };
-        if read <= 0 {
-            return;
-        }
-    }
+/// True when any event is a non-modifier key press.
+fn has_text_input(events: &[RawKey]) -> bool {
+    events
+        .iter()
+        .any(|raw| raw.value == 1 && !is_modifier(raw.keycode))
 }
 
 /// A device is treated as a keyboard when it can produce ordinary text.
@@ -758,40 +700,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn held_events_are_returned_in_order() {
-        let mut queue = ForwardQueue::default();
-        assert!(queue.push(RawKey {
-            keycode: 30,
-            value: 1
-        }));
-
-        queue.begin_hold();
-        assert!(!queue.push(RawKey {
-            keycode: 31,
-            value: 1
-        }));
-        assert!(!queue.push(RawKey {
-            keycode: 31,
-            value: 0
-        }));
-
-        assert_eq!(
-            queue.end_hold(),
-            [
-                RawKey {
-                    keycode: 31,
-                    value: 1
-                },
-                RawKey {
-                    keycode: 31,
-                    value: 0
-                },
-            ]
-        );
-        assert!(queue.push(RawKey {
-            keycode: 32,
-            value: 1
-        }));
+    fn text_input_ignores_modifiers() {
+        let key = |keycode: u16, value: i32| RawKey { keycode, value };
+        assert!(!has_text_input(&[]));
+        assert!(!has_text_input(&[key(KEY_LEFTSHIFT, 1)]));
+        assert!(!has_text_input(&[key(KEY_LEFTSHIFT, 0)]));
+        assert!(!has_text_input(&[
+            key(KEY_LEFTCTRL, 1),
+            key(KEY_CAPSLOCK, 1)
+        ]));
+        assert!(has_text_input(&[key(30, 1)])); // KEY_A press
+        assert!(!has_text_input(&[key(30, 0)])); // KEY_A release
+        assert!(has_text_input(&[key(KEY_LEFTSHIFT, 1), key(KEY_SPACE, 1)]));
     }
 
     #[test]

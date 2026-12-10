@@ -1,8 +1,8 @@
 //! Live X11 regression test for slow typing.
 //!
 //! A replacement runs on the key that ended the token. If it injects while
-//! that key is still held, the X server swallows the press and the last
-//! character of the replacement is lost (`ghbdtn ` became `привет`).
+//! that key is still held, or sleeps first, the next character can land in
+//! the middle of the replacement and the text is mangled.
 //!
 //! Needs `Xvfb`, `xterm` and `xdotool`, and a built daemon:
 //! `cargo build -p retype-app && cargo test -p retype-testbed -- --ignored`.
@@ -16,7 +16,7 @@ fn daemon_beside_the_testbed() -> std::path::PathBuf {
 
 #[test]
 #[ignore = "needs Xvfb, xterm, xdotool and a built daemon; run with --ignored"]
-fn slow_typing_does_not_mangle_the_text() {
+fn typed_text_is_not_mangled() {
     let daemon = daemon_beside_the_testbed();
     assert!(
         daemon.exists(),
@@ -27,9 +27,19 @@ fn slow_typing_does_not_mangle_the_text() {
     // The key that ends a token is held for a while; typing at different
     // speeds changes whether the next key arrives before or after the
     // replacement.
-    for delay in ["120", "300", "600"] {
+    let cases = [
+        ("120", "ghbdtn rfr ltkf ", "привет как дела "),
+        ("300", "ghbdtn rfr ltkf ", "привет как дела "),
+        ("600", "ghbdtn rfr ltkf ", "привет как дела "),
+        ("300", "ghbdtn ", "привет "),
+        ("600", "ghbdtn ", "привет "),
+        ("300", "Ghbdtn ", "Привет "),
+        ("300", "ghbdtn x", "привет x"),
+    ];
+
+    for (delay, text, expected) in cases {
         let output = Command::new(env!("CARGO_BIN_EXE_retype-testbed"))
-            .args(["x11", "--delay", delay, "ghbdtn rfr ltkf ", "--daemon"])
+            .args(["x11", "--delay", delay, text, "--daemon"])
             .arg(&daemon)
             .output()
             .expect("run the testbed");
@@ -37,11 +47,11 @@ fn slow_typing_does_not_mangle_the_text() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             output.status.success(),
-            "delay {delay}: the testbed failed\n{stdout}{stderr}"
+            "delay {delay} {text:?}: the testbed failed\n{stdout}{stderr}"
         );
         assert!(
-            stdout.contains("received: привет как дела "),
-            "delay {delay}: typing was mangled: {stdout:?}"
+            stdout.contains(&format!("received: {expected}")),
+            "delay {delay} {text:?}: expected {expected:?}, got {stdout:?}"
         );
     }
 }

@@ -49,7 +49,7 @@ impl Default for Config {
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
-            autocorrect: true,
+            autocorrect: false,
             per_app_layout: false,
             snippets: Vec::new(),
             exclusions: Vec::new(),
@@ -645,7 +645,7 @@ exclude-folder = /opt/games
 
     #[test]
     fn parses_autocorrect_setting() {
-        assert!(Config::default().autocorrect);
+        assert!(!Config::default().autocorrect);
         assert!(!Config::parse("autocorrect = false\n").unwrap().autocorrect);
     }
 

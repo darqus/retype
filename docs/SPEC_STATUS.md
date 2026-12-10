@@ -54,7 +54,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | Duplicated capital correction | ✅ |  |
 | Accidental Caps Lock correction | ✅ | Conservative signatures only; all-caps words are left alone |
 | Abbreviation correction | ❌ |  |
-| Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. |
+| Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. Autocorrect is opt-in (`autocorrect = true`). |
 | Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
 | Snippet management | ❌ |  |
 

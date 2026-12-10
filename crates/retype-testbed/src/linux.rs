@@ -447,6 +447,7 @@ fn run_x11(args: &[String]) -> Result<(), String> {
             .daemon
             .or_else(default_daemon)
             .ok_or("no retype binary: pass `--daemon PATH` or set RETYPE_BIN")?;
+        let debug = std::env::var_os("RETYPE_DEBUG").is_some();
         children.spawn(
             Command::new(&daemon)
                 .env("DISPLAY", &display)
@@ -455,7 +456,11 @@ fn run_x11(args: &[String]) -> Result<(), String> {
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("WAYLAND_SOCKET")
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                .stderr(if debug {
+                    Stdio::inherit()
+                } else {
+                    Stdio::null()
+                })
                 .spawn()
                 .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
         );

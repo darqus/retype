@@ -119,7 +119,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | Windows backend behavior | 🟡 |  |
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
-| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend; active layout now read from GNOME's `mru-sources` because XWayland's group lags. Layout switch verified live; text replacement still needs runtime validation. |
+| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend. XWayland's XKB group does not follow the compositor and GNOME keeps input sources per window, so the active layout is only approximate (`mru-sources`). Paste stays the default; switching through the compositor shortcut is not reliable enough. |
 | Single instance | ❌ |  |
 | Command-line interface | ✅ |  |
 | Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |

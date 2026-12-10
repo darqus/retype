@@ -194,7 +194,7 @@ impl WaylandInput {
             pending_signal: None,
             last_paste: None,
             paste_shortcut: PasteShortcut::CtrlV,
-            injection: InjectionMode::LayoutSwitch,
+            injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
         })
     }
@@ -675,6 +675,10 @@ impl WaylandInput {
             return;
         }
         self.last_group_check = Instant::now();
+        // XWayland's XKB group does not follow the compositor (a manual
+        // switch leaves it unchanged), so prefer GNOME's mru-sources. With
+        // per-window input sources it can still name another window's
+        // layout; switching once in the focused window repairs it.
         if let Some(group) = layout_group::current_group() {
             self.group = group;
         } else if let Ok(group) = self.keymap.group() {
@@ -683,10 +687,9 @@ impl WaylandInput {
     }
 
     fn current_group(&self) -> Result<usize> {
-        if let Some(group) = layout_group::current_group() {
-            Ok(group)
-        } else {
-            self.keymap.group()
+        match layout_group::current_group() {
+            Some(group) => Ok(group),
+            None => self.keymap.group(),
         }
     }
 
@@ -804,10 +807,10 @@ impl TextInjector for WaylandInput {
         // applications, and a held Ctrl into delete-word: wait for clean
         // modifiers before the destructive burst.
         self.wait_modifiers_released()?;
-        // The key that ended the token may not be in the field yet. Give the
-        // target time to process it before deleting, otherwise the backspaces
-        // eat the character before the token.
-        thread::sleep(Duration::from_millis(50));
+        // No settle sleep here: the caller only replaces after the input went
+        // idle, so the key that ended the token is already in the field. A
+        // sleep would be a window in which the next user key arrives, gets
+        // deleted by this burst, and desyncs the agent's mirror.
 
         // Keys already queued were delivered to the app; keep them for the
         // agent but do not replay them.
@@ -958,35 +961,6 @@ mod tests {
         if let Err(error) = WaylandInput::open() {
             panic!("{error}");
         }
-    }
-
-    #[test]
-    #[ignore = "requires input access and a live session with two layouts"]
-    fn live_layout_switch_reaches_the_compositor() {
-        if !InputAccess::detect().is_ready() {
-            return;
-        }
-        let Ok(mut input) = WaylandInput::open() else {
-            return;
-        };
-        let layouts = input.layouts().expect("layouts");
-        if layouts.len() < 2 {
-            return;
-        }
-        let start = input.active_layout().expect("active layout").id;
-        let target = layouts
-            .iter()
-            .find(|layout| layout.id != start)
-            .expect("another layout")
-            .id
-            .clone();
-        let target_index: usize = target.parse().expect("group index");
-        let switched = input.set_layout(&target);
-        // Read the compositor itself, not the cached group.
-        let reached = crate::layout_group::current_group();
-        let _ = input.set_layout(&start);
-        switched.expect("switch layout");
-        assert_eq!(reached, Some(target_index), "the compositor did not switch");
     }
 
     #[test]

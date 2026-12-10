@@ -46,7 +46,7 @@ impl Default for Config {
             auto_switch: true,
             hard_exclusions: false,
             paste_shortcut: PasteShortcut::CtrlV,
-            injection: InjectionMode::LayoutSwitch,
+            injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
             autocorrect: false,

@@ -576,6 +576,10 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
                         Err(error) => println!("active layout: error: {error}"),
                     },
                 }
+                match platform.active_layout() {
+                    Ok(layout) => println!("x11 group layout: {} ({})", layout.name, layout.id),
+                    Err(error) => println!("x11 group layout: error: {error}"),
+                }
             }
             Err(error) => println!("x11 backend: unavailable: {error}"),
         }

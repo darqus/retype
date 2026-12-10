@@ -249,9 +249,9 @@ USAGE:
     retype number <number|N-M>     number to Russian words
     retype clipboard convert|translit|case
                                   transform the clipboard in place
-    retype history list|clear|copy <n>|convert <n>
+    retype history list|clear|copy <n>|pick|convert <n>
                                   inspect or act on the clipboard history
-    retype diary list|search <query>|save <n>|export <path>|clear
+    retype diary list|search <query>|pick|save <n>|export <path>|clear
                                   inspect or export the typing diary
     retype config list
     retype config get <key>

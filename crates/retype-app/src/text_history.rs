@@ -288,17 +288,20 @@ pub fn run_history_command(args: &[String], config_path: Option<&Path>) -> ExitC
             let Some(text) = entry_at(&history, args.get(1)) else {
                 return ExitCode::FAILURE;
             };
-            let copied =
-                SystemClipboard::open().and_then(|mut clipboard| clipboard.set_text(&text));
-            match copied {
-                Ok(()) => {
-                    println!("{text}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    ExitCode::FAILURE
-                }
+            copy_to_clipboard(&text)
+        }
+        Some("pick") => {
+            let entries: Vec<&str> = history.entries().collect();
+            if entries.is_empty() {
+                println!("history is empty");
+                return ExitCode::SUCCESS;
+            }
+            for (index, entry) in entries.iter().enumerate() {
+                println!("{index}: {entry}");
+            }
+            match read_choice(entries.len()) {
+                Some(index) => copy_to_clipboard(entries[index]),
+                None => ExitCode::SUCCESS,
             }
         }
         Some("convert") => {
@@ -376,6 +379,22 @@ pub fn run_diary_command(args: &[String]) -> ExitCode {
                 }
             }
         }
+        Some("pick") => {
+            if diary.is_empty() {
+                println!("diary is empty");
+                return ExitCode::SUCCESS;
+            }
+            for (index, record) in diary.records().iter().enumerate() {
+                println!("{index}: [{}] {}", record.timestamp, record.text);
+            }
+            match read_choice(diary.records().len()) {
+                Some(index) => {
+                    let text = diary.records()[index].text.clone();
+                    copy_to_clipboard(&text)
+                }
+                None => ExitCode::SUCCESS,
+            }
+        }
         Some("save") => {
             let config = Config::load(None).unwrap_or_default();
             let history = load_history(&config);
@@ -413,6 +432,35 @@ pub fn run_diary_command(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Put text on the clipboard and print it.
+fn copy_to_clipboard(text: &str) -> ExitCode {
+    match SystemClipboard::open().and_then(|mut clipboard| clipboard.set_text(text)) {
+        Ok(()) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Prompt for a number and return a valid index.
+fn read_choice(len: usize) -> Option<usize> {
+    use std::io::{BufRead, Write};
+    print!("number to copy (empty to cancel): ");
+    let _ = std::io::stdout().flush();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line).ok()?;
+    parse_choice(&line, len)
+}
+
+fn parse_choice(input: &str, len: usize) -> Option<usize> {
+    let index: usize = input.trim().parse().ok()?;
+    (index < len).then_some(index)
 }
 
 fn entry_at(history: &ClipboardHistory, index: Option<&String>) -> Option<String> {
@@ -501,6 +549,15 @@ mod tests {
         capture.push('x');
         capture.set_context(Some("a"), Some("w2"));
         assert_eq!(capture.text(), "");
+    }
+
+    #[test]
+    fn choice_parsing_accepts_only_valid_indices() {
+        assert_eq!(parse_choice("0", 3), Some(0));
+        assert_eq!(parse_choice(" 2 \n", 3), Some(2));
+        assert_eq!(parse_choice("3", 3), None);
+        assert_eq!(parse_choice("", 3), None);
+        assert_eq!(parse_choice("x", 3), None);
     }
 
     #[test]

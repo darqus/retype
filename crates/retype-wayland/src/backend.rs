@@ -462,54 +462,52 @@ impl WaylandInput {
             }
         }
 
-        // Wait until the target has actually read the text before touching
-        // the caret or staging the next replacement. This is the signal that
-        // removes the asynchronous-paste race.
-        let started = Instant::now();
-        let read = match self.pending_signal.take() {
-            // Arm after the chord: clipboard managers may have read the text
-            // already, and only a later read means the target consumed it.
-            Some(signal) => signal.arm().wait(Duration::from_secs(2)),
-            None => false,
-        };
-        if std::env::var_os("RETYPE_DEBUG").is_some() {
-            eprintln!("retype: paste read={read} after {:?}", started.elapsed());
-        }
-        if !read {
-            eprintln!("retype: the target did not read the clipboard");
-        }
-
-        // Collapse anything the paste left selected. Ctrl+E is end-of-line in
-        // shells and does not ring the bell at the end, unlike Right. Wait a
-        // little: the target may insert the text after handing out the data.
-        if matches!(
-            self.paste_shortcut,
-            PasteShortcut::CtrlShiftV | PasteShortcut::ShiftInsert
-        ) {
-            thread::sleep(Duration::from_millis(40));
-            self.chord(&[KeyCode::KEY_LEFTCTRL], KeyCode::KEY_E)?;
-        }
-
+        // Hand the clipboard back once the target has read it. The owner
+        // thread does the waiting, so a slow or silent target cannot freeze
+        // input, and the pasted text stays available until it is consumed.
         self.pending_text = None;
-        self.staged_text = None;
-        if let Some(clipboard) = &self.clipboard {
-            clipboard.restore(self.previous_clipboard.as_deref());
+        if let Some(signal) = self.pending_signal.take() {
+            if let Some(clipboard) = &self.clipboard {
+                clipboard.restore_when_read(
+                    signal,
+                    self.previous_clipboard.as_deref(),
+                    Duration::from_secs(1),
+                );
+            }
         }
         Ok(())
     }
 
     /// Block until every held modifier is released.
     ///
-    /// Key events read while waiting are discarded. This is used after a
-    /// chord is pressed so the injected paste is not modified by a still-held
-    /// Shift.
+    /// Key events read while waiting are kept for the agent instead of being
+    /// discarded. Gives up after a short timeout so a lost release event
+    /// cannot freeze the daemon.
     pub fn wait_modifiers_released(&mut self) -> Result<()> {
+        let deadline = Instant::now() + Duration::from_millis(500);
         while self.modifiers.any() {
-            let raw = self
-                .receiver
-                .recv()
-                .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?;
-            self.modifiers.update(raw.keycode, raw.value == 1);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                eprintln!("retype: modifier still held; continuing");
+                break;
+            }
+            let raw = match self.receiver.recv_timeout(remaining) {
+                Ok(raw) => raw,
+                Err(RecvTimeoutError::Timeout) => {
+                    eprintln!("retype: modifier still held; continuing");
+                    break;
+                }
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(PlatformError::new("Wayland input: capture stopped"))
+                }
+            };
+            if ModifierState::tracked(raw.keycode).is_some() {
+                if let Some(down) = modifier_change(raw.value) {
+                    self.modifiers.update(raw.keycode, down);
+                }
+            } else {
+                self.pending.push_back(raw);
+            }
         }
         Ok(())
     }

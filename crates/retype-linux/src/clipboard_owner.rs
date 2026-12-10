@@ -5,7 +5,7 @@
 //! guessing with a sleep, which is what makes backspace-and-paste safe.
 
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use retype_platform::{PlatformError, Result};
@@ -23,9 +23,13 @@ fn xerr(error: impl std::fmt::Display) -> PlatformError {
 }
 
 /// Number of text reads served since the clipboard service started.
-type ReadCount = Arc<(Mutex<u64>, Condvar)>;
+type ReadCount = Arc<Mutex<u64>>;
 
 /// Signal fired when a client has read the offered text.
+///
+/// Reads are counted from zero for every offer, so the baseline is the moment
+/// the text became available: a read during the paste chord counts too.
+#[derive(Clone)]
 pub struct ReadSignal {
     reads: ReadCount,
     baseline: u64,
@@ -33,40 +37,20 @@ pub struct ReadSignal {
 
 impl ReadSignal {
     fn new(reads: ReadCount) -> Self {
-        let baseline = *reads.0.lock().unwrap_or_else(|poison| poison.into_inner());
-        Self { reads, baseline }
+        Self { reads, baseline: 0 }
     }
 
-    /// Ignore reads that already happened, for example clipboard managers
-    /// polling the selection before the paste chord is sent.
-    pub fn arm(mut self) -> Self {
-        self.baseline = *self
+    /// Number of reads served so far.
+    pub fn count(&self) -> u64 {
+        *self
             .reads
-            .0
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        self
+            .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Wait for a read after the baseline. Returns false on timeout.
-    pub fn wait(self, timeout: Duration) -> bool {
-        let (lock, condvar) = &*self.reads;
-        let mut reads = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-        let deadline = Instant::now() + timeout;
-        while *reads <= self.baseline {
-            let now = Instant::now();
-            if now >= deadline {
-                return false;
-            }
-            let (guard, result) = condvar
-                .wait_timeout(reads, deadline - now)
-                .unwrap_or_else(|poison| poison.into_inner());
-            reads = guard;
-            if result.timed_out() && *reads <= self.baseline {
-                return false;
-            }
-        }
-        true
+    /// Whether a client read the text after the signal was created.
+    pub fn was_read(&self) -> bool {
+        self.count() > self.baseline
     }
 }
 
@@ -78,7 +62,16 @@ pub struct ClipboardService {
 enum Command {
     /// Offer text and count the reads.
     Offer { text: String, reads: ReadCount },
-    /// Put text back only if the selection is still ours.
+    /// Put text back once the offered text was read, or after a timeout.
+    ///
+    /// The wait happens on the owner thread, so a slow target never blocks
+    /// the input loop.
+    RestoreWhenRead {
+        signal: ReadSignal,
+        text: Option<String>,
+        timeout: Duration,
+    },
+    /// Put text back right away.
     Restore { text: Option<String> },
 }
 
@@ -95,7 +88,7 @@ impl ClipboardService {
 
     /// Offer text and return the signal for its reads.
     pub fn offer(&self, text: &str) -> Result<ReadSignal> {
-        let reads: ReadCount = Arc::new((Mutex::new(0), Condvar::new()));
+        let reads: ReadCount = Arc::new(Mutex::new(0));
         self.commands
             .send(Command::Offer {
                 text: text.to_string(),
@@ -105,12 +98,31 @@ impl ClipboardService {
         Ok(ReadSignal::new(reads))
     }
 
+    /// Put the previous text back once the offered text was read.
+    ///
+    /// Does not block: the owner thread restores after the target read or
+    /// after `timeout`, whichever comes first.
+    pub fn restore_when_read(&self, signal: ReadSignal, text: Option<&str>, timeout: Duration) {
+        let _ = self.commands.send(Command::RestoreWhenRead {
+            signal,
+            text: text.map(str::to_string),
+            timeout,
+        });
+    }
+
     /// Put the previous text back unless another application took over.
     pub fn restore(&self, text: Option<&str>) {
         let _ = self.commands.send(Command::Restore {
             text: text.map(str::to_string),
         });
     }
+}
+
+/// A clipboard restore waiting for the target to read the offered text.
+struct PendingRestore {
+    signal: ReadSignal,
+    text: Option<String>,
+    deadline: Instant,
 }
 
 struct ClipboardOwner {
@@ -169,37 +181,36 @@ impl ClipboardOwner {
         let mut current: Option<String> = None;
         let mut readers: Vec<ReadCount> = Vec::new();
         let mut owns = false;
+        let mut pending_restore: Option<PendingRestore> = None;
 
         loop {
             while let Ok(command) = commands.try_recv() {
                 match command {
                     Command::Offer { text, reads } => {
+                        // A new paste is in flight: an older restore must not
+                        // overwrite the text it is about to read.
+                        pending_restore = None;
                         if self.offer(&text).is_ok() {
                             owns = true;
                             current = Some(text);
+                            readers.clear();
                             readers.push(reads);
                         }
                     }
+                    Command::RestoreWhenRead {
+                        signal,
+                        text,
+                        timeout,
+                    } => {
+                        pending_restore = Some(PendingRestore {
+                            signal,
+                            text,
+                            deadline: Instant::now() + timeout,
+                        });
+                    }
                     Command::Restore { text } => {
-                        if !owns {
-                            continue;
-                        }
-                        match text {
-                            Some(text) => {
-                                let _ = self.offer(&text);
-                                current = Some(text);
-                            }
-                            None => {
-                                let _ = self.conn.set_selection_owner(
-                                    NONE,
-                                    self.clipboard,
-                                    CURRENT_TIME,
-                                );
-                                let _ = self.conn.flush();
-                                owns = false;
-                                current = None;
-                            }
-                        }
+                        pending_restore = None;
+                        self.restore(text, &mut owns, &mut current);
                     }
                 }
             }
@@ -210,21 +221,49 @@ impl ClipboardOwner {
                         let served_text = self.handle(request, current.as_deref()).unwrap_or(false);
                         if served_text {
                             for reads in &readers {
-                                let (lock, condvar) = &**reads;
-                                *lock.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
-                                condvar.notify_all();
+                                *reads.lock().unwrap_or_else(|poison| poison.into_inner()) += 1;
                             }
                         }
                     }
                     Event::SelectionClear(_) => {
                         owns = false;
                         readers.clear();
+                        pending_restore = None;
                     }
                     _ => {}
                 }
             }
 
+            if let Some(pending) = &pending_restore {
+                if pending.signal.was_read() || Instant::now() >= pending.deadline {
+                    let text = pending.text.clone();
+                    pending_restore = None;
+                    self.restore(text, &mut owns, &mut current);
+                }
+            }
+
             std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Put `text` back on the clipboard while this service still owns it.
+    fn restore(&mut self, text: Option<String>, owns: &mut bool, current: &mut Option<String>) {
+        if !*owns {
+            return;
+        }
+        match text {
+            Some(text) => {
+                let _ = self.offer(&text);
+                *current = Some(text);
+            }
+            None => {
+                let _ = self
+                    .conn
+                    .set_selection_owner(NONE, self.clipboard, CURRENT_TIME);
+                let _ = self.conn.flush();
+                *owns = false;
+                *current = None;
+            }
         }
     }
 
@@ -304,5 +343,53 @@ impl ClipboardOwner {
             .map_err(xerr)?;
         self.conn.flush().map_err(xerr)?;
         Ok(served)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_after_the_offer_is_seen() {
+        let reads = Arc::new(Mutex::new(0));
+        let signal = ReadSignal::new(Arc::clone(&reads));
+        assert!(!signal.was_read());
+        *reads.lock().unwrap() += 1;
+        assert!(signal.was_read());
+        assert_eq!(signal.count(), 1);
+    }
+
+    /// Run with an X server: `DISPLAY=:99 cargo test -p retype-linux -- --ignored`.
+    fn clipboard() -> arboard::Clipboard {
+        arboard::Clipboard::new().expect("needs an X display")
+    }
+
+    fn wait_for_text(clipboard: &mut arboard::Clipboard, expected: &str) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if clipboard.get_text().ok().as_deref() == Some(expected) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "clipboard never became {expected:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    #[ignore = "needs an X display; run with --test-threads=1"]
+    fn restore_runs_after_the_target_reads() {
+        let service = ClipboardService::start().expect("clipboard service");
+        let mut clipboard = clipboard();
+        let signal = service.offer("staged").expect("offer");
+        wait_for_text(&mut clipboard, "staged");
+        // The target reads the text during the paste, before the restore is
+        // requested: that read must still count.
+        assert_eq!(clipboard.get_text().unwrap(), "staged");
+        service.restore_when_read(signal, Some("original"), Duration::from_secs(1));
+        wait_for_text(&mut clipboard, "original");
     }
 }

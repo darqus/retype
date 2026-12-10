@@ -14,7 +14,7 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1024,6 +1024,25 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     input.set_layout_switch(config.layout_switch);
     let secure = secure_input::start_monitor();
 
+    let mut diary = text_history::load_diary();
+    diary.set_enabled(config.diary);
+    diary.set_min_words(config.diary_min_words);
+    diary.set_retention_days(
+        (config.diary_retention_days > 0).then_some(config.diary_retention_days),
+    );
+    diary.retain(text_history::now_secs());
+    let mut diary_capture = text_history::DiaryCapture::default();
+    let capture_pause = Arc::new(AtomicU64::new(0));
+    let history = Arc::new(Mutex::new(text_history::load_history(&config)));
+    if config.clipboard_history {
+        text_history::spawn_clipboard_capture(
+            Arc::clone(&history),
+            secure.clone(),
+            Arc::clone(&capture_pause),
+            config.clipboard_persist,
+        );
+    }
+
     if let Ok(active) = input.active_layout() {
         if let Some(language) = active.language {
             agent.set_active_layout(&language);
@@ -1060,6 +1079,12 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     excluded = context_exclusions.is_excluded(&app);
                     if excluded {
                         agent.reset();
+                        diary_capture.reset();
+                    } else {
+                        diary_capture.set_context(
+                            app.executable.as_deref().and_then(|path| path.to_str()),
+                            app.window_title.as_deref(),
+                        );
                     }
                 }
                 Err(_) => excluded = false,
@@ -1071,9 +1096,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
 
         agent.set_secure(secure.get());
         if secure.get() {
+            diary_capture.reset();
             continue;
         }
 
+        let key = event.key.clone();
         let mut action = AgentAction::None;
         if event.key == Key::Pause {
             if event.shift {
@@ -1108,6 +1135,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             action = agent.on_key(event);
         }
 
+        if diary.enabled() && feed_diary(&key, &action, &mut diary_capture, &mut diary) {
+            let _ = text_history::save_diary(&diary);
+        }
+
         if let AgentAction::Switch {
             target_language,
             typed,
@@ -1125,6 +1156,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 &mut input,
                 &secure,
                 &config,
+                &capture_pause,
                 target_language,
                 typed,
                 converted,
@@ -1145,10 +1177,42 @@ fn input_is_quiet(input: &mut WaylandInput) -> bool {
     !input.pending_text_input()
 }
 
+/// Mirror one key and the resulting action into the diary. Returns whether a
+/// record was written.
+fn feed_diary(
+    key: &Key,
+    action: &AgentAction,
+    capture: &mut text_history::DiaryCapture,
+    diary: &mut retype_core::diary::Diary,
+) -> bool {
+    match key {
+        Key::Char(c) => capture.push(*c),
+        Key::Space => capture.push(' '),
+        Key::Tab => capture.push('\t'),
+        Key::Backspace => capture.backspace(),
+        Key::Enter => {
+            let recorded = capture.commit(diary, text_history::now_secs());
+            return recorded;
+        }
+        Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
+            capture.reset()
+        }
+        _ => {}
+    }
+    if let AgentAction::Switch {
+        typed, converted, ..
+    } = action
+    {
+        capture.replace_last(typed, converted);
+    }
+    false
+}
+
 fn apply_switch_wayland(
     input: &mut WaylandInput,
     secure: &secure_input::SharedSecureInput,
     config: &Config,
+    capture_pause: &AtomicU64,
     target_language: String,
     typed: String,
     converted: String,
@@ -1183,6 +1247,7 @@ fn apply_switch_wayland(
         typed,
         converted,
     };
+    capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let outcome = {
         let grabbed = input.grab();
         if grabbed && debug_enabled() {
@@ -1321,6 +1386,35 @@ impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diary_mirrors_switches_and_commits_on_enter() {
+        let mut diary = retype_core::diary::Diary::default();
+        diary.set_enabled(true);
+        let mut capture = text_history::DiaryCapture::default();
+        for c in "ghbdtn".chars() {
+            feed_diary(&Key::Char(c), &AgentAction::None, &mut capture, &mut diary);
+        }
+        let switch = AgentAction::Switch {
+            target_language: "ru".into(),
+            typed: "ghbdtn ".into(),
+            converted: "привет ".into(),
+        };
+        feed_diary(&Key::Space, &switch, &mut capture, &mut diary);
+        for c in "rfr".chars() {
+            feed_diary(&Key::Char(c), &AgentAction::None, &mut capture, &mut diary);
+        }
+        assert_eq!(capture.text(), "привет rfr");
+        assert!(feed_diary(
+            &Key::Enter,
+            &AgentAction::None,
+            &mut capture,
+            &mut diary
+        ));
+        assert_eq!(diary.records().len(), 1);
+        assert_eq!(diary.records()[0].text, "привет rfr");
+        assert_eq!(capture.text(), "");
+    }
 
     #[test]
     fn syncs_layout_on_token_terminators() {

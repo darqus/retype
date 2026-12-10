@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
+Total: 120 requirements — ✅ 46 · 🟡 2 · 🟠 46 · ❌ 26.
 
 ## app-integration
 
@@ -162,16 +162,16 @@ Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Clipboard capture is opt-in | ❌ |  |
-| Bounded clipboard history | ❌ |  |
-| Clipboard entry limits | ❌ |  |
-| Clipboard privacy | ❌ |  |
-| Clipboard history actions | ❌ |  |
-| Diary is opt-in | ❌ |  |
-| Diary record rules | ❌ |  |
-| Diary retention | ❌ |  |
-| Diary protection | ❌ |  |
-| Diary viewer | ❌ |  |
+| Clipboard capture is opt-in | ✅ | Polling capture in the Wayland daemon only while `clipboard-history` is enabled. |
+| Bounded clipboard history | ✅ | Default 30 entries, de-duplicated, newest first. |
+| Clipboard entry limits | ✅ | Text only; oversized entries are skipped. |
+| Clipboard privacy | 🟠 | Memory by default, optional persistence with 0600 files; skipped during secure input and replacements. No encryption. |
+| Clipboard history actions | 🟠 | CLI `retype history list\|clear\|copy\|convert`; no GUI viewer. |
+| Diary is opt-in | ✅ |  |
+| Diary record rules | 🟠 | Lines recorded on Enter per window, with exclusions and secure input respected; clipboard auto-save and hotkeys missing. |
+| Diary retention | ✅ | Optional day-based retention. |
+| Diary protection | 🟠 | User-only file permissions; no password encryption yet. |
+| Diary viewer | 🟠 | CLI `retype diary list\|search\|export\|clear`; no GUI viewer. |
 
 ## text-replacement
 

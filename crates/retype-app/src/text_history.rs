@@ -3,6 +3,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crate::secure_input::SharedSecureInput;
 
 use retype_agent::clipboard::{transform, ClipboardTool};
 use retype_config::Config;
@@ -47,6 +52,131 @@ pub fn load_diary() -> Diary {
 
 pub fn save_diary(diary: &Diary) -> Result<(), String> {
     write_private(diary_path(), &diary.to_text())
+}
+
+/// Mirror of the focused line, used to feed the diary.
+#[derive(Debug, Default)]
+pub struct DiaryCapture {
+    text: String,
+    application: Option<String>,
+    window: Option<String>,
+}
+
+impl DiaryCapture {
+    #[cfg(test)]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Update the source context. A different window starts a new line.
+    pub fn set_context(&mut self, application: Option<&str>, window: Option<&str>) {
+        let application = application.map(str::to_string);
+        let window = window.map(str::to_string);
+        if application != self.application || window != self.window {
+            self.text.clear();
+            self.application = application;
+            self.window = window;
+        }
+    }
+
+    pub fn push(&mut self, c: char) {
+        self.text.push(c);
+    }
+
+    pub fn backspace(&mut self) {
+        self.text.pop();
+    }
+
+    pub fn reset(&mut self) {
+        self.text.clear();
+    }
+
+    /// Apply a completed layout switch to the mirrored line.
+    pub fn replace_last(&mut self, typed: &str, converted: &str) {
+        if let Some(rest) = self.text.strip_suffix(typed) {
+            self.text = format!("{rest}{converted}");
+        }
+    }
+
+    /// Record the current line and start a new one.
+    pub fn commit(&mut self, diary: &mut Diary, timestamp: u64) -> bool {
+        let text = std::mem::take(&mut self.text);
+        diary.record(
+            timestamp,
+            self.application.as_deref(),
+            self.window.as_deref(),
+            &text,
+        )
+    }
+}
+
+/// De-duplicates clipboard reads and respects the capture pause.
+#[derive(Debug, Default)]
+pub struct ClipboardCapture {
+    last: Option<String>,
+}
+
+impl ClipboardCapture {
+    /// Observe the clipboard. Returns the text to store, if any.
+    ///
+    /// While paused the last value is still tracked, so unpausing does not
+    /// capture stale content.
+    pub fn observe(&mut self, text: Option<&str>, paused: bool) -> Option<String> {
+        let text = text?;
+        if self.last.as_deref() == Some(text) {
+            return None;
+        }
+        self.last = Some(text.to_string());
+        if paused {
+            None
+        } else {
+            Some(text.to_string())
+        }
+    }
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Poll the clipboard and record changes into the shared history.
+///
+/// Skips capture while secure input is active or while a replacement is
+/// using the clipboard (`pause_until`, in epoch milliseconds).
+pub fn spawn_clipboard_capture(
+    history: Arc<Mutex<ClipboardHistory>>,
+    secure: SharedSecureInput,
+    pause_until: Arc<AtomicU64>,
+    persist: bool,
+) {
+    let _ = std::thread::Builder::new()
+        .name("retype-clipboard".into())
+        .spawn(move || {
+            let mut capture = ClipboardCapture::default();
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let paused = secure.get() || now_ms() < pause_until.load(Ordering::Relaxed);
+                let text = SystemClipboard::open()
+                    .ok()
+                    .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
+                if let Some(entry) = capture.observe(text.as_deref(), paused) {
+                    let mut history = history.lock().unwrap_or_else(|poison| poison.into_inner());
+                    if history.push(&entry) && persist {
+                        let _ = save_history(&history);
+                    }
+                }
+            }
+        });
 }
 
 /// Write atomically with user-only permissions.
@@ -248,6 +378,57 @@ mod tests {
         history.push("two");
         let parsed = ClipboardHistory::from_text(&history.to_text(), 5, 100).unwrap();
         assert_eq!(parsed.entries().collect::<Vec<_>>(), ["two", "one"]);
+    }
+
+    #[test]
+    fn clipboard_capture_deduplicates_and_respects_pause() {
+        let mut capture = ClipboardCapture::default();
+        assert_eq!(capture.observe(Some("one"), false), Some("one".into()));
+        assert_eq!(capture.observe(Some("one"), false), None);
+        assert_eq!(capture.observe(Some("two"), true), None);
+        assert_eq!(capture.observe(Some("two"), false), None);
+        assert_eq!(capture.observe(Some("three"), false), Some("three".into()));
+        assert_eq!(capture.observe(None, false), None);
+    }
+
+    #[test]
+    fn diary_capture_mirrors_the_line() {
+        let mut capture = DiaryCapture::default();
+        for c in "ghbdtn ".chars() {
+            capture.push(c);
+        }
+        capture.replace_last("ghbdtn ", "привет ");
+        for c in "rfr".chars() {
+            capture.push(c);
+        }
+        capture.backspace();
+        assert_eq!(capture.text(), "привет rf");
+    }
+
+    #[test]
+    fn diary_capture_commits_a_record() {
+        let mut diary = Diary::default();
+        diary.set_enabled(true);
+        let mut capture = DiaryCapture::default();
+        capture.set_context(Some("editor"), Some("notes"));
+        for c in "hello world".chars() {
+            capture.push(c);
+        }
+        assert!(capture.commit(&mut diary, 42));
+        assert_eq!(capture.text(), "");
+        let record = &diary.records()[0];
+        assert_eq!(record.timestamp, 42);
+        assert_eq!(record.application.as_deref(), Some("editor"));
+        assert_eq!(record.text, "hello world");
+    }
+
+    #[test]
+    fn diary_capture_starts_a_new_line_on_context_change() {
+        let mut capture = DiaryCapture::default();
+        capture.set_context(Some("a"), Some("w1"));
+        capture.push('x');
+        capture.set_context(Some("a"), Some("w2"));
+        assert_eq!(capture.text(), "");
     }
 
     #[test]

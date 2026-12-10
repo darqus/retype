@@ -48,8 +48,8 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Clipboard history | ❌ | Specified in `text-history` |
-| Diary | ❌ | Specified in `text-history` |
+| Clipboard history | 🟠 | Opt-in polling capture in the Wayland daemon; bounded, de-duplicated, memory by default; CLI viewer `retype history` |
+| Diary | 🟠 | Opt-in; records lines on Enter per window; CLI viewer `retype diary` |
 | Diary password / encryption | ❌ | |
 
 ## UI and system integration

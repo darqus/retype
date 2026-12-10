@@ -1086,6 +1086,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 refresh_tray_layout(&layout_state, &input);
             }
 
+            if debug_enabled() {
+                eprintln!("retype: key {event:?}");
+            }
             action = agent.on_key(event);
         }
 
@@ -1193,6 +1196,11 @@ fn apply_switch_wayland(
                     break;
                 }
                 replayed += held.len();
+                if debug_enabled() {
+                    for raw in &held {
+                        eprintln!("retype: held key {} value {}", raw.keycode, raw.value);
+                    }
+                }
                 input.push_back(held);
             }
             if replayed > 0 && debug_enabled() {

@@ -180,7 +180,7 @@ Total: 120 requirements — ✅ 41 · 🟡 2 · 🟠 41 · ❌ 36.
 | Delete-and-retype replacement | ✅ |  |
 | Preflight editability check | 🟠 |  |
 | Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
-| Input serialization during replacement | 🟠 | On the privileged Wayland backend the keyboards are grabbed for the injection and held keys are replayed afterwards; X11 still relies on a pending-input check. |
+| Input serialization during replacement | 🟠 | Backspacing waits 50 ms so the key that ended the token is processed first; a pending-input check and a short grab cover the rest. X11 and privileged Wayland. |
 | Transaction timeout and rollback | ✅ |  |
 | Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
 | Characters not reachable from the active layout | 🟠 |  |

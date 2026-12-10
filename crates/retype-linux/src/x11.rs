@@ -944,6 +944,12 @@ impl TextInjector for X11Platform {
     }
 
     fn send_backspaces(&mut self, count: usize) -> Result<()> {
+        if count > 0 {
+            // The key that ended the token may not be in the field yet. Give
+            // the target time to process it before deleting, otherwise the
+            // backspaces eat the character before the token.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
         for _ in 0..count {
             self.send_key(self.keymap.backspace, false)?;
         }

@@ -6,6 +6,8 @@
 
 use std::collections::VecDeque;
 
+use crate::escape::{escape_field, unescape_field};
+
 /// Default number of retained entries.
 pub const DEFAULT_CAPACITY: usize = 30;
 /// Default maximum entry length in characters.
@@ -108,7 +110,37 @@ impl ClipboardHistory {
     pub fn clear(&mut self) {
         self.entries.clear();
     }
+
+    /// Serialize for optional persistence.
+    pub fn to_text(&self) -> String {
+        let mut out = String::from(HEADER);
+        out.push('\n');
+        for entry in &self.entries {
+            out.push_str(&escape_field(entry));
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Parse persisted history with the given limits.
+    pub fn from_text(text: &str, capacity: usize, max_entry_chars: usize) -> Result<Self, String> {
+        let mut lines = text.lines();
+        match lines.next() {
+            Some(HEADER) => {}
+            _ => return Err("history: missing header".into()),
+        }
+        // The file is newest first; push oldest first so the newest ends up
+        // at the front and the capacity keeps the newest entries.
+        let entries: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
+        let mut history = Self::new(capacity, max_entry_chars);
+        for line in entries.into_iter().rev() {
+            history.push(&unescape_field(line));
+        }
+        Ok(history)
+    }
 }
+
+const HEADER: &str = "# retype clipboard history v1";
 
 #[cfg(test)]
 mod tests {
@@ -192,6 +224,30 @@ mod tests {
         history.push("x");
         history.clear();
         assert!(history.is_empty());
+    }
+
+    #[test]
+    fn text_roundtrip() {
+        let mut history = ClipboardHistory::new(5, 100);
+        history.push("one line\ntwo");
+        history.push("plain");
+        let parsed = ClipboardHistory::from_text(&history.to_text(), 5, 100).unwrap();
+        assert_eq!(
+            parsed.entries().collect::<Vec<_>>(),
+            ["plain", "one line\ntwo"]
+        );
+    }
+
+    #[test]
+    fn text_requires_the_header() {
+        assert!(ClipboardHistory::from_text("entry\n", 5, 100).is_err());
+    }
+
+    #[test]
+    fn parsing_applies_the_limits() {
+        let text = format!("{HEADER}\nlong entry\nx\n");
+        let parsed = ClipboardHistory::from_text(&text, 5, 3).unwrap();
+        assert_eq!(parsed.entries().collect::<Vec<_>>(), ["x"]);
     }
 
     #[test]

@@ -5,6 +5,8 @@
 //! is a plain list of records; persistence and encryption belong to the
 //! storage layer.
 
+use crate::escape::{escape_field, unescape_field};
+
 /// One recorded text.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DiaryRecord {
@@ -142,11 +144,11 @@ impl Diary {
         for record in &self.records {
             out.push_str(&record.timestamp.to_string());
             out.push('\t');
-            out.push_str(&escape(record.application.as_deref().unwrap_or("")));
+            out.push_str(&escape_field(record.application.as_deref().unwrap_or("")));
             out.push('\t');
-            out.push_str(&escape(record.window.as_deref().unwrap_or("")));
+            out.push_str(&escape_field(record.window.as_deref().unwrap_or("")));
             out.push('\t');
-            out.push_str(&escape(&record.text));
+            out.push_str(&escape_field(&record.text));
             out.push('\n');
         }
         out
@@ -169,9 +171,9 @@ impl Diary {
                 .next()
                 .and_then(|value| value.parse().ok())
                 .ok_or_else(|| format!("diary line {}: bad timestamp", index + 2))?;
-            let application = unescape(fields.next().unwrap_or(""));
-            let window = unescape(fields.next().unwrap_or(""));
-            let text = unescape(
+            let application = unescape_field(fields.next().unwrap_or(""));
+            let window = unescape_field(fields.next().unwrap_or(""));
+            let text = unescape_field(
                 fields
                     .next()
                     .ok_or_else(|| format!("diary line {}: missing text", index + 2))?,
@@ -207,43 +209,6 @@ fn matches(text: &str, query: &str, options: SearchOptions) -> bool {
     }
     text.split(|c: char| !c.is_alphanumeric())
         .any(|word| word == query)
-}
-
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            other => out.push(other),
-        }
-    }
-    out
-}
-
-fn unescape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('t') => out.push('\t'),
-            Some('n') => out.push('\n'),
-            Some('r') => out.push('\r'),
-            Some('\\') => out.push('\\'),
-            Some(other) => {
-                out.push('\\');
-                out.push(other);
-            }
-            None => out.push('\\'),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

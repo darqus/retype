@@ -294,6 +294,8 @@ struct X11Options {
     paste: bool,
     /// Delay between typed keys, in milliseconds.
     delay: u64,
+    /// Let the daemon switch the layout (enables early decisions).
+    early: bool,
 }
 
 fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
@@ -302,6 +304,7 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
     let mut display = None;
     let mut paste = false;
     let mut delay = 120;
+    let mut early = false;
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
@@ -324,6 +327,7 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
                     .map_err(|_| "`--delay` needs a number")?;
             }
             "--paste" => paste = true,
+            "--early" => early = true,
             other if text.is_none() => text = Some(other.to_string()),
             other => return Err(format!("unexpected argument `{other}`")),
         }
@@ -335,6 +339,7 @@ fn parse_x11_args(args: &[String]) -> Result<X11Options, String> {
         display,
         paste,
         delay,
+        early,
     })
 }
 
@@ -381,7 +386,14 @@ fn run_x11(args: &[String]) -> Result<(), String> {
         .map_err(|error| format!("cannot create {}: {error}", config_file.display()))?;
     std::fs::write(
         &config_file,
-        "auto-switch = true\nsound = false\ninjection = paste\npaste-shortcut = ctrl-shift-v\n",
+        format!(
+            "auto-switch = true\nsound = false\ninjection = {}\npaste-shortcut = ctrl-shift-v\n",
+            if options.early {
+                "layout-switch"
+            } else {
+                "paste"
+            }
+        ),
     )
     .map_err(|error| error.to_string())?;
     let received = dir.join("received.txt");
@@ -638,11 +650,18 @@ mod tests {
                 display: Some(":42".into()),
                 paste: false,
                 delay: 120,
+                early: false,
             }
         );
         let pasted = parse_x11_args(&args(&["привет ", "--paste", "--delay", "300"])).unwrap();
         assert!(pasted.paste);
         assert_eq!(pasted.delay, 300);
+        assert!(!pasted.early);
+        assert!(
+            parse_x11_args(&args(&["ghbdtn ", "--early"]))
+                .unwrap()
+                .early
+        );
         assert!(parse_x11_args(&args(&[])).is_err());
         assert!(parse_x11_args(&args(&["a", "b"])).is_err());
         assert!(parse_x11_args(&args(&["a", "--daemon"])).is_err());

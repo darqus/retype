@@ -145,6 +145,12 @@ impl Agent {
         self.engine.set_autocorrect(enabled);
     }
 
+    /// Decide before a word ends when its prefix is hopeless. Only safe where
+    /// the platform switches the layout immediately.
+    pub fn set_early_switch(&mut self, enabled: bool) {
+        self.engine.set_early_switch(enabled);
+    }
+
     pub fn set_snippets(&mut self, snippets: SnippetSet) {
         self.engine.set_snippets(snippets);
     }

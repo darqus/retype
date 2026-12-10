@@ -480,11 +480,13 @@ impl WaylandInput {
         }
 
         // Collapse anything the paste left selected. Ctrl+E is end-of-line in
-        // shells and does not ring the bell at the end, unlike Right.
+        // shells and does not ring the bell at the end, unlike Right. Wait a
+        // little: the target may insert the text after handing out the data.
         if matches!(
             self.paste_shortcut,
             PasteShortcut::CtrlShiftV | PasteShortcut::ShiftInsert
         ) {
+            thread::sleep(Duration::from_millis(40));
             self.chord(&[KeyCode::KEY_LEFTCTRL], KeyCode::KEY_E)?;
         }
 

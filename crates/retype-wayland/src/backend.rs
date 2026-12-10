@@ -50,6 +50,7 @@ const KEY_RIGHTCTRL: u16 = 97;
 const KEY_CAPSLOCK: u16 = 58;
 const KEY_K: u16 = 37;
 const KEY_V: u16 = 47;
+const KEY_E: u16 = 18;
 const KEY_INSERT: u16 = 110;
 
 /// A key event as delivered by evdev.
@@ -164,6 +165,7 @@ impl WaylandInput {
             KEY_LEFTALT,
             KEY_LEFTMETA,
             KEY_V,
+            KEY_E,
             KEY_INSERT,
             KEY_SPACE,
             KEY_K,
@@ -473,9 +475,14 @@ impl WaylandInput {
             eprintln!("retype: the target did not read the clipboard");
         }
 
-        // Do not send Right after the paste: an ESC[C in the middle of a
-        // bracketed paste makes readline end the paste early, which truncates
-        // the inserted text and can leave a stray `C`.
+        // Collapse anything the paste left selected. Ctrl+E is end-of-line in
+        // shells and does not ring the bell at the end, unlike Right.
+        if matches!(
+            self.paste_shortcut,
+            PasteShortcut::CtrlShiftV | PasteShortcut::ShiftInsert
+        ) {
+            self.chord(&[KeyCode::KEY_LEFTCTRL], KeyCode::KEY_E)?;
+        }
 
         self.pending_text = None;
         self.staged_text = None;

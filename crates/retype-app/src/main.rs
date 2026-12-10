@@ -1232,7 +1232,7 @@ fn input_is_quiet(input: &mut WaylandInput) -> bool {
 }
 
 /// How long typing must pause before deferred replacements are applied.
-const REPLACEMENT_IDLE: Duration = Duration::from_millis(250);
+const REPLACEMENT_IDLE: Duration = Duration::from_millis(120);
 
 /// A run of text whose conversions have not been injected yet.
 #[derive(Debug)]
@@ -1386,6 +1386,7 @@ fn apply_switch_wayland(
         converted,
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
+    let layout_before = input.active_layout().map(|layout| layout.id).ok();
     let outcome = {
         let grabbed = input.grab();
         if grabbed && debug_enabled() {
@@ -1432,9 +1433,11 @@ fn apply_switch_wayland(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
-    if outcome == ReplacementOutcome::Replaced {
+    let layout_after = input.active_layout().map(|layout| layout.id).ok();
+    let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);
+    if outcome == ReplacementOutcome::Replaced && layout_changed {
         sound::play_switch();
-    } else if !debug_enabled() {
+    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
 }
@@ -1461,6 +1464,7 @@ fn apply_switch(
         converted,
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
+    let layout_before = platform.active_layout().map(|layout| layout.id).ok();
     let outcome = {
         let mut target = SecuredTarget {
             inner: &mut *platform,
@@ -1472,9 +1476,11 @@ fn apply_switch(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
-    if outcome == ReplacementOutcome::Replaced {
+    let layout_after = platform.active_layout().map(|layout| layout.id).ok();
+    let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);
+    if outcome == ReplacementOutcome::Replaced && layout_changed {
         sound::play_switch();
-    } else if !debug_enabled() {
+    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     let injected = platform.take_injected();

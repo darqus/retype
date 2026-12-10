@@ -194,6 +194,9 @@ impl WaylandInput {
                     .recv()
                     .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?,
             };
+            if std::env::var_os("RETYPE_DEBUG").is_some() {
+                eprintln!("retype: raw key {} value {}", raw.keycode, raw.value);
+            }
 
             self.refresh_group();
 

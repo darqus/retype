@@ -72,6 +72,8 @@ pub struct Agent {
     secure: bool,
     excluded: bool,
     script: Script,
+    learning: Learning,
+    pending_suggestion: Option<Suggestion>,
 }
 
 impl Agent {
@@ -87,6 +89,8 @@ impl Agent {
             secure: false,
             excluded: false,
             script: Script::Unknown,
+            learning: Learning::default(),
+            pending_suggestion: None,
         }
     }
 
@@ -159,6 +163,27 @@ impl Agent {
         self.engine.set_snippets(snippets);
     }
 
+    /// Add "do not switch" rules for the given tokens.
+    pub fn set_no_switch(&mut self, words: &[String]) {
+        self.engine.set_rules(RuleSet::new(
+            words
+                .iter()
+                .map(|word| Rule::new(word.clone(), MatchMode::Exact, RuleAction::DoNotConvert))
+                .collect(),
+        ));
+    }
+
+    /// Configure the repeated-undo learning.
+    pub fn set_learning(&mut self, enabled: bool, threshold: usize) {
+        self.learning.set_enabled(enabled);
+        self.learning.set_threshold(threshold);
+    }
+
+    /// Take a rule suggestion produced by the last undo, if any.
+    pub fn take_suggestion(&mut self) -> Option<Suggestion> {
+        self.pending_suggestion.take()
+    }
+
     /// Process one normalized key event.
     pub fn on_key(&mut self, event: KeyEvent) -> AgentAction {
         if self.excluded || self.secure {
@@ -169,9 +194,11 @@ impl Agent {
         if !event.pressed {
             return AgentAction::None;
         }
-        if (event.ctrl || event.alt || event.meta) && !(event.ctrl && event.alt && event.meta) {
+        if event.ctrl || event.alt || event.meta {
             self.script = Script::Unknown;
-            self.engine.reset();
+            // A shortcut ends the token, but undo stays available: the raw key
+            // of a global hotkey can arrive before the hotkey itself.
+            self.engine.cancel_token();
             return AgentAction::None;
         }
         if !self.auto_switch {
@@ -278,7 +305,14 @@ impl Agent {
                 self.apply_script_layout();
                 agent_action(self.engine.convert_last())
             }
-            "undo-conversion" => agent_action(self.engine.undo()),
+            "undo-conversion" => {
+                let action = self.engine.undo();
+                if let EngineAction::Switch { converted, .. } = &action {
+                    // On undo, `converted` is what the user originally typed.
+                    self.pending_suggestion = self.learning.record_undo(converted);
+                }
+                agent_action(action)
+            }
             _ => AgentAction::None,
         }
     }
@@ -474,6 +508,33 @@ mod tests {
                 cursor_from_end: None,
             }
         );
+    }
+
+    #[test]
+    fn repeated_undos_suggest_a_rule_and_never_add_it() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_learning(true, 2);
+        for round in 0..2 {
+            typed(&mut agent, "ghbdtn ");
+            agent.on_hotkey("undo-conversion");
+            if round == 0 {
+                assert_eq!(agent.take_suggestion(), None);
+            }
+        }
+        assert_eq!(
+            agent.take_suggestion(),
+            Some(retype_core::learning::Suggestion {
+                token: "ghbdtn".into()
+            })
+        );
+        assert_eq!(agent.take_suggestion(), None);
+    }
+
+    #[test]
+    fn no_switch_rules_stop_conversion() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_no_switch(&["ghbdtn".to_string()]);
+        assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
     }
 
     #[test]

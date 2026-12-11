@@ -94,6 +94,8 @@ mod app {
             eprintln!("retype: tray unavailable: {error}");
         }
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+        agent.set_no_switch(&config.no_switch);
+        agent.set_learning(config.learn_suggestions, config.learn_threshold);
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
                 agent.set_active_layout(&language);

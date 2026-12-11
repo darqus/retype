@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 46 · ❌ 23.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 47 · ❌ 22.
 
 ## app-integration
 
@@ -38,7 +38,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 46 · ❌ 23.
 | No repeated switching of the same token | ✅ |  |
 | Cancel and undo | 🟠 | Undo hotkey and arrow reset; no per-token cancel window. |
 | Rules and exceptions | ✅ |  |
-| Learning suggestions | ❌ | Not implemented. |
+| Learning suggestions | 🟠 | Counts repeated undos and records a suggestion; `retype suggestions accept|dismiss` acts on it. No in-app dialog. |
 | Global enable and disable | ✅ |  |
 | Deterministic evaluation | ✅ |  |
 

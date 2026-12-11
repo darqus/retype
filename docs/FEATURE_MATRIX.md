@@ -23,7 +23,7 @@ Legend:
 | Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |
 | Replace the OS layout shortcut | ❌ | |
 | Rules and exceptions | 🟠 | Engine and rule matching exist; no rule editor |
-| Learning suggestions after repeated undo | ❌ | |
+| Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss with `retype suggestions`. No dialog. |
 | Per-application layout memory | ❌ | |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
 | Password/secure-field protection | 🟠 | AT-SPI on Linux, `ES_PASSWORD` on Windows, secure input on macOS |

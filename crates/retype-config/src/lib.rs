@@ -10,6 +10,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use retype_agent::{ExclusionEntry, ExclusionKind};
+
+pub mod suggestions;
 use retype_platform::{InjectionMode, LayoutSwitchShortcut, PasteShortcut};
 
 /// Runtime configuration.
@@ -40,6 +42,12 @@ pub struct Config {
     pub diary_min_words: usize,
     /// Delete diary records older than this many days; 0 disables it.
     pub diary_retention_days: u32,
+    /// Offer a rule after the same switch is undone repeatedly.
+    pub learn_suggestions: bool,
+    /// Undos before the suggestion is offered.
+    pub learn_threshold: usize,
+    /// Tokens that are never switched.
+    pub no_switch: Vec<String>,
 }
 
 impl Default for Config {
@@ -63,6 +71,9 @@ impl Default for Config {
             diary: false,
             diary_min_words: 2,
             diary_retention_days: 0,
+            learn_suggestions: true,
+            learn_threshold: 3,
+            no_switch: Vec::new(),
         }
     }
 }
@@ -138,6 +149,16 @@ impl Config {
             "diary" => self.diary = parse_bool(line, value)?,
             "diary-min-words" => self.diary_min_words = parse_usize(line, value)?,
             "diary-retention-days" => self.diary_retention_days = parse_u32(line, value)?,
+            "learn-suggestions" => self.learn_suggestions = parse_bool(line, value)?,
+            "learn-threshold" => self.learn_threshold = parse_usize(line, value)?,
+            "no-switch" => {
+                if value.is_empty() {
+                    return Err(ConfigError::at(line, "empty no-switch token"));
+                }
+                if !self.no_switch.iter().any(|word| word == value) {
+                    self.no_switch.push(value.to_string());
+                }
+            }
             "paste-shortcut" => {
                 self.paste_shortcut = value
                     .parse()
@@ -200,6 +221,8 @@ impl Config {
             "diary" => Some(self.diary.to_string()),
             "diary-min-words" => Some(self.diary_min_words.to_string()),
             "diary-retention-days" => Some(self.diary_retention_days.to_string()),
+            "learn-suggestions" => Some(self.learn_suggestions.to_string()),
+            "learn-threshold" => Some(self.learn_threshold.to_string()),
             "paste-shortcut" => Some(self.paste_shortcut.as_str().to_string()),
             "injection" => Some(self.injection.as_str().to_string()),
             "layout-switch" => Some(self.layout_switch.as_str().to_string()),
@@ -232,6 +255,11 @@ impl Config {
             "diary-retention-days = {}\n",
             self.diary_retention_days
         ));
+        out.push_str(&format!("learn-suggestions = {}\n", self.learn_suggestions));
+        out.push_str(&format!("learn-threshold = {}\n", self.learn_threshold));
+        for word in &self.no_switch {
+            out.push_str(&format!("no-switch = {word}\n"));
+        }
         out.push_str(&format!(
             "paste-shortcut = {}\n",
             self.paste_shortcut.as_str()

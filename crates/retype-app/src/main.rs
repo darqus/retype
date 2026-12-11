@@ -25,7 +25,9 @@ use retype_agent::{
     Agent, AgentAction, ExclusionSet, KeySignature, LayoutMemory, ReplacementConfig,
     ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
+use retype_config::suggestions::Suggestions;
 use retype_config::Config;
+use retype_core::learning::Suggestion;
 use retype_core::prelude::{Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
@@ -53,6 +55,7 @@ enum Command {
     History,
     Diary,
     Config,
+    Suggestions,
     InputAccess,
     AutostartEnable,
     AutostartDisable,
@@ -114,6 +117,9 @@ fn main() -> ExitCode {
         }
         Command::Diary => text_history::run_diary_command(&cli.positionals),
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
+        Command::Suggestions => {
+            run_suggestions_command(&cli.positionals, cli.config_path.as_deref())
+        }
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
@@ -184,6 +190,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "history" => cli.command = Command::History,
             "diary" => cli.command = Command::Diary,
             "config" => cli.command = Command::Config,
+            "suggestions" => cli.command = Command::Suggestions,
             "input-access" => cli.command = Command::InputAccess,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
@@ -210,6 +217,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::History
                         | Command::Diary
                         | Command::Config
+                        | Command::Suggestions
                         | Command::InputAccess
                 ) =>
             {
@@ -263,6 +271,10 @@ USAGE:
     retype config import <path> [--yes]
                                   validate and apply a settings file
     retype config reset [--yes]   restore every setting's default
+    retype suggestions [list]     pending rules learned from repeated undo
+    retype suggestions accept <word>
+    retype suggestions dismiss <word>
+                                  keep or drop a suggestion
     retype input-access status
     retype input-access rules
     retype input-access request [--yes]
@@ -505,6 +517,72 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
     }
 }
 
+fn run_suggestions_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut list = Suggestions::load();
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            if list.is_empty() {
+                println!("no suggestions");
+            }
+            for item in list.items() {
+                println!("{item}");
+            }
+            ExitCode::SUCCESS
+        }
+        Some("accept") => {
+            let Some(word) = args.get(1) else {
+                eprintln!("retype: `suggestions accept` needs a word");
+                return ExitCode::FAILURE;
+            };
+            if !list.remove(word) {
+                eprintln!("retype: `{word}` is not a pending suggestion");
+                return ExitCode::FAILURE;
+            }
+            let mut config = match Config::load(path) {
+                Ok(config) => config,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Err(error) = config.set("no-switch", word) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = config.save(path) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = list.save() {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!("accepted: {word}");
+            ExitCode::SUCCESS
+        }
+        Some("dismiss") => {
+            let Some(word) = args.get(1) else {
+                eprintln!("retype: `suggestions dismiss` needs a word");
+                return ExitCode::FAILURE;
+            };
+            if !list.remove(word) {
+                eprintln!("retype: `{word}` is not a pending suggestion");
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = list.save() {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!("dismissed: {word}");
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("retype: unknown suggestions command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run_input_access_command(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
         Some("status") | None => {
@@ -677,6 +755,25 @@ fn claim_instance() -> Result<Option<retype_startup::instance::InstanceGuard>, B
     }
 }
 
+/// Apply the settings that shape the shared agent.
+fn configure_agent(agent: &mut Agent, config: &Config) {
+    agent.set_no_switch(&config.no_switch);
+    agent.set_learning(config.learn_suggestions, config.learn_threshold);
+}
+
+/// Remember a rule suggestion and tell the user how to accept it.
+fn offer_suggestion(suggestion: &Suggestion) {
+    let mut list = Suggestions::load();
+    if list.add(&suggestion.token) {
+        let _ = list.save();
+    }
+    eprintln!(
+        "retype: suggestion: `{}` keeps switching; run `retype suggestions accept {}` \
+         to stop switching it",
+        suggestion.token, suggestion.token
+    );
+}
+
 fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let Some(_instance) = claim_instance()? else {
         return Ok(());
@@ -695,6 +792,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
             .collect(),
     ));
+    configure_agent(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
@@ -817,6 +915,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         let raw = match event {
             X11Event::Key(raw) => raw,
             X11Event::Hotkey(id) => {
+                if debug_enabled() {
+                    eprintln!("retype: hotkey {id}");
+                }
                 if let Some(tool) = selection_tool(&id) {
                     pending_selection = Some(tool);
                     continue;
@@ -843,6 +944,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                             cursor_from_end,
                         },
                     );
+                }
+                if let Some(suggestion) = agent.take_suggestion() {
+                    offer_suggestion(&suggestion);
                 }
                 auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
                 let _ = platform.update_indicator(agent.auto_switch());
@@ -1377,6 +1481,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
             .collect(),
     ));
+    configure_agent(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
@@ -1514,7 +1619,23 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
 
         let key = event.key.clone();
         let mut action = AgentAction::None;
-        if event.key == Key::Pause {
+        let chord = if event.ctrl && event.alt && event.meta && !event.shift {
+            match &event.key {
+                Key::Char('k') => Some("toggle-auto-switch"),
+                Key::Char('z') => Some("undo-conversion"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(id) = chord {
+            action = agent.on_hotkey(id);
+            if let Some(suggestion) = agent.take_suggestion() {
+                offer_suggestion(&suggestion);
+            }
+            auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
+            refresh_tray_layout(&layout_state, &input);
+        } else if event.key == Key::Pause {
             if event.shift {
                 // Wait for Shift to be released so the paste chord is clean.
                 input.wait_modifiers_released()?;

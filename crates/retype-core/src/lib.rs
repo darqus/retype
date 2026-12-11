@@ -12,6 +12,7 @@ pub mod engine;
 pub mod escape;
 pub mod history;
 pub mod layout;
+pub mod learning;
 pub mod model;
 pub mod rules;
 pub mod snippets;
@@ -34,6 +35,7 @@ pub mod prelude {
     pub use crate::layout::{
         default_pair, english_layout, russian_layout, ConversionMode, KeySlot, Layout, LayoutPair,
     };
+    pub use crate::learning::{Learning, Suggestion};
     pub use crate::model::{english_model, russian_model, LanguageModel};
     pub use crate::rules::{MatchMode, Rule, RuleAction, RuleSet};
     pub use crate::snippets::{Snippet, SnippetSet};

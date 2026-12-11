@@ -97,6 +97,10 @@ impl Engine {
         &self.rules
     }
 
+    pub fn set_rules(&mut self, rules: RuleSet) {
+        self.rules = rules;
+    }
+
     pub fn detector(&self) -> &Detector {
         &self.detector
     }
@@ -180,6 +184,11 @@ impl Engine {
     pub fn reset(&mut self) {
         self.buffer.reset();
         self.last_switch = None;
+    }
+
+    /// Drop the token being typed but keep the last switch undoable.
+    pub fn cancel_token(&mut self) {
+        self.buffer.reset();
     }
 
     /// Force-convert the word currently being typed to the other layout.

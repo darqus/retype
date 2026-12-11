@@ -92,7 +92,8 @@ Build `retype-mac`, then:
 - `retype input-access revoke` removes the rule. The standalone equivalent is
   `packaging/linux/retype-input-access.sh install|uninstall|status`, which also
   supports `--dry-run`.
-- After granting access and re-logging in, run `retype wayland`. This backend
+- After granting access (re-login only if it is still denied), run
+  `retype wayland`. This backend
   reads keyboards through evdev and injects through uinput. Converted text is
   pasted through the clipboard. It can observe every keystroke, so test it only
   on a machine you control.

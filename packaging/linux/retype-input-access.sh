@@ -2,7 +2,10 @@
 # Grant or revoke the input access Retype needs on Wayland.
 set -euo pipefail
 
-RULE_PATH="/etc/udev/rules.d/99-retype-input.rules"
+# Must sort before 71-seat.rules and 73-seat-late.rules, which assign the
+# device to a seat and apply the uaccess ACL.
+RULE_PATH="/etc/udev/rules.d/70-retype-input.rules"
+LEGACY_RULE_PATH="/etc/udev/rules.d/99-retype-input.rules"
 TMP_RULE=""
 trap 'if [ -n "$TMP_RULE" ]; then rm -f "$TMP_RULE"; fi' EXIT
 
@@ -133,12 +136,12 @@ RULE
         return 0
     fi
     require_tools
-    run_root "install -m 0644 '$TMP_RULE' '$RULE_PATH' && udevadm control --reload-rules && udevadm trigger"
+    run_root "rm -f '$LEGACY_RULE_PATH' && install -m 0644 '$TMP_RULE' '$RULE_PATH' && udevadm control --reload-rules && udevadm trigger"
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "dry run; nothing changed"
     else
         echo "installed: $RULE_PATH"
-        echo "A re-login may be required for the ACL to apply."
+        echo "Access applies to the active session; re-login if it is still denied."
     fi
 }
 
@@ -148,7 +151,7 @@ uninstall_rule() {
         return 0
     fi
     require_tools
-    run_root "rm -f '$RULE_PATH' && udevadm control --reload-rules && udevadm trigger; setfacl -b /dev/uinput /dev/input/event* 2>/dev/null || true"
+    run_root "rm -f '$RULE_PATH' '$LEGACY_RULE_PATH' && udevadm control --reload-rules && udevadm trigger; setfacl -b /dev/uinput /dev/input/event* 2>/dev/null || true"
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "dry run; nothing changed"
     else

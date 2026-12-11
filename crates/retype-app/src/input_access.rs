@@ -12,7 +12,15 @@ use std::path::Path;
 use std::process::Command;
 
 /// Where the udev rule is installed.
-pub const RULE_PATH: &str = "/etc/udev/rules.d/99-retype-input.rules";
+///
+/// The number matters: udev runs rule files in lexical order, and
+/// `71-seat.rules` and `73-seat-late.rules` assign the device to a seat and
+/// apply the `uaccess` ACL. A rule numbered after them only adds the tag, so
+/// the ACL is never applied and a re-login does not help.
+pub const RULE_PATH: &str = "/etc/udev/rules.d/70-retype-input.rules";
+
+/// Path used by earlier releases; install and revoke clean it up.
+pub const LEGACY_RULE_PATH: &str = "/etc/udev/rules.d/99-retype-input.rules";
 
 /// The rule installed by `retype input-access request`.
 ///
@@ -169,9 +177,9 @@ impl std::error::Error for AccessError {}
 /// Install the udev rule through a polkit prompt.
 ///
 /// This changes the system: the user must approve the polkit dialog. Remove
-/// `/etc/udev/rules.d/99-retype-input.rules` to revoke access.
+/// `/etc/udev/rules.d/70-retype-input.rules` to revoke access.
 pub fn request() -> Result<(), AccessError> {
-    let temporary = std::env::temp_dir().join("99-retype-input.rules");
+    let temporary = std::env::temp_dir().join("70-retype-input.rules");
     fs::write(&temporary, RULE).map_err(|error| AccessError::new(error.to_string()))?;
     let script = install_script(&temporary, Path::new(RULE_PATH));
     let result = run_pkexec(&script);
@@ -203,15 +211,17 @@ fn run_pkexec(script: &str) -> Result<(), AccessError> {
 
 fn revoke_script(target: &Path) -> String {
     format!(
-        "rm -f {} && udevadm control --reload-rules && udevadm trigger; \
+        "rm -f {} {} && udevadm control --reload-rules && udevadm trigger; \
          setfacl -b /dev/uinput /dev/input/event* 2>/dev/null || true",
-        shell_quote(target)
+        shell_quote(target),
+        shell_quote(Path::new(LEGACY_RULE_PATH))
     )
 }
 
 fn install_script(source: &Path, target: &Path) -> String {
     format!(
-        "install -m 0644 {} {} && udevadm control --reload-rules && udevadm trigger",
+        "rm -f {} && install -m 0644 {} {} && udevadm control --reload-rules && udevadm trigger",
+        shell_quote(Path::new(LEGACY_RULE_PATH)),
         shell_quote(source),
         shell_quote(target)
     )
@@ -237,12 +247,29 @@ mod tests {
     fn install_script_quotes_paths() {
         let script = install_script(
             Path::new("/tmp/a b.rules"),
-            Path::new("/etc/udev/rules.d/99-retype-input.rules"),
+            Path::new("/etc/udev/rules.d/70-retype-input.rules"),
         );
         assert!(script.contains("'/tmp/a b.rules'"));
-        assert!(script.contains("'/etc/udev/rules.d/99-retype-input.rules'"));
+        assert!(script.contains("'/etc/udev/rules.d/70-retype-input.rules'"));
         assert!(script.contains("udevadm control --reload-rules"));
         assert!(script.contains("udevadm trigger"));
+    }
+
+    /// udev applies the seat and `uaccess` tags in `71-seat.rules` and
+    /// `73-seat-late.rules`, so the rule must run before them.
+    #[test]
+    fn rule_runs_before_the_seat_rules() {
+        let name = Path::new(RULE_PATH).file_name().unwrap().to_string_lossy();
+        assert!(name.as_ref() < "71-seat.rules", "{name}");
+    }
+
+    #[test]
+    fn install_and_revoke_remove_the_legacy_rule() {
+        let install = install_script(Path::new("/tmp/a.rules"), Path::new(RULE_PATH));
+        assert!(install.contains(LEGACY_RULE_PATH));
+        let revoke = revoke_script(Path::new(RULE_PATH));
+        assert!(revoke.contains(LEGACY_RULE_PATH));
+        assert!(revoke.contains(RULE_PATH));
     }
 
     #[test]
@@ -253,7 +280,7 @@ mod tests {
     #[test]
     fn revoke_script_removes_the_rule_and_reloads() {
         let script = revoke_script(Path::new(RULE_PATH));
-        assert!(script.contains("rm -f '/etc/udev/rules.d/99-retype-input.rules'"));
+        assert!(script.contains("rm -f '/etc/udev/rules.d/70-retype-input.rules'"));
         assert!(script.contains("udevadm control --reload-rules"));
         assert!(script.contains("udevadm trigger"));
         assert!(script.contains("setfacl -b /dev/uinput /dev/input/event*"));

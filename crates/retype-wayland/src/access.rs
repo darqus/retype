@@ -32,7 +32,8 @@ impl InputAccess {
             message: format!(
                 "Wayland input access is not granted (input devices: {}, uinput: {}).\n\
                  Run `retype input-access request` or \
-                 `packaging/linux/retype-input-access.sh install`, then re-login.",
+                 `packaging/linux/retype-input-access.sh install`; re-login only if \
+                 access is still denied.",
                 if self.input_devices { "ok" } else { "denied" },
                 if self.uinput { "ok" } else { "denied" },
             ),

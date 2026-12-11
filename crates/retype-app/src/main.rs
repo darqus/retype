@@ -1483,7 +1483,10 @@ fn x11_wait_for_release(
     let deadline = Instant::now() + Duration::from_millis(1000);
     loop {
         while let Ok(Some(event)) = platform.poll_event() {
-            queued.push_back(event);
+            if !push_deferred_event(queued, event) {
+                eprintln!("retype: deferred X11 event queue overflow; replacement abandoned");
+                return false;
+            }
         }
         let mut released = false;
         for event in queued.iter() {
@@ -2138,6 +2141,18 @@ fn input_is_quiet(input: &mut WaylandInput) -> bool {
 /// How long typing must pause before deferred replacements are applied.
 const REPLACEMENT_IDLE: Duration = Duration::from_millis(120);
 
+/// Maximum X11 events mirrored while a deferred replacement is pending.
+const DEFERRED_EVENT_QUEUE_LIMIT: usize = 256;
+
+fn push_deferred_event(queued: &mut VecDeque<X11Event>, event: X11Event) -> bool {
+    if queued.len() >= DEFERRED_EVENT_QUEUE_LIMIT {
+        false
+    } else {
+        queued.push_back(event);
+        true
+    }
+}
+
 /// How long a paste needs to reach the field before the next replacement.
 const PASTE_SETTLE: Duration = Duration::from_millis(200);
 
@@ -2554,6 +2569,23 @@ impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deferred_event_queue_is_bounded() {
+        let mut queued = VecDeque::new();
+        for index in 0..DEFERRED_EVENT_QUEUE_LIMIT {
+            assert!(push_deferred_event(
+                &mut queued,
+                X11Event::Hotkey(format!("test-{index}"))
+            ));
+        }
+        assert_eq!(queued.len(), DEFERRED_EVENT_QUEUE_LIMIT);
+        assert!(!push_deferred_event(
+            &mut queued,
+            X11Event::Hotkey("overflow".into())
+        ));
+        assert_eq!(queued.len(), DEFERRED_EVENT_QUEUE_LIMIT);
+    }
 
     #[test]
     fn corrupt_runtime_config_falls_back_to_defaults() {

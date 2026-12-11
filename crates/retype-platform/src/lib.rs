@@ -57,6 +57,7 @@ pub enum Modifier {
     Alt,
     Shift,
     Meta,
+    CapsLock,
 }
 
 /// A platform-neutral key.

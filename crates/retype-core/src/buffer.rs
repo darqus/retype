@@ -69,6 +69,16 @@ impl TokenBuffer {
             return self.flush_with(Some(c));
         }
 
+        if c == '&' && !self.raw.is_empty() {
+            if self.chars < self.max_len {
+                self.raw.push(c);
+                self.chars += 1;
+            } else {
+                self.overflowed = true;
+            }
+            return self.flush_with(None);
+        }
+
         if self.raw.is_empty() {
             if !starts_token(c) {
                 return None;
@@ -219,6 +229,16 @@ mod tests {
         assert_eq!(token.raw, "ghjljk;fq");
         assert_eq!(token.core, "ghjljk;fq");
         assert_eq!(token.terminator, Some(' '));
+    }
+
+    #[test]
+    fn ampersand_ends_the_word_immediately() {
+        let mut buffer = TokenBuffer::default();
+        assert!(feed(&mut buffer, "ltkf").is_none());
+        let token = buffer.push('&').unwrap();
+        assert_eq!(token.raw, "ltkf&");
+        assert_eq!(token.core, "ltkf");
+        assert_eq!(token.terminator, None);
     }
 
     #[test]

@@ -236,7 +236,7 @@ impl WaylandInput {
                     TrackedKey::Ctrl => Key::Modifier(Modifier::Ctrl),
                     TrackedKey::Alt => Key::Modifier(Modifier::Alt),
                     TrackedKey::Meta => Key::Modifier(Modifier::Meta),
-                    TrackedKey::CapsLock => unreachable!(),
+                    TrackedKey::CapsLock => Key::Modifier(Modifier::CapsLock),
                 };
                 if !pressed && matches!(key, Key::Modifier(_)) {
                     let modifier = match tracked {

@@ -266,6 +266,7 @@ impl Agent {
                     Modifier::Alt => !event.ctrl && !event.shift && !event.meta,
                     Modifier::Shift => !event.ctrl && !event.alt && !event.meta,
                     Modifier::Meta => !event.ctrl && !event.alt && !event.shift,
+                    Modifier::CapsLock => !event.ctrl && !event.alt && !event.shift && !event.meta,
                 };
                 if event.pressed {
                     self.short_press_start = alone.then(Instant::now);
@@ -499,28 +500,35 @@ mod tests {
     fn script_overrides_a_stale_os_layout_for_latin() {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_active_layout("ru");
+        for c in "ghbdtn".chars() {
+            assert_eq!(agent.on_key(press(Key::Char(c))), AgentAction::None);
+        }
         assert_eq!(
-            typed(&mut agent, "ghbdtn& "),
+            agent.on_key(press(Key::Char('&'))),
             AgentAction::Switch {
                 target_language: "ru".into(),
-                typed: "ghbdtn& ".into(),
-                converted: "привет? ".into(),
+                typed: "ghbdtn&".into(),
+                converted: "привет?".into(),
                 early: false,
                 cursor_from_end: None,
             }
         );
+        assert_eq!(agent.on_key(press(Key::Space)), AgentAction::None);
     }
 
     #[test]
     fn script_overrides_a_stale_os_layout_for_cyrillic() {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_active_layout("en");
+        for c in "руддщ".chars() {
+            assert_eq!(agent.on_key(press(Key::Char(c))), AgentAction::None);
+        }
         assert_eq!(
-            typed(&mut agent, "руддщ& "),
+            agent.on_key(press(Key::Char('&'))),
             AgentAction::Switch {
                 target_language: "en".into(),
-                typed: "руддщ& ".into(),
-                converted: "hello& ".into(),
+                typed: "руддщ&".into(),
+                converted: "hello&".into(),
                 early: false,
                 cursor_from_end: None,
             }

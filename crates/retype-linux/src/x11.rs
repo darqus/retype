@@ -46,6 +46,7 @@ const XK_ALT_L: Keysym = 0xffe9;
 const XK_ALT_R: Keysym = 0xffea;
 const XK_SUPER_L: Keysym = 0xffeb;
 const XK_SUPER_R: Keysym = 0xffec;
+const XK_CAPS_LOCK: Keysym = 0xffe5;
 const XK_PAUSE: Keysym = 0xff13;
 
 /// A raw key event from XInput2.
@@ -145,6 +146,7 @@ impl X11Keymap {
             (XK_ALT_R, Modifier::Alt),
             (XK_SUPER_L, Modifier::Meta),
             (XK_SUPER_R, Modifier::Meta),
+            (XK_CAPS_LOCK, Modifier::CapsLock),
         ] {
             if let Some(keycode) = find(keysym) {
                 modifiers.insert(keycode, modifier);
@@ -830,6 +832,7 @@ impl X11Platform {
                 Modifier::Ctrl => self.modifiers.ctrl = raw.pressed,
                 Modifier::Alt => self.modifiers.alt = raw.pressed,
                 Modifier::Meta => self.modifiers.meta = raw.pressed,
+                Modifier::CapsLock => {}
             }
             return KeyEvent {
                 key: Key::Modifier(modifier),

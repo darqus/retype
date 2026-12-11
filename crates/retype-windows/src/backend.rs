@@ -274,7 +274,7 @@ impl TextInjector for WindowsPlatform {
 impl SecureInputProvider for WindowsPlatform {
     fn is_secure(&self) -> Result<bool> {
         let Some(focus) = focused_window() else {
-            return Ok(false);
+            return Err(PlatformError::new("Windows: foreground window unavailable"));
         };
         unsafe {
             let style = GetWindowLongW(focus, GWL_STYLE);

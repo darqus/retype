@@ -29,6 +29,22 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -p retype-core --example bench
 ```
 
+## Cargo Scripts
+
+The workspace is configured for the VS Code **Cargo Scripts** panel through
+`[workspace.metadata.scripts]` in `Cargo.toml`. The available entries include:
+
+- `build`, `check`, `test`, `fmt`, `fmt-check`, `lint`, `lint-strict`
+- `run`, `run-x11`, `settings`, `diagnose`
+- `ui`, `ui-manual`, `sandbox`, `live-x11`
+
+Run the same commands from a terminal with `cargo run-script <name>`. Install
+the runner once with:
+
+```sh
+cargo install cargo-run-script
+```
+
 Measured on Linux x86_64 (release): layout conversion ~164 ns/op, detection
 ~0.71 µs/op, full engine token ~1.11 µs/op. The hook budget is 5 ms p99.
 Numbers vary with CPU frequency and load; re-run the benchmark before

@@ -23,3 +23,16 @@ futures-lite = "2"
 atspi = "0.24.0"
 argon2 = "0.5"
 ring = "0.17"
+
+[package.metadata.scripts]
+# Cargo Scripts panel: cargo run-script <name>
+build = "cargo build -p retype-app"
+run = "cargo run -p retype-app"
+run-x11 = "env XDG_SESSION_TYPE=x11 cargo run -p retype-app -- x11"
+settings = "cargo run -p retype-app -- --settings"
+diagnose = "cargo run -p retype-app -- --diagnose"
+test = "cargo test -p retype-app"
+fmt = "cargo fmt --all"
+fmt-check = "cargo fmt --all -- --check"
+lint = "cargo clippy -p retype-app --all-targets"
+lint-strict = "cargo clippy -p retype-app --all-targets -- -D warnings"

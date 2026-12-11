@@ -14,3 +14,12 @@ path = "src/main.rs"
 arboard = { version = "3.7", default-features = false }
 evdev = "0.13"
 libc = "0.2"
+
+[package.metadata.scripts]
+# Cargo Scripts panel: cargo run-script <name>
+build = "cargo build -p retype-app -p retype-testbed"
+sandbox = "cargo run -p retype-testbed -- sandbox x11 --daemon target/debug/retype 'ghbdtn rfr ltkf& '"
+ui = "cargo run -p retype-testbed -- ui --daemon target/debug/retype"
+ui-manual = "cargo run -p retype-testbed -- ui --daemon target/debug/retype --manual-only"
+live-x11 = "cargo test -p retype-testbed --test x11_slow_typing -- --ignored"
+test = "cargo test -p retype-testbed"

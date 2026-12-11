@@ -738,7 +738,7 @@ impl LayoutController for WaylandInput {
 
 impl WaylandInput {
     fn refresh_group(&mut self) {
-        if self.last_group_check.elapsed() < Duration::from_millis(200) {
+        if self.last_group_check.elapsed() < Duration::from_millis(50) {
             return;
         }
         self.last_group_check = Instant::now();

@@ -112,6 +112,13 @@ impl ksni::Tray for RetypeTray {
             auto_switch_action(self.auto_switch(), self.language);
         vec![
             StandardItem {
+                label: "Retype".into(),
+                enabled: false,
+                icon_name: "preferences-desktop-keyboard".into(),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
                 label: format!("{}: {layout}", i18n::tr(self.language, Msg::Layout)),
                 enabled: false,
                 icon_name: "input-keyboard".into(),
@@ -162,27 +169,6 @@ impl ksni::Tray for RetypeTray {
                     .into(),
                     MenuItem::Separator,
                 ],
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
-                label: i18n::tr(self.language, Msg::ClipboardHistory).into(),
-                icon_name: "edit-paste".into(),
-                enabled: false,
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
-                label: i18n::tr(self.language, Msg::Diary).into(),
-                icon_name: "x-office-calendar".into(),
-                enabled: false,
-                ..Default::default()
-            }
-            .into(),
-            StandardItem {
-                label: i18n::tr(self.language, Msg::About).into(),
-                icon_name: "help-about".into(),
-                enabled: false,
                 ..Default::default()
             }
             .into(),

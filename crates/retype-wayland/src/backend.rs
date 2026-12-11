@@ -746,6 +746,15 @@ impl WaylandInput {
         }
     }
 
+    /// Switch the compositor layout, best effort.
+    ///
+    /// Paste mode inserts layout-independent text, so the executor does not
+    /// switch the layout itself. Following the conversion keeps the next word
+    /// typed in the right layout, like the X11 backend.
+    pub fn switch_layout(&mut self, id: &str) -> Result<()> {
+        self.switch_to_group(id)
+    }
+
     fn switch_to_group(&mut self, id: &str) -> Result<()> {
         let target: usize = id
             .parse()

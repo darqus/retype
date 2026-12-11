@@ -2032,6 +2032,17 @@ fn apply_switch_wayland(
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?}");
     }
+    if outcome == ReplacementOutcome::Replaced && config.injection == InjectionMode::Paste {
+        // Paste mode does not switch the layout in the executor, but the next
+        // word should be typed in the layout the text was converted to.
+        if let Some(layout) = group_for_language(input, &target_language) {
+            if let Err(error) = input.switch_layout(&layout) {
+                if debug_enabled() {
+                    eprintln!("retype: could not switch layout after paste: {error}");
+                }
+            }
+        }
+    }
     let layout_after = input.active_layout().map(|layout| layout.id).ok();
     let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);
     if outcome == ReplacementOutcome::Replaced && layout_changed {

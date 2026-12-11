@@ -62,6 +62,8 @@ pub struct Config {
     pub sound: bool,
     /// Show the tray and floating layout indicators.
     pub indicator: bool,
+    /// Optional floating X11 layout indicator.
+    pub floating_indicator: bool,
     pub autocorrect: bool,
     /// Optional custom English dictionary (.dic or plain word list).
     pub dictionary_en: Option<String>,
@@ -108,6 +110,7 @@ impl Default for Config {
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
             indicator: true,
+            floating_indicator: false,
             autocorrect: true,
             dictionary_en: None,
             dictionary_ru: None,
@@ -208,6 +211,7 @@ impl Config {
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
             "indicator" => self.indicator = parse_bool(line, value)?,
+            "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
             "dictionary-ru" => self.dictionary_ru = parse_optional_path(value),
@@ -317,6 +321,7 @@ impl Config {
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "sound" => Some(self.sound.to_string()),
             "indicator" => Some(self.indicator.to_string()),
+            "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
             "dictionary-ru" => self.dictionary_ru.clone(),
@@ -357,6 +362,10 @@ impl Config {
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
         out.push_str(&format!("indicator = {}\n", self.indicator));
+        out.push_str(&format!(
+            "floating-indicator = {}\n",
+            self.floating_indicator
+        ));
         out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
         if let Some(path) = &self.dictionary_en {
             out.push_str(&format!("dictionary-en = {path}\n"));

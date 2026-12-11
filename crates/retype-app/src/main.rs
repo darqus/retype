@@ -452,6 +452,12 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
         "sound",
         if config.indicator { "TRUE" } else { "FALSE" },
         "indicator",
+        if config.floating_indicator {
+            "TRUE"
+        } else {
+            "FALSE"
+        },
+        "floating-indicator",
         if config.autocorrect { "TRUE" } else { "FALSE" },
         "autocorrect",
         if config.per_app_layout {
@@ -477,6 +483,7 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
     config.auto_switch = features.split('|').any(|v| v == "auto-switch");
     config.sound = features.split('|').any(|v| v == "sound");
     config.indicator = features.split('|').any(|v| v == "indicator");
+    config.floating_indicator = features.split('|').any(|v| v == "floating-indicator");
     config.autocorrect = features.split('|').any(|v| v == "autocorrect");
     config.per_app_layout = features.split('|').any(|v| v == "per-app-layout");
     config.clipboard_history = features.split('|').any(|v| v == "clipboard-history");
@@ -1114,8 +1121,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     if let Err(error) = platform.register_pause_hotkey("convert-last-word", false) {
         eprintln!("retype: hotkey `convert-last-word` is unavailable: {error}");
     }
-    if let Err(error) = platform.show_indicator(agent.auto_switch()) {
-        eprintln!("retype: indicator unavailable: {error}");
+    if config.floating_indicator {
+        if let Err(error) = platform.show_indicator(agent.auto_switch()) {
+            eprintln!("retype: indicator unavailable: {error}");
+        }
     }
 
     if let Some(language) = language_for_group(&platform, platform.active_group()?) {

@@ -14,6 +14,14 @@ use retype_agent::{ExclusionEntry, ExclusionKind};
 pub mod suggestions;
 use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, PasteShortcut};
 
+/// One configured text-expansion snippet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnippetEntry {
+    pub trigger: String,
+    pub replacement: String,
+    pub enabled: bool,
+}
+
 /// Runtime configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
@@ -28,8 +36,7 @@ pub struct Config {
     pub autocorrect: bool,
     /// Restore the last layout used in each running application.
     pub per_app_layout: bool,
-    /// `(trigger, replacement)` pairs.
-    pub snippets: Vec<(String, String)>,
+    pub snippets: Vec<SnippetEntry>,
     pub exclusions: Vec<ExclusionEntry>,
     /// Opt-in clipboard history.
     pub clipboard_history: bool,
@@ -210,7 +217,7 @@ impl Config {
                     .parse()
                     .map_err(|error| ConfigError::at(line, error))?;
             }
-            "snippet" => {
+            "snippet" | "snippet-off" => {
                 let (trigger, replacement) = value
                     .split_once("=>")
                     .ok_or_else(|| ConfigError::at(line, "expected `trigger => replacement`"))?;
@@ -222,8 +229,11 @@ impl Config {
                         "empty snippet trigger or replacement",
                     ));
                 }
-                self.snippets
-                    .push((trigger.to_string(), replacement.to_string()));
+                self.snippets.push(SnippetEntry {
+                    trigger: trigger.to_string(),
+                    replacement: replacement.to_string(),
+                    enabled: key == "snippet",
+                });
             }
             "exclude-exe" => self
                 .exclusions
@@ -316,8 +326,16 @@ impl Config {
             "layout-switch = {}\n",
             self.layout_switch.as_str()
         ));
-        for (trigger, replacement) in &self.snippets {
-            out.push_str(&format!("snippet = {trigger} => {replacement}\n"));
+        for snippet in &self.snippets {
+            let key = if snippet.enabled {
+                "snippet"
+            } else {
+                "snippet-off"
+            };
+            out.push_str(&format!(
+                "{key} = {} => {}\n",
+                snippet.trigger, snippet.replacement
+            ));
         }
         for exclusion in &self.exclusions {
             let key = match exclusion.kind {
@@ -756,10 +774,23 @@ exclude-folder = /opt/games
 
     #[test]
     fn parses_snippets() {
-        let config = Config::parse("snippet = снп => С наилучшими пожеланиями\n").unwrap();
+        let config =
+            Config::parse("snippet = снп => С наилучшими пожеланиями\nsnippet-off = м => мир\n")
+                .unwrap();
         assert_eq!(
             config.snippets,
-            vec![("снп".to_string(), "С наилучшими пожеланиями".to_string())]
+            vec![
+                SnippetEntry {
+                    trigger: "снп".into(),
+                    replacement: "С наилучшими пожеланиями".into(),
+                    enabled: true,
+                },
+                SnippetEntry {
+                    trigger: "м".into(),
+                    replacement: "мир".into(),
+                    enabled: false,
+                },
+            ]
         );
         assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
         assert!(Config::parse("snippet = broken\n").is_err());

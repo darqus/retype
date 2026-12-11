@@ -26,7 +26,7 @@ use retype_agent::{
     ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
 use retype_config::suggestions::Suggestions;
-use retype_config::Config;
+use retype_config::{Config, SnippetEntry};
 use retype_core::learning::Suggestion;
 use retype_core::prelude::{Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
@@ -55,6 +55,7 @@ enum Command {
     History,
     Diary,
     Config,
+    Snippets,
     Suggestions,
     InputAccess,
     AutostartEnable,
@@ -117,6 +118,7 @@ fn main() -> ExitCode {
         }
         Command::Diary => text_history::run_diary_command(&cli.positionals),
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
+        Command::Snippets => run_snippets_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Suggestions => {
             run_suggestions_command(&cli.positionals, cli.config_path.as_deref())
         }
@@ -190,6 +192,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "history" => cli.command = Command::History,
             "diary" => cli.command = Command::Diary,
             "config" => cli.command = Command::Config,
+            "snippets" => cli.command = Command::Snippets,
             "suggestions" => cli.command = Command::Suggestions,
             "input-access" => cli.command = Command::InputAccess,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
@@ -217,6 +220,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::History
                         | Command::Diary
                         | Command::Config
+                        | Command::Snippets
                         | Command::Suggestions
                         | Command::InputAccess
                 ) =>
@@ -271,6 +275,10 @@ USAGE:
     retype config import <path> [--yes]
                                   validate and apply a settings file
     retype config reset [--yes]   restore every setting's default
+    retype snippets [list]        configured text expansions
+    retype snippets add <trigger> => <replacement>
+    retype snippets remove <trigger>
+    retype snippets enable|disable <trigger>
     retype suggestions [list]     pending rules learned from repeated undo
     retype suggestions accept <word>
     retype suggestions dismiss <word>
@@ -512,6 +520,96 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
         }
         Some(other) => {
             eprintln!("retype: unknown config command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_snippets_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let find = |config: &Config, trigger: &str| {
+        config
+            .snippets
+            .iter()
+            .position(|snippet| snippet.trigger.eq_ignore_ascii_case(trigger))
+    };
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            if config.snippets.is_empty() {
+                println!("no snippets");
+            }
+            for snippet in &config.snippets {
+                println!(
+                    "{} {} => {}",
+                    if snippet.enabled { "on " } else { "off" },
+                    snippet.trigger,
+                    snippet.replacement
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Some("add") => {
+            let text = args[1..].join(" ");
+            let Some((trigger, replacement)) = text.split_once("=>") else {
+                eprintln!("retype: expected `retype snippets add <trigger> => <replacement>`");
+                return ExitCode::FAILURE;
+            };
+            let (trigger, replacement) = (trigger.trim(), replacement.trim());
+            if trigger.is_empty() || replacement.is_empty() {
+                eprintln!("retype: the snippet trigger and replacement cannot be empty");
+                return ExitCode::FAILURE;
+            }
+            if find(&config, trigger).is_some() {
+                eprintln!("retype: snippet `{trigger}` already exists");
+                return ExitCode::FAILURE;
+            }
+            config.snippets.push(SnippetEntry {
+                trigger: trigger.to_string(),
+                replacement: replacement.to_string(),
+                enabled: true,
+            });
+            save_config(&config, path)
+        }
+        Some("remove") | Some("enable") | Some("disable") => {
+            let command = args[0].as_str();
+            let Some(trigger) = args.get(1) else {
+                eprintln!("retype: `snippets {command}` needs a trigger");
+                return ExitCode::FAILURE;
+            };
+            let Some(index) = find(&config, trigger) else {
+                eprintln!("retype: no snippet `{trigger}`");
+                return ExitCode::FAILURE;
+            };
+            match command {
+                "remove" => {
+                    config.snippets.remove(index);
+                }
+                // enable and disable
+                _ => config.snippets[index].enabled = command == "enable",
+            }
+            save_config(&config, path)
+        }
+        Some(other) => {
+            eprintln!("retype: unknown snippets command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn save_config(config: &Config, path: Option<&std::path::Path>) -> ExitCode {
+    match config.save(path) {
+        Ok(saved) => {
+            println!("saved: {}", saved.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
             ExitCode::FAILURE
         }
     }
@@ -789,7 +887,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         config
             .snippets
             .iter()
-            .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
+            .map(|snippet| {
+                let mut entry = Snippet::new(snippet.trigger.clone(), snippet.replacement.clone());
+                entry.enabled = snippet.enabled;
+                entry
+            })
             .collect(),
     ));
     configure_agent(&mut agent, &config);
@@ -1482,7 +1584,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         config
             .snippets
             .iter()
-            .map(|(trigger, replacement)| Snippet::new(trigger.clone(), replacement.clone()))
+            .map(|snippet| {
+                let mut entry = Snippet::new(snippet.trigger.clone(), snippet.replacement.clone());
+                entry.enabled = snippet.enabled;
+                entry
+            })
             .collect(),
     ));
     configure_agent(&mut agent, &config);

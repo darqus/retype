@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 51 · ❌ 18.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 52 · ❌ 17.
 
 ## app-integration
 
@@ -56,7 +56,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 51 · ❌ 18.
 | Abbreviation correction | ❌ |  |
 | Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. Autocorrect is opt-in (`autocorrect = true`). |
 | Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
-| Snippet management | ❌ |  |
+| Snippet management | 🟠 | CLI: `retype snippets list|add|remove|enable|disable`; no settings UI. |
 
 ## hotkeys
 

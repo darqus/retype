@@ -1144,7 +1144,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
 
         // Only presses change the text: X11 delivers releases too.
         if event.pressed {
-            if let Some(pending) = deferred.as_mut() {
+            if event.ctrl || event.alt || event.meta {
+                // A modified key can edit more than the mirror shows
+                // (Ctrl+Backspace deletes a word), so the mirror is unusable.
+                deferred = None;
+            } else if let Some(pending) = deferred.as_mut() {
                 match &event.key {
                     Key::Char(c) => pending.push(*c),
                     Key::Space => pending.push(' '),
@@ -1167,6 +1171,17 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         }
 
         let key = event.key.clone();
+        if debug_enabled() {
+            eprintln!(
+                "retype: key={} shift={} char={:?}",
+                key_label(&key),
+                event.shift,
+                match &key {
+                    Key::Char(c) => Some(*c),
+                    _ => None,
+                }
+            );
+        }
         let action = agent.on_key(event);
         if diary.enabled() && feed_diary(&key, &action, &mut diary_capture, &mut diary) {
             let _ = text_history::save_diary(&diary);
@@ -1736,7 +1751,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             continue;
         }
 
-        if let Some(pending) = deferred.as_mut() {
+        if event.ctrl || event.alt || event.meta {
+            // A modified key can edit more than the mirror shows
+            // (Ctrl+Backspace deletes a word), so the mirror is unusable.
+            deferred = None;
+        } else if let Some(pending) = deferred.as_mut() {
             match &event.key {
                 Key::Char(c) => pending.push(*c),
                 Key::Space => pending.push(' '),
@@ -2050,6 +2069,13 @@ fn flush_deferred(
     *deferred = resume;
 }
 
+/// Whether the text before the caret is exactly what Retype is about to
+/// delete. The caller only asks when AT-SPI returned a snapshot; without one
+/// the replacement stays blind, as before.
+fn field_allows(typed: &str, before_caret: &str) -> bool {
+    field_text::effective_typed(typed, before_caret) == Some(typed)
+}
+
 /// Mirror one key and the resulting action into the diary. Returns whether a
 /// record was written.
 fn feed_diary(
@@ -2107,19 +2133,14 @@ fn apply_switch_wayland(
         return false;
     };
 
-    // Report what is really before the caret when the field exposes its text.
-    // This stays log-only: an AT-SPI snapshot can be stale, and trimming the
-    // typed span on stale data corrupts the replacement.
-    if debug_enabled() {
-        if let Some(field) = field_text {
-            if let Some(snapshot) = field.around_caret(160, Duration::from_millis(200)) {
-                match field_text::effective_typed(&typed, &snapshot.before_caret) {
-                    Some(effective) if effective.len() < typed.len() => {
-                        eprintln!("retype: field has {effective:?} instead of {typed:?}");
-                    }
-                    Some(_) => {}
-                    None => eprintln!("retype: field does not end with {typed:?}"),
-                }
+    // The replacement deletes text at the caret, so check what is really
+    // there when the field exposes it. A stale snapshot can only cause a
+    // skipped replacement, never a wrong deletion.
+    if let Some(field) = field_text {
+        if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+            if !field_allows(&typed, &snapshot.before_caret) {
+                eprintln!("retype: the field does not end with the typed text; skipping");
+                return false;
             }
         }
     }
@@ -2384,6 +2405,14 @@ mod tests {
         assert_eq!(diary.records().len(), 1);
         assert_eq!(diary.records()[0].text, "привет rfr");
         assert_eq!(capture.text(), "");
+    }
+
+    #[test]
+    fn field_must_end_with_the_typed_text() {
+        assert!(field_allows("ghbdtn ", "xx ghbdtn "));
+        assert!(!field_allows("ghbdtn ", "xx hbdtn "));
+        assert!(!field_allows("ghbdtn ", "xx ghbdtn"));
+        assert!(!field_allows("ghbdtn ", "команда"));
     }
 
     #[test]

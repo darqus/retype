@@ -1052,12 +1052,14 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let sound_state = Arc::new(AtomicBool::new(config.sound));
+    let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
     crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if config.indicator {
         if let Err(error) = tray::spawn(
             Arc::clone(&auto_switch_state),
             Arc::clone(&sound_state),
+            Arc::clone(&autocorrect_state),
             Arc::clone(&layout_state),
             config.ui_language,
         ) {
@@ -1157,6 +1159,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
             let _ = platform.update_indicator(shared);
+        }
+        let shared_autocorrect = autocorrect_state.load(Ordering::Relaxed);
+        if shared_autocorrect != agent.autocorrect() {
+            agent.set_autocorrect(shared_autocorrect);
         }
 
         let event = if deferred.is_some() {
@@ -1789,12 +1795,14 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let sound_state = Arc::new(AtomicBool::new(config.sound));
+    let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
     crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if config.indicator {
         if let Err(error) = tray::spawn(
             Arc::clone(&auto_switch_state),
             Arc::clone(&sound_state),
+            Arc::clone(&autocorrect_state),
             Arc::clone(&layout_state),
             config.ui_language,
         ) {
@@ -1860,6 +1868,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
+        }
+        let shared_autocorrect = autocorrect_state.load(Ordering::Relaxed);
+        if shared_autocorrect != agent.autocorrect() {
+            agent.set_autocorrect(shared_autocorrect);
         }
         let event = if deferred.is_some() {
             match input.next_key_timeout(REPLACEMENT_IDLE)? {

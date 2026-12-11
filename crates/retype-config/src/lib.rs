@@ -108,7 +108,7 @@ impl Default for Config {
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
             indicator: true,
-            autocorrect: false,
+            autocorrect: true,
             dictionary_en: None,
             dictionary_ru: None,
             per_app_layout: false,
@@ -885,7 +885,7 @@ exclude-folder = /opt/games
 
     #[test]
     fn parses_autocorrect_setting() {
-        assert!(!Config::default().autocorrect);
+        assert!(Config::default().autocorrect);
         assert!(!Config::parse("autocorrect = false\n").unwrap().autocorrect);
     }
 

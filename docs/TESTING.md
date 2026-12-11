@@ -100,6 +100,21 @@ Build `retype-mac`, then:
 - The native Wayland foreground application is not visible to the backend;
   exclusions use the XWayland foreground window as a best effort.
 
+## Linux performance
+
+Measured in an isolated Xvfb session with the release build (no tray, no
+indicator), on the development machine:
+
+| Metric | Result |
+| --- | --- |
+| Startup to ready (5 runs) | 96–107 ms |
+| Idle CPU over 10 s | 0.00% |
+| Idle RSS | ~21 MB, unchanged |
+| 60 s synthetic typing soak | 30 conversions, 0 failures, RSS +136 kB, daemon alive |
+
+The numbers are indicative, not a release gate: the full 24-hour soak and
+burst-input test are still open.
+
 ## Reporting
 
 Include the OS version, session type, the `--diagnose` output, the exact keys

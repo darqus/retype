@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 48 · ❌ 21.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 51 · ❌ 18.
 
 ## app-integration
 
@@ -103,12 +103,12 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 48 · ❌ 21.
 | --- | --- | --- |
 | Keyboard hook latency | 🟠 | Core benchmark only; no OS hook measurement. |
 | Bounded memory | ✅ |  |
-| Idle resource usage | ❌ |  |
+| Idle resource usage | 🟠 | Measured: 0.00% CPU and ~21 MB RSS while idle in an Xvfb session; a 10 s sample, no battery check. |
 | Input ordering and no loss | 🟠 | Slow-typing regression in the X11 testbed passes at 120/300/600 ms; the Wayland path still relies on an idle check, not input ownership. |
 | Watchdog and self-recovery | 🟠 |  |
 | Crash isolation | 🟠 |  |
-| Startup time | ❌ |  |
-| Soak and stress verification | ❌ |  |
+| Startup time | 🟠 | Ready in 96–107 ms (release, Xvfb); tray and settings-window timings are not measured. |
+| Soak and stress verification | 🟠 | A 60 s synthetic soak passed with stable memory; the 24 h soak and burst input are still open. |
 | Cross-platform verification | 🟠 |  |
 
 ## platform-support

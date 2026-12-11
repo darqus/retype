@@ -1131,6 +1131,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         agent.set_active_layout(&language);
     }
     let secure = secure_input::start_monitor();
+    let field_text = field_text::FieldText::start(secure.focused_slot());
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);
@@ -1183,6 +1184,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         &mut guard,
                         &secure,
                         &capture_pause,
+                        field_text.as_ref(),
                         &mut deferred,
                     );
                     continue;
@@ -1219,6 +1221,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         &mut guard,
                         &secure,
                         &capture_pause,
+                        field_text.as_ref(),
                         PendingSwitch {
                             target_language,
                             typed,
@@ -1398,6 +1401,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     &mut guard,
                     &secure,
                     &capture_pause,
+                    field_text.as_ref(),
                     &mut deferred,
                 );
                 let _ = platform.update_indicator(agent.auto_switch());
@@ -1487,6 +1491,7 @@ fn flush_x11_deferred(
     guard: &mut SyntheticGuard,
     secure: &secure_input::SharedSecureInput,
     capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
     deferred: &mut Option<Deferred>,
 ) {
     let Some(pending) = deferred.take() else {
@@ -1528,6 +1533,7 @@ fn flush_x11_deferred(
         guard,
         secure,
         capture_pause,
+        field_text,
         PendingSwitch {
             target_language: pending.target_language,
             typed: pending.raw,
@@ -2311,6 +2317,14 @@ fn apply_switch_wayland(
         converted,
         cursor_from_end,
     } = switch;
+    if let Some(field) = field_text {
+        if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+            if !field_allows(&typed, &snapshot.before_caret) {
+                eprintln!("retype: field does not end with the typed text; skipping replacement");
+                return false;
+            }
+        }
+    }
     let Some(target_layout) = group_for_language(input, &target_language) else {
         return false;
     };
@@ -2403,6 +2417,7 @@ fn apply_switch(
     guard: &mut SyntheticGuard,
     secure: &secure_input::SharedSecureInput,
     capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
     switch: PendingSwitch,
 ) {
     let PendingSwitch {
@@ -2411,6 +2426,14 @@ fn apply_switch(
         converted,
         cursor_from_end,
     } = switch;
+    if let Some(field) = field_text {
+        if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+            if !field_allows(&typed, &snapshot.before_caret) {
+                eprintln!("retype: field does not end with the typed text; skipping replacement");
+                return;
+            }
+        }
+    }
     if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
     }

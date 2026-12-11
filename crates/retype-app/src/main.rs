@@ -665,7 +665,22 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Take the single-instance lock, or stop quietly when another agent runs.
+fn claim_instance() -> Result<Option<retype_startup::instance::InstanceGuard>, Box<dyn Error>> {
+    match retype_startup::instance::InstanceGuard::acquire() {
+        Ok(guard) => Ok(Some(guard)),
+        Err(retype_startup::instance::InstanceError::AlreadyRunning) => {
+            eprintln!("retype: another instance is already running");
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
 fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let Some(_instance) = claim_instance()? else {
+        return Ok(());
+    };
     let config = Config::load(config_path)?;
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -1332,6 +1347,9 @@ fn debug_enabled() -> bool {
 }
 
 fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let Some(_instance) = claim_instance()? else {
+        return Ok(());
+    };
     let config = Config::load(config_path)?;
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);

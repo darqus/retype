@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
+Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 46 · ❌ 24.
 
 ## app-integration
 
@@ -120,7 +120,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
 | Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Paste stays the default; switching through the compositor shortcut is confirmed against the exact layout. |
-| Single instance | ❌ |  |
+| Single instance | 🟠 | Session lock refuses a second daemon; no IPC yet to open a window in the running instance. |
 | Command-line interface | ✅ |  |
 | Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |
 | Upgrade and update behavior | ❌ |  |

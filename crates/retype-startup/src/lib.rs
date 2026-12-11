@@ -7,6 +7,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub mod instance;
+
 /// Where autostart is registered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartupLocation {

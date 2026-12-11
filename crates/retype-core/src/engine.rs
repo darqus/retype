@@ -748,6 +748,19 @@ mod tests {
     }
 
     #[test]
+    fn converted_token_is_not_switched_back() {
+        let mut engine = Engine::default_ru_en();
+        assert!(matches!(
+            type_text(&mut engine, "ghbdtn "),
+            EngineAction::Switch { target_layout, .. } if target_layout == "ru"
+        ));
+        assert_eq!(engine.active_layout(), "ru");
+        assert_eq!(engine.on_char('п'), EngineAction::None);
+        assert_eq!(engine.on_char('р'), EngineAction::None);
+        assert_eq!(engine.active_layout(), "ru");
+    }
+
+    #[test]
     fn reset_invalidates_undo() {
         let mut engine = Engine::default_ru_en();
         type_text(&mut engine, "ghbdtn ");

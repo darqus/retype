@@ -74,6 +74,7 @@ impl AgentAction {
 pub struct Agent {
     engine: Engine,
     exclusions: ExclusionSet,
+    last_context: Option<AppContext>,
     auto_switch: bool,
     secure: bool,
     excluded: bool,
@@ -97,6 +98,7 @@ impl Agent {
         Self {
             engine: Engine::new(default_pair(), RuleSet::default(), detector, "en"),
             exclusions,
+            last_context: None,
             auto_switch: true,
             secure: false,
             excluded: false,
@@ -129,6 +131,10 @@ impl Agent {
     }
 
     pub fn set_auto_switch(&mut self, enabled: bool) {
+        if self.auto_switch && !enabled {
+            self.engine.reset();
+            self.script = Script::Unknown;
+        }
         self.auto_switch = enabled;
     }
 
@@ -146,6 +152,11 @@ impl Agent {
     }
 
     pub fn set_context(&mut self, app: &AppContext) {
+        if self.last_context.as_ref().is_some_and(|last| last != app) {
+            self.engine.reset();
+            self.script = Script::Unknown;
+        }
+        self.last_context = Some(app.clone());
         self.excluded = self.exclusions.is_excluded(app);
         if self.excluded {
             self.engine.reset();
@@ -609,6 +620,33 @@ mod tests {
         let mut agent = Agent::new(ExclusionSet::default()).with_auto_switch(false);
         assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
         assert!(!agent.auto_switch());
+    }
+
+    #[test]
+    fn disabling_auto_switch_invalidates_pending_undo() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        typed(&mut agent, "ghbdtn ");
+        agent.set_auto_switch(false);
+        assert_eq!(agent.on_hotkey("undo-conversion"), AgentAction::None);
+    }
+
+    #[test]
+    fn context_change_invalidates_pending_undo() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_context(&AppContext {
+            executable: Some(PathBuf::from("/usr/bin/first")),
+            process_name: Some("first".into()),
+            process_id: Some(10),
+            window_title: Some("First".into()),
+        });
+        typed(&mut agent, "ghbdtn ");
+        agent.set_context(&AppContext {
+            executable: Some(PathBuf::from("/usr/bin/second")),
+            process_name: Some("second".into()),
+            process_id: Some(20),
+            window_title: Some("Second".into()),
+        });
+        assert_eq!(agent.on_hotkey("undo-conversion"), AgentAction::None);
     }
 
     #[test]

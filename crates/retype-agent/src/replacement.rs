@@ -89,14 +89,13 @@ impl<'a> ReplacementExecutor<'a> {
             return ReplacementOutcome::Skipped(SkipReason::TooLong);
         }
 
-        if let Err(error) = self.target.prepare_text(&request.converted) {
-            return ReplacementOutcome::PrepareFailed(error);
-        }
-
         let previous = match self.target.active_layout() {
             Ok(layout) => layout.id,
             Err(error) => return ReplacementOutcome::LayoutReadFailed(error),
         };
+        if let Err(error) = self.target.prepare_text(&request.converted) {
+            return ReplacementOutcome::PrepareFailed(error);
+        }
         if let Err(error) = self.target.set_layout(&request.target_layout) {
             return ReplacementOutcome::LayoutSwitchFailed(error);
         }
@@ -203,6 +202,7 @@ mod tests {
         injector: TestInjector,
         secure: bool,
         secure_error: bool,
+        layout_read_error: bool,
     }
 
     impl TestTarget {
@@ -212,6 +212,7 @@ mod tests {
                 injector: TestInjector::default(),
                 secure: false,
                 secure_error: false,
+                layout_read_error: false,
             }
         }
     }
@@ -222,7 +223,11 @@ mod tests {
         }
 
         fn active_layout(&self) -> Result<LayoutInfo> {
-            self.layout.active_layout()
+            if self.layout_read_error {
+                Err(PlatformError::new("layout unavailable"))
+            } else {
+                self.layout.active_layout()
+            }
         }
 
         fn set_layout(&mut self, id: &str) -> Result<()> {
@@ -315,6 +320,20 @@ mod tests {
             executor.execute(&request("ru", "ghbdtn", "привет")),
             ReplacementOutcome::Skipped(SkipReason::SecureInputUnknown)
         );
+    }
+
+    #[test]
+    fn layout_read_failure_happens_before_prepare_or_delete() {
+        let mut target = TestTarget::new();
+        target.layout_read_error = true;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        assert_eq!(
+            executor.execute(&request("ru", "ghbdtn", "привет")),
+            ReplacementOutcome::LayoutReadFailed(PlatformError::new("layout unavailable"))
+        );
+        assert_eq!(target.injector.backspaces, 0);
+        assert!(target.injector.text.is_empty());
+        assert_eq!(target.layout.active, "en");
     }
 
     #[test]

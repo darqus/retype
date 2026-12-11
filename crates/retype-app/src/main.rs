@@ -1004,6 +1004,17 @@ fn claim_instance() -> Result<Option<retype_startup::instance::InstanceGuard>, B
     }
 }
 
+/// Runtime startup must keep working when one local setting is corrupt.
+fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
+    match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: invalid configuration; using defaults: {error}");
+            Config::default()
+        }
+    }
+}
+
 /// Apply the settings that shape the shared agent.
 fn configure_agent(agent: &mut Agent, config: &Config) {
     agent.set_no_switch(&config.no_switch);
@@ -1031,7 +1042,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let Some(_instance) = claim_instance()? else {
         return Ok(());
     };
-    let config = Config::load(config_path)?;
+    let config = load_runtime_config(config_path);
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let hotkey_exclusions = exclusions.clone();
@@ -1782,7 +1793,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let Some(_instance) = claim_instance()? else {
         return Ok(());
     };
-    let config = Config::load(config_path)?;
+    let config = load_runtime_config(config_path);
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
@@ -2524,6 +2535,18 @@ impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupt_runtime_config_falls_back_to_defaults() {
+        let path = std::env::temp_dir().join(format!(
+            "retype-corrupt-runtime-{}.conf",
+            std::process::id()
+        ));
+        std::fs::write(&path, "auto-switch = definitely\n").unwrap();
+        let config = load_runtime_config(Some(&path));
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(config, Config::default());
+    }
 
     #[test]
     fn deferred_coalesces_conversions() {

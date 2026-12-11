@@ -11,15 +11,36 @@ use retype_core::prelude::*;
 
 /// Detector with system dictionary words added.
 pub fn detector() -> Detector {
-    let english = load_first(&[
-        "/usr/share/hunspell/en_US.dic",
-        "/usr/share/myspell/dicts/en_US.dic",
-        "/usr/share/dict/words",
-    ]);
-    let russian = load_first(&[
-        "/usr/share/hunspell/ru_RU.dic",
-        "/usr/share/myspell/dicts/ru_RU.dic",
-    ]);
+    detector_for(None, None)
+}
+
+/// Detector with optional user-selected dictionary files.
+pub fn detector_for(english_path: Option<&str>, russian_path: Option<&str>) -> Detector {
+    let mut english = Vec::new();
+    let mut russian = Vec::new();
+    if let Some(path) = english_path {
+        if let Ok(words) = load_words(Path::new(path)) {
+            english.extend(words);
+        }
+    }
+    if let Some(path) = russian_path {
+        if let Ok(words) = load_words(Path::new(path)) {
+            russian.extend(words);
+        }
+    }
+    if english.is_empty() {
+        english = load_first(&[
+            "/usr/share/hunspell/en_US.dic",
+            "/usr/share/myspell/dicts/en_US.dic",
+            "/usr/share/dict/words",
+        ]);
+    }
+    if russian.is_empty() {
+        russian = load_first(&[
+            "/usr/share/hunspell/ru_RU.dic",
+            "/usr/share/myspell/dicts/ru_RU.dic",
+        ]);
+    }
     Detector::with_extra_words(english, russian)
 }
 
@@ -85,6 +106,19 @@ mod tests {
         let words = load_words(&path).unwrap();
         let _ = fs::remove_file(&path);
         assert_eq!(words, vec!["hello", "world"]);
+    }
+
+    #[test]
+    fn custom_dictionaries_are_loaded_into_the_detector() {
+        let english = temp("custom-en");
+        let russian = temp("custom-ru");
+        fs::write(&english, "2\nhello\nworld\n").unwrap();
+        fs::write(&russian, "2\nпривет\nмир\n").unwrap();
+        let detector = detector_for(english.to_str(), russian.to_str());
+        let _ = fs::remove_file(&english);
+        let _ = fs::remove_file(&russian);
+        assert_eq!(detector.correct("hellp", 0), Some("hello".to_string()));
+        assert_eq!(detector.correct("привит", 1), Some("привет".to_string()));
     }
 
     #[test]

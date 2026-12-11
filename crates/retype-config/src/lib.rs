@@ -63,6 +63,10 @@ pub struct Config {
     /// Show the tray and floating layout indicators.
     pub indicator: bool,
     pub autocorrect: bool,
+    /// Optional custom English dictionary (.dic or plain word list).
+    pub dictionary_en: Option<String>,
+    /// Optional custom Russian dictionary (.dic or plain word list).
+    pub dictionary_ru: Option<String>,
     /// Restore the last layout used in each running application.
     pub per_app_layout: bool,
     pub snippets: Vec<SnippetEntry>,
@@ -105,6 +109,8 @@ impl Default for Config {
             sound: true,
             indicator: true,
             autocorrect: false,
+            dictionary_en: None,
+            dictionary_ru: None,
             per_app_layout: false,
             snippets: Vec::new(),
             exclusions: Vec::new(),
@@ -203,6 +209,8 @@ impl Config {
             "sound" => self.sound = parse_bool(line, value)?,
             "indicator" => self.indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
+            "dictionary-en" => self.dictionary_en = parse_optional_path(value),
+            "dictionary-ru" => self.dictionary_ru = parse_optional_path(value),
             "per-app-layout" => self.per_app_layout = parse_bool(line, value)?,
             "clipboard-history" => self.clipboard_history = parse_bool(line, value)?,
             "clipboard-capacity" => self.clipboard_capacity = parse_usize(line, value)?,
@@ -310,6 +318,8 @@ impl Config {
             "sound" => Some(self.sound.to_string()),
             "indicator" => Some(self.indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
+            "dictionary-en" => self.dictionary_en.clone(),
+            "dictionary-ru" => self.dictionary_ru.clone(),
             "per-app-layout" => Some(self.per_app_layout.to_string()),
             "clipboard-history" => Some(self.clipboard_history.to_string()),
             "clipboard-capacity" => Some(self.clipboard_capacity.to_string()),
@@ -348,6 +358,12 @@ impl Config {
         out.push_str(&format!("sound = {}\n", self.sound));
         out.push_str(&format!("indicator = {}\n", self.indicator));
         out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
+        if let Some(path) = &self.dictionary_en {
+            out.push_str(&format!("dictionary-en = {path}\n"));
+        }
+        if let Some(path) = &self.dictionary_ru {
+            out.push_str(&format!("dictionary-ru = {path}\n"));
+        }
         out.push_str(&format!("per-app-layout = {}\n", self.per_app_layout));
         out.push_str(&format!("clipboard-history = {}\n", self.clipboard_history));
         out.push_str(&format!(
@@ -463,6 +479,15 @@ fn entry(line: usize, value: &str, kind: ExclusionKind) -> Result<ExclusionEntry
         return Err(ConfigError::at(line, "empty exclusion pattern"));
     }
     Ok(ExclusionEntry::new(kind, value))
+}
+
+fn parse_optional_path(value: &str) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("none") {
+        None
+    } else {
+        Some(value.to_string())
+    }
 }
 
 fn parse_usize(line: usize, value: &str) -> Result<usize, ConfigError> {
@@ -657,6 +682,18 @@ exclude-folder = /opt/games
         assert_eq!(config.exclusions[0].kind, ExclusionKind::Executable);
         assert_eq!(config.exclusions[1].pattern, "Банк");
         assert_eq!(config.exclusions[2].kind, ExclusionKind::Folder);
+    }
+
+    #[test]
+    fn dictionary_paths_roundtrip() {
+        let config = Config {
+            dictionary_en: Some("/usr/share/hunspell/en_US.dic".to_string()),
+            dictionary_ru: Some("/usr/share/hunspell/ru_RU.dic".to_string()),
+            ..Config::default()
+        };
+        let parsed = Config::parse(&config.to_text()).unwrap();
+        assert_eq!(parsed.dictionary_en, config.dictionary_en);
+        assert_eq!(parsed.dictionary_ru, config.dictionary_ru);
     }
 
     #[test]

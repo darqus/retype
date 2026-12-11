@@ -885,8 +885,14 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let hotkey_exclusions = exclusions.clone();
-    let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
-        .with_auto_switch(config.auto_switch);
+    let mut agent = Agent::new_with_detector(
+        exclusions,
+        dictionaries::detector_for(
+            config.dictionary_en.as_deref(),
+            config.dictionary_ru.as_deref(),
+        ),
+    )
+    .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
     agent.set_snippets(SnippetSet::new(
         config
@@ -1613,8 +1619,14 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
-    let mut agent = Agent::new_with_detector(exclusions, dictionaries::detector())
-        .with_auto_switch(config.auto_switch);
+    let mut agent = Agent::new_with_detector(
+        exclusions,
+        dictionaries::detector_for(
+            config.dictionary_en.as_deref(),
+            config.dictionary_ru.as_deref(),
+        ),
+    )
+    .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
     agent.set_snippets(SnippetSet::new(
         config

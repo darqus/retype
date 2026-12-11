@@ -16,7 +16,7 @@ mod tray;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -27,7 +27,7 @@ use retype_agent::{
     ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
 use retype_config::suggestions::Suggestions;
-use retype_config::{Config, SnippetEntry};
+use retype_config::{Config, SnippetEntry, UiLanguage};
 use retype_core::learning::Suggestion;
 use retype_core::prelude::{Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
@@ -59,6 +59,7 @@ enum Command {
     Snippets,
     Suggestions,
     InputAccess,
+    Settings,
     AutostartEnable,
     AutostartDisable,
     AutostartStatus,
@@ -124,6 +125,7 @@ fn main() -> ExitCode {
             run_suggestions_command(&cli.positionals, cli.config_path.as_deref())
         }
         Command::InputAccess => run_input_access_command(&cli.positionals),
+        Command::Settings => run_settings_window(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -196,6 +198,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "snippets" => cli.command = Command::Snippets,
             "suggestions" => cli.command = Command::Suggestions,
             "input-access" => cli.command = Command::InputAccess,
+            "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
             "--autostart-disable" | "autostart-disable" => cli.command = Command::AutostartDisable,
@@ -253,6 +256,8 @@ USAGE:
     retype --autostart-enable     start Retype at login (XDG autostart)
     retype --autostart-disable    remove the autostart entry
     retype --autostart-status     print the autostart state
+    retype --settings [--config PATH]
+                                  open the desktop settings window
     retype convert <en|ru> <text>
                                   convert text between layouts
     retype detect <en|ru> <text>
@@ -401,6 +406,144 @@ fn run_clipboard_command(args: &[String]) -> ExitCode {
     }
 }
 
+fn zenity_output(args: &[&str]) -> Option<String> {
+    let output = ProcessCommand::new("zenity")
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
+    if ProcessCommand::new("zenity")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_err()
+    {
+        eprintln!("retype: zenity is unavailable; use `retype config set`");
+        return ExitCode::FAILURE;
+    }
+
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let Some(features) = zenity_output(&[
+        "--list",
+        "--checklist",
+        "--title=Retype Settings",
+        "--text=Enable Retype features",
+        "--separator=|",
+        "--print-column=2",
+        "--column=Enabled",
+        "--column=Feature",
+        if config.auto_switch { "TRUE" } else { "FALSE" },
+        "auto-switch",
+        if config.sound { "TRUE" } else { "FALSE" },
+        "sound",
+        if config.indicator { "TRUE" } else { "FALSE" },
+        "indicator",
+        if config.autocorrect { "TRUE" } else { "FALSE" },
+        "autocorrect",
+        if config.per_app_layout {
+            "TRUE"
+        } else {
+            "FALSE"
+        },
+        "per-app-layout",
+        if config.clipboard_history {
+            "TRUE"
+        } else {
+            "FALSE"
+        },
+        "clipboard-history",
+        if config.diary { "TRUE" } else { "FALSE" },
+        "diary",
+    ]) else {
+        return ExitCode::SUCCESS;
+    };
+    if features.trim().is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    config.auto_switch = features.split('|').any(|v| v == "auto-switch");
+    config.sound = features.split('|').any(|v| v == "sound");
+    config.indicator = features.split('|').any(|v| v == "indicator");
+    config.autocorrect = features.split('|').any(|v| v == "autocorrect");
+    config.per_app_layout = features.split('|').any(|v| v == "per-app-layout");
+    config.clipboard_history = features.split('|').any(|v| v == "clipboard-history");
+    config.diary = features.split('|').any(|v| v == "diary");
+
+    let english = config.ui_language == UiLanguage::En;
+    if let Some(language) = zenity_output(&[
+        "--list",
+        "--radiolist",
+        "--title=Retype Settings",
+        "--text=Interface language",
+        "--print-column=2",
+        "--column=Selected",
+        "--column=Language",
+        if english { "TRUE" } else { "FALSE" },
+        "English",
+        if english { "FALSE" } else { "TRUE" },
+        "Русский",
+    ]) {
+        config.ui_language = if language == "Русский" {
+            UiLanguage::Ru
+        } else {
+            UiLanguage::En
+        };
+    }
+
+    let english_path = zenity_output(&[
+        "--entry",
+        "--title=Retype Settings",
+        "--text=English dictionary (.dic or plain text)",
+        "--entry-text",
+        config
+            .dictionary_en
+            .as_deref()
+            .unwrap_or("/usr/share/hunspell/en_US.dic"),
+    ]);
+    if let Some(path) = english_path {
+        config.dictionary_en = (!path.trim().is_empty() && !path.eq_ignore_ascii_case("none"))
+            .then(|| path.trim().to_string());
+    }
+    let russian_path = zenity_output(&[
+        "--entry",
+        "--title=Retype Settings",
+        "--text=Russian dictionary (.dic or plain text)",
+        "--entry-text",
+        config
+            .dictionary_ru
+            .as_deref()
+            .unwrap_or("/usr/share/hunspell/ru_RU.dic"),
+    ]);
+    if let Some(path) = russian_path {
+        config.dictionary_ru = (!path.trim().is_empty() && !path.eq_ignore_ascii_case("none"))
+            .then(|| path.trim().to_string());
+    }
+
+    match config.save(path) {
+        Ok(saved) => {
+            println!("saved: {}", saved.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
     let mut config = match Config::load(path) {
         Ok(config) => config,
@@ -426,6 +569,26 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
                 }
                 None => {
                     eprintln!("retype: `{key}` is not a scalar setting; use `config list`");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("set") => {
+            let (Some(key), Some(value)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `config set` needs a key and a value");
+                return ExitCode::FAILURE;
+            };
+            if let Err(error) = config.set(key, value) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            match config.save(path) {
+                Ok(saved) => {
+                    println!("saved: {}", saved.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
                     ExitCode::FAILURE
                 }
             }
@@ -462,7 +625,7 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
                 }
             };
             let imported = match Config::parse(&text) {
-                Ok(config) => config,
+                Ok(imported) => imported,
                 Err(error) => {
                     eprintln!("retype: {file}: {error}");
                     return ExitCode::FAILURE;
@@ -491,26 +654,6 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
             match Config::default().save(path) {
                 Ok(saved) => {
                     println!("reset: {}", saved.display());
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        Some("set") => {
-            let (Some(key), Some(value)) = (args.get(1), args.get(2)) else {
-                eprintln!("retype: `config set` needs a key and a value");
-                return ExitCode::FAILURE;
-            };
-            if let Err(error) = config.set(key, value) {
-                eprintln!("retype: {error}");
-                return ExitCode::FAILURE;
-            }
-            match config.save(path) {
-                Ok(saved) => {
-                    println!("saved: {}", saved.display());
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
@@ -908,10 +1051,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     configure_agent(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
+    let sound_state = Arc::new(AtomicBool::new(config.sound));
+    crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if config.indicator {
         if let Err(error) = tray::spawn(
             Arc::clone(&auto_switch_state),
+            Arc::clone(&sound_state),
             Arc::clone(&layout_state),
             config.ui_language,
         ) {
@@ -1642,10 +1788,13 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     configure_agent(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
+    let sound_state = Arc::new(AtomicBool::new(config.sound));
+    crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if config.indicator {
         if let Err(error) = tray::spawn(
             Arc::clone(&auto_switch_state),
+            Arc::clone(&sound_state),
             Arc::clone(&layout_state),
             config.ui_language,
         ) {

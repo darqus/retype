@@ -9,3 +9,4 @@ description = "Cross-platform configuration for Retype"
 [dependencies]
 retype-agent = { path = "../retype-agent" }
 retype-platform = { path = "../retype-platform" }
+retype-core = { path = "../retype-core" }

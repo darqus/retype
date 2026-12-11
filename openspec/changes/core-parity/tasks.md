@@ -2,11 +2,11 @@
 
 ## 1. Rules and exceptions
 
-- [ ] 1.1 Add persisted rule entries with exact/prefix/contains matching.
-- [ ] 1.2 Add convert/deny actions and case-sensitive matching.
-- [ ] 1.3 Add priority and deterministic precedence tests.
-- [ ] 1.4 Wire rules into Linux, Windows, and macOS agents.
-- [ ] 1.5 Document rule CLI/config syntax.
+- [x] 1.1 Add persisted rule entries with exact/prefix/contains matching.
+- [x] 1.2 Add convert/deny actions and case-sensitive matching.
+- [x] 1.3 Add priority and deterministic precedence tests.
+- [x] 1.4 Wire rules into Linux, Windows, and macOS agents.
+- [x] 1.5 Document rule CLI/config syntax.
 
 ## 2. State invariants
 

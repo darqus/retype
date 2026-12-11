@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use retype_agent::{ExclusionEntry, ExclusionKind};
+use retype_core::{MatchMode, RuleAction};
 
 pub mod suggestions;
 use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier, PasteShortcut};
@@ -49,6 +50,17 @@ impl std::str::FromStr for UiLanguage {
 pub struct SnippetEntry {
     pub trigger: String,
     pub replacement: String,
+    pub enabled: bool,
+}
+
+/// One persisted user conversion rule.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleEntry {
+    pub pattern: String,
+    pub mode: MatchMode,
+    pub action: RuleAction,
+    pub case_sensitive: bool,
+    pub priority: i32,
     pub enabled: bool,
 }
 
@@ -91,6 +103,8 @@ pub struct Config {
     pub learn_threshold: usize,
     /// Tokens that are never switched.
     pub no_switch: Vec<String>,
+    /// User-defined conversion rules.
+    pub rules: Vec<RuleEntry>,
     /// Global hotkeys by action id; `None` disables the action.
     pub hotkeys: Vec<(String, Option<HotkeyChord>)>,
     /// Modifier that switches the layout when tapped alone.
@@ -128,6 +142,7 @@ impl Default for Config {
             learn_suggestions: true,
             learn_threshold: 3,
             no_switch: Vec::new(),
+            rules: Vec::new(),
             hotkeys: default_hotkeys(),
             short_press_switch: None,
             short_press_ms: 250,
@@ -232,6 +247,12 @@ impl Config {
                 }
                 if !self.no_switch.iter().any(|word| word == value) {
                     self.no_switch.push(value.to_string());
+                }
+            }
+            "rule" | "rule-off" => {
+                let rule = parse_rule(line, value, key == "rule")?;
+                if !self.rules.iter().any(|existing| existing == &rule) {
+                    self.rules.push(rule);
                 }
             }
             "short-press-switch" => {
@@ -396,6 +417,27 @@ impl Config {
         for word in &self.no_switch {
             out.push_str(&format!("no-switch = {word}\n"));
         }
+        for rule in &self.rules {
+            let key = if rule.enabled { "rule" } else { "rule-off" };
+            let mode = match rule.mode {
+                MatchMode::Exact => "exact",
+                MatchMode::Prefix => "prefix",
+                MatchMode::Contains => "contains",
+            };
+            let action = match rule.action {
+                RuleAction::Convert => "convert",
+                RuleAction::DoNotConvert => "deny",
+            };
+            let case = if rule.case_sensitive {
+                "sensitive"
+            } else {
+                "insensitive"
+            };
+            out.push_str(&format!(
+                "{key} = {} => {action}, {mode}, {case}, priority={}\n",
+                rule.pattern, rule.priority
+            ));
+        }
         for (action, chord) in &self.hotkeys {
             let value = chord.map_or_else(|| "none".to_string(), |chord| chord.to_string());
             out.push_str(&format!("hotkey-{action} = {value}\n"));
@@ -515,6 +557,58 @@ fn parse_optional_path(value: &str) -> Option<String> {
     } else {
         Some(value.to_string())
     }
+}
+
+fn parse_rule(line: usize, value: &str, enabled: bool) -> Result<RuleEntry, ConfigError> {
+    let (pattern, options) = value
+        .split_once("=>")
+        .ok_or_else(|| ConfigError::at(line, "expected `pattern => deny|convert, ...`"))?;
+    let pattern = pattern.trim();
+    if pattern.is_empty() {
+        return Err(ConfigError::at(line, "empty rule pattern"));
+    }
+
+    let mut mode = MatchMode::Exact;
+    let mut action = None;
+    let mut case_sensitive = false;
+    let mut priority = 0;
+    for option in options.split(',') {
+        let option = option.trim();
+        if option.is_empty() {
+            continue;
+        }
+        match option.to_lowercase().as_str() {
+            "exact" => mode = MatchMode::Exact,
+            "prefix" => mode = MatchMode::Prefix,
+            "contains" => mode = MatchMode::Contains,
+            "deny" | "do-not-convert" => action = Some(RuleAction::DoNotConvert),
+            "convert" => action = Some(RuleAction::Convert),
+            "sensitive" | "case-sensitive" => case_sensitive = true,
+            "insensitive" | "case-insensitive" => case_sensitive = false,
+            _ if option.to_lowercase().starts_with("priority=") => {
+                priority = option
+                    .split_once('=')
+                    .and_then(|(_, value)| value.trim().parse().ok())
+                    .ok_or_else(|| ConfigError::at(line, "rule priority must be an integer"))?;
+            }
+            other => {
+                return Err(ConfigError::at(
+                    line,
+                    format!("unknown rule option `{other}`"),
+                ));
+            }
+        }
+    }
+    let action =
+        action.ok_or_else(|| ConfigError::at(line, "rule needs `deny` or `convert` action"))?;
+    Ok(RuleEntry {
+        pattern: pattern.to_string(),
+        mode,
+        action,
+        case_sensitive,
+        priority,
+        enabled,
+    })
 }
 
 fn parse_usize(line: usize, value: &str) -> Result<usize, ConfigError> {
@@ -951,6 +1045,36 @@ exclude-folder = /opt/games
         assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
         assert!(Config::parse("snippet = broken\n").is_err());
         assert!(Config::parse("snippet = a => \n").is_err());
+    }
+
+    #[test]
+    fn parses_rules_with_precedence_options() {
+        let config = Config::parse(
+            "\
+rule = внж => deny, exact, sensitive, priority=10
+rule = ы => convert, prefix, insensitive
+rule-off = пример => deny, contains
+",
+        )
+        .unwrap();
+        assert_eq!(config.rules.len(), 3);
+        assert_eq!(config.rules[0].pattern, "внж");
+        assert_eq!(config.rules[0].mode, MatchMode::Exact);
+        assert_eq!(config.rules[0].action, RuleAction::DoNotConvert);
+        assert!(config.rules[0].case_sensitive);
+        assert_eq!(config.rules[0].priority, 10);
+        assert_eq!(config.rules[1].mode, MatchMode::Prefix);
+        assert_eq!(config.rules[1].action, RuleAction::Convert);
+        assert!(!config.rules[2].enabled);
+        assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
+    }
+
+    #[test]
+    fn rejects_malformed_rules() {
+        assert!(Config::parse("rule = внж\n").is_err());
+        assert!(Config::parse("rule = внж => deny, sideways\n").is_err());
+        assert!(Config::parse("rule = => deny, exact\n").is_err());
+        assert!(Config::parse("rule = внж => convert, exact, priority=big\n").is_err());
     }
 
     #[test]

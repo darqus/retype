@@ -1107,6 +1107,7 @@ version = "0.1.0"
 dependencies = [
  "retype-agent",
  "retype-config",
+ "retype-core",
  "retype-macos",
  "retype-platform",
  "retype-startup",
@@ -1118,6 +1119,7 @@ version = "0.1.0"
 dependencies = [
  "retype-agent",
  "retype-config",
+ "retype-core",
  "retype-platform",
  "retype-startup",
  "retype-windows",
@@ -1128,6 +1130,7 @@ name = "retype-config"
 version = "0.1.0"
 dependencies = [
  "retype-agent",
+ "retype-core",
  "retype-platform",
 ]
 

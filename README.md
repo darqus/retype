@@ -29,6 +29,20 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run --release -p retype-core --example bench
 ```
 
+## Conversion rules
+
+Rules are persisted in `config.conf` and are evaluated before detection:
+
+```ini
+rule = внж => deny, exact, sensitive, priority=10
+rule = ы => convert, prefix, insensitive
+rule = Логин: => deny, contains
+```
+
+Match modes are `exact`, `prefix`, and `contains`. Actions are `convert` and
+`deny`. The `no-switch = token` setting remains a backward-compatible exact,
+case-insensitive deny rule.
+
 ## Cargo Scripts
 
 The workspace is configured for the VS Code **Cargo Scripts** panel through

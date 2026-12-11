@@ -71,6 +71,7 @@ pub struct WaylandInput {
     grab_fds: Vec<OwnedFd>,
     /// Nesting depth of the keyboard grab.
     grab_holds: usize,
+    grab_started: Option<Instant>,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
     modifiers: ModifierState,
@@ -186,6 +187,7 @@ impl WaylandInput {
             held: Vec::new(),
             grab_fds,
             grab_holds: 0,
+            grab_started: None,
             virtual_keyboard,
             keymap,
             modifiers: ModifierState::default(),
@@ -206,6 +208,7 @@ impl WaylandInput {
     /// Block until the next translated key event.
     pub fn next_key(&mut self) -> Result<KeyEvent> {
         loop {
+            self.check_grab_watchdog();
             let raw = match self.pending.pop_front() {
                 Some(raw) => raw,
                 None => self
@@ -287,6 +290,7 @@ impl WaylandInput {
     pub fn next_key_timeout(&mut self, timeout: Duration) -> Result<Option<KeyEvent>> {
         let deadline = Instant::now() + timeout;
         loop {
+            self.check_grab_watchdog();
             let raw = match self.pending.pop_front() {
                 Some(raw) => raw,
                 None => {
@@ -421,10 +425,24 @@ impl WaylandInput {
         let mut grabbed = false;
         for fd in &self.grab_fds {
             let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
-            grabbed |= result == 0;
+            if result == 0 {
+                grabbed = true;
+                // Drain events queued by the kernel before the grab.
+                let mut buffer = [0u8; 4096];
+                loop {
+                    let read = unsafe {
+                        libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len())
+                    };
+                    if read > 0 {
+                        continue;
+                    }
+                    break;
+                }
+            }
         }
         if grabbed {
             self.grab_holds = 1;
+            self.grab_started = Some(Instant::now());
         }
         grabbed
     }
@@ -441,6 +459,24 @@ impl WaylandInput {
         for fd in &self.grab_fds {
             unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
         }
+        self.grab_started = None;
+    }
+
+    /// Release a grab that remained held longer than a bounded transaction.
+    pub fn check_grab_watchdog(&mut self) -> bool {
+        const WATCHDOG_MS: u128 = 500;
+        if self.grab_holds == 0 {
+            return false;
+        }
+        let expired = self
+            .grab_started
+            .is_some_and(|started| started.elapsed().as_millis() >= WATCHDOG_MS);
+        if expired {
+            self.grab_holds = 1;
+            self.ungrab();
+            eprintln!("retype: Wayland input grab watchdog released stale ownership");
+        }
+        expired
     }
 
     /// Take the keyboard for a whole replacement.
@@ -935,6 +971,14 @@ impl SecureInputProvider for WaylandInput {
     fn is_secure(&self) -> Result<bool> {
         // AT-SPI secure-input monitoring lives in the application layer.
         Ok(false)
+    }
+}
+
+impl Drop for WaylandInput {
+    fn drop(&mut self) {
+        while self.grab_holds > 0 {
+            self.ungrab();
+        }
     }
 }
 

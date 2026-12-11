@@ -14,5 +14,6 @@ context: |
   logs, memory-only clipboard history by default, encrypted diary when a
   password is set.
 
-  Full product context lives in openspec/project.md. The initial change lives
-  in openspec/changes/add-retype-desktop-switcher/.
+  Full product context lives in openspec/project.md. The active change is
+  openspec/changes/add-retype-mvp/. The desktop-switcher change is a
+  detailed backlog reference and not active implementation scope.

@@ -4,7 +4,10 @@ Define auto-correction: user-defined snippets that expand while typing, and
 common typo fixes for duplicated capitals, accidental Caps Lock, and
 abbreviations.
 
-> **Status:** Partial. Edit-distance typo correction is implemented. Snippets, cursor markers, cross-layout matching, and abbreviation/caps corrections are not.
+> **Status:** Partial. Edit-distance correction, snippets, cursor markers,
+> cross-layout snippet matching, duplicated-capital repair, and Caps Lock
+> repair are implemented in the core/Linux agent. Management UI and
+> abbreviation correction remain incomplete.
 
 ## ADDED Requirements
 

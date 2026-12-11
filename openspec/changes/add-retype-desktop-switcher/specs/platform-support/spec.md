@@ -4,7 +4,10 @@ Define the supported operating systems, the platform capability matrix, how
 Retype behaves when a platform cannot provide a feature, and the application
 lifecycle shared by all platforms.
 
-> **Status:** Partial. Linux/X11 is the reference implementation; Windows and macOS backends are compile-checked; the privileged Wayland backend is experimental. Runtime tests on Windows/macOS are pending.
+> **Status:** Partial. Linux/X11 is the runtime-verified reference
+> implementation; Windows and macOS backends are implemented and
+> cross-compiled; the privileged Wayland backend is experimental. Real-machine
+> runtime tests on Windows and macOS are pending.
 
 ## ADDED Requirements
 

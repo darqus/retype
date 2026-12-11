@@ -258,6 +258,11 @@ USAGE:
     retype config get <key>
     retype config set <key> <value>
                                   read or change settings
+    retype config export [path]   write a portable settings file (stdout if
+                                  no path)
+    retype config import <path> [--yes]
+                                  validate and apply a settings file
+    retype config reset [--yes]   restore every setting's default
     retype input-access status
     retype input-access rules
     retype input-access request [--yes]
@@ -400,6 +405,75 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
                 }
                 None => {
                     eprintln!("retype: `{key}` is not a scalar setting; use `config list`");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("export") => {
+            let text = config.to_text();
+            match args.get(1) {
+                Some(path) => match std::fs::write(path, text) {
+                    Ok(()) => {
+                        println!("exported: {path}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("retype: {path}: {error}");
+                        ExitCode::FAILURE
+                    }
+                },
+                None => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+            }
+        }
+        Some("import") => {
+            let Some(file) = args.get(1) else {
+                eprintln!("retype: `config import` needs a file");
+                return ExitCode::FAILURE;
+            };
+            let text = match std::fs::read_to_string(file) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {file}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let imported = match Config::parse(&text) {
+                Ok(config) => config,
+                Err(error) => {
+                    eprintln!("retype: {file}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if !confirm(args, "Importing replaces the current settings.") {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
+            }
+            match imported.save(path) {
+                Ok(saved) => {
+                    println!("imported into: {}", saved.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("reset") => {
+            if !confirm(args, "Reset every setting to its default?") {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
+            }
+            match Config::default().save(path) {
+                Ok(saved) => {
+                    println!("reset: {}", saved.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
                     ExitCode::FAILURE
                 }
             }

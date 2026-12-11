@@ -115,6 +115,40 @@ indicator), on the development machine:
 The numbers are indicative, not a release gate: the full 24-hour soak and
 burst-input test are still open.
 
+## Visible test UI
+
+Open a visible X11/XWayland test interface with two terminal windows:
+
+```sh
+cargo build -p retype-app -p retype-testbed
+target/debug/retype-testbed ui --daemon target/debug/retype
+```
+
+The first window, **Retype test: automated cases**, runs a fixed list:
+
+- `ghbdtn `
+- `руддщ `
+- `привет `
+- `ltkf& `
+- `ghbdtn rfr ltkf& `
+
+The second window, **Retype test: manual**, receives direct keyboard input for
+free-form testing. The command starts Retype on the same X11/XWayland display,
+uses the `us,ru` layout pair, and focuses the manual window after the automated
+cases finish.
+
+Useful options:
+
+```sh
+target/debug/retype-testbed ui --delay 250 --interval 1800
+target/debug/retype-testbed ui --manual-only
+```
+
+Press Enter in the launching terminal or close both test windows to stop the
+test UI. This mode is intentionally visible and host-session-aware; use the
+isolated sandbox command instead when no real keyboard/test window interaction
+is wanted.
+
 ## Wrong-layout phrase
 
 Start with English layout active and run:

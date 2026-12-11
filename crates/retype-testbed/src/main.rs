@@ -11,6 +11,8 @@
 //!   clipboard and paste it, and print what the window received
 //! - `sandbox x11 [options] <text>` - run the X11 testbed in a Bubblewrap
 //!   namespace with private `/tmp` and `/dev`
+//! - `ui [--daemon PATH] [--delay MS] [--manual-only]` - open two visible X11
+//!   test windows: an automated case runner and a manual typing window
 //!
 //! Escaped bytes understand `\n`, `\r`, `\t`, `\0`, `\\`, and `\xNN`.
 

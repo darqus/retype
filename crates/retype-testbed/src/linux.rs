@@ -24,9 +24,10 @@ pub fn main() -> ExitCode {
         "pty" => run_pty(&rest),
         "x11" => run_x11(&rest),
         "sandbox" => run_sandbox(&rest),
+        "ui" => run_ui(&rest),
         other => {
             eprintln!("retype-testbed: unknown command `{other}`");
-            eprintln!("commands: type, click, vkbd, pty, x11, sandbox");
+            eprintln!("commands: type, click, vkbd, pty, x11, sandbox, ui");
             return ExitCode::FAILURE;
         }
     };
@@ -381,6 +382,205 @@ impl Children {
     fn spawn(&mut self, child: Child) {
         self.processes.push(child);
     }
+}
+
+#[derive(Debug)]
+struct UiOptions {
+    daemon: Option<PathBuf>,
+    delay: u64,
+    interval: u64,
+    manual_only: bool,
+}
+
+fn parse_ui_args(args: &[String]) -> Result<UiOptions, String> {
+    let mut daemon = None;
+    let mut delay = 180;
+    let mut interval = 1200;
+    let mut manual_only = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--daemon" => {
+                index += 1;
+                daemon = Some(PathBuf::from(
+                    args.get(index).ok_or("`--daemon` needs a path")?,
+                ));
+            }
+            "--delay" => {
+                index += 1;
+                delay = args
+                    .get(index)
+                    .ok_or("`--delay` needs milliseconds")?
+                    .parse()
+                    .map_err(|_| "`--delay` needs a number")?;
+            }
+            "--interval" => {
+                index += 1;
+                interval = args
+                    .get(index)
+                    .ok_or("`--interval` needs milliseconds")?
+                    .parse()
+                    .map_err(|_| "`--interval` needs a number")?;
+            }
+            "--manual-only" => manual_only = true,
+            other => return Err(format!("unexpected ui argument `{other}`")),
+        }
+        index += 1;
+    }
+    Ok(UiOptions {
+        daemon,
+        delay,
+        interval,
+        manual_only,
+    })
+}
+
+fn run_ui(args: &[String]) -> Result<(), String> {
+    let options = parse_ui_args(args)?;
+    let display = std::env::var("DISPLAY").map_err(|_| {
+        "X11/XWayland DISPLAY is required; run this UI test on an X11 or XWayland session"
+    })?;
+    if std::env::var_os("WAYLAND_DISPLAY").is_some()
+        && std::process::Command::new("xdotool")
+            .env("DISPLAY", &display)
+            .arg("getdisplaygeometry")
+            .output()
+            .is_err()
+    {
+        return Err("no usable X11/XWayland display for the visible test UI".into());
+    }
+    if xdotool(&display, &["getdisplaygeometry"]).is_err() {
+        return Err(format!("cannot access X11 display `{display}`"));
+    }
+
+    run_tool(None, "setxkbmap", &["-layout", "us,ru"], Some(&display))?;
+
+    let dir = work_dir();
+    let config_home = dir.join("config");
+    let config_file = config_home.join("retype").join("config.conf");
+    std::fs::create_dir_all(config_file.parent().unwrap())
+        .map_err(|error| format!("cannot create {}: {error}", config_file.display()))?;
+    std::fs::write(
+        &config_file,
+        "auto-switch = true\nsound = true\ninjection = paste\nlayout-switch = super-space\npaste-shortcut = ctrl-shift-v\n",
+    )
+    .map_err(|error| error.to_string())?;
+
+    let mut children = Children::default();
+    let daemon = options
+        .daemon
+        .or_else(default_daemon)
+        .ok_or("no retype binary: pass `--daemon PATH` or set RETYPE_BIN")?;
+    children.spawn(
+        Command::new(&daemon)
+            .env("DISPLAY", &display)
+            .env("XDG_SESSION_TYPE", "x11")
+            .env("XDG_CONFIG_HOME", &config_home)
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .spawn()
+            .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
+    );
+    thread::sleep(Duration::from_millis(1500));
+
+    children.spawn(
+        Command::new("xterm")
+            .args([
+                "-title",
+                "Retype test: automated cases",
+                "-name",
+                "retype-testbed-auto",
+                "-geometry",
+                "72x22+20+20",
+                "-e",
+                "cat",
+            ])
+            .env("DISPLAY", &display)
+            .spawn()
+            .map_err(|error| format!("cannot start automated xterm: {error}"))?,
+    );
+    children.spawn(
+        Command::new("xterm")
+            .args([
+                "-title",
+                "Retype test: manual",
+                "-name",
+                "retype-testbed-manual",
+                "-geometry",
+                "72x22+760+20",
+                "-e",
+                "cat",
+            ])
+            .env("DISPLAY", &display)
+            .spawn()
+            .map_err(|error| format!("cannot start manual xterm: {error}"))?,
+    );
+
+    let auto_window = wait_for("the automated test window", Duration::from_secs(5), || {
+        xdotool(
+            &display,
+            &["search", "--name", "Retype test: automated cases"],
+        )
+        .ok()
+        .and_then(|out| out.lines().next().map(str::to_string))
+    })?;
+    let manual_window = wait_for("the manual test window", Duration::from_secs(5), || {
+        xdotool(&display, &["search", "--name", "Retype test: manual"])
+            .ok()
+            .and_then(|out| out.lines().next().map(str::to_string))
+    })?;
+
+    println!(
+        "Visible test UI ready on DISPLAY={display}\n\
+         Automated:  {auto_window}\n\
+         Manual:     {manual_window}\n\
+         Stop: Ctrl+C or close both windows."
+    );
+
+    if !options.manual_only {
+        let cases = [
+            ("wrong layout", "ghbdtn "),
+            ("reverse layout", "руддщ "),
+            ("correct text", "привет "),
+            ("punctuation", "ltkf& "),
+            ("full phrase", "ghbdtn rfr ltkf& "),
+        ];
+        for (name, text) in cases {
+            println!("typing case: {name}");
+            xdotool(&display, &["windowfocus", "--sync", &auto_window])?;
+            for c in text.chars() {
+                match c {
+                    '&' => {
+                        let _ = xdotool(&display, &["key", "--clearmodifiers", "shift+7"])?;
+                    }
+                    ' ' => {
+                        let _ = xdotool(&display, &["key", "--clearmodifiers", "space"])?;
+                    }
+                    c => {
+                        let _ = xdotool(
+                            &display,
+                            &[
+                                "type",
+                                "--delay",
+                                &options.delay.to_string(),
+                                "--",
+                                &c.to_string(),
+                            ],
+                        )?;
+                    }
+                }
+            }
+            let _ = xdotool(&display, &["key", "--clearmodifiers", "Return"])?;
+            thread::sleep(Duration::from_millis(options.interval));
+        }
+    }
+
+    xdotool(&display, &["windowfocus", &manual_window])?;
+    println!("Manual test window is focused. Type Russian/English text directly.");
+    println!("Press Enter here to stop Retype and close the test UI.");
+    let mut line = String::new();
+    let _ = std::io::stdin().read_line(&mut line);
+    Ok(())
 }
 
 impl Drop for Children {
@@ -790,5 +990,24 @@ mod tests {
     fn display_socket_number() {
         assert_eq!(x_socket(":99"), PathBuf::from("/tmp/.X11-unix/X99"));
         assert_eq!(x_socket(":0.1"), PathBuf::from("/tmp/.X11-unix/X0"));
+    }
+
+    #[test]
+    fn parses_ui_arguments() {
+        let args = |text: &[&str]| -> Vec<String> { text.iter().map(|a| a.to_string()).collect() };
+        let options = parse_ui_args(&args(&[
+            "--daemon",
+            "/bin/retype",
+            "--delay",
+            "250",
+            "--interval",
+            "900",
+            "--manual-only",
+        ]))
+        .unwrap();
+        assert_eq!(options.daemon, Some(PathBuf::from("/bin/retype")));
+        assert_eq!(options.delay, 250);
+        assert_eq!(options.interval, 900);
+        assert!(options.manual_only);
     }
 }

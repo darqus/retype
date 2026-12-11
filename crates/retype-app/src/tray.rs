@@ -81,10 +81,7 @@ impl ksni::Tray for RetypeTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![render_badge(
-            &short_label(&self.layout_label()),
-            self.auto_switch(),
-        )]
+        vec![render_badge("RT", self.auto_switch())]
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
@@ -227,19 +224,6 @@ fn auto_switch_action(active: bool, language: UiLanguage) -> (&'static str, &'st
             i18n::tr(language, Msg::ResumeAutoSwitch),
             "media-playback-start",
         )
-    }
-}
-
-/// First two letters of a layout label, e.g. `en` -> `EN`, `English` -> `EN`.
-fn short_label(layout: &str) -> String {
-    let mut letters = layout
-        .chars()
-        .filter(|character| character.is_ascii_alphabetic())
-        .map(|character| character.to_ascii_uppercase());
-    match (letters.next(), letters.next()) {
-        (Some(first), Some(second)) => format!("{first}{second}"),
-        (Some(first), None) => first.to_string(),
-        _ => "??".into(),
     }
 }
 
@@ -406,19 +390,6 @@ fn glyph(character: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn short_label_keeps_two_letters() {
-        assert_eq!(short_label("en"), "EN");
-        assert_eq!(short_label("Russian"), "RU");
-        assert_eq!(short_label("ru"), "RU");
-    }
-
-    #[test]
-    fn short_label_handles_unknown() {
-        assert_eq!(short_label("?"), "??");
-        assert_eq!(short_label(""), "??");
-    }
 
     #[test]
     fn badge_is_argb32() {

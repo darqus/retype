@@ -625,7 +625,11 @@ unsafe extern "C" fn tap_callback(
             } else {
                 None
             };
-            let key = if K_VK_SHIFT.contains(&keycode) {
+            let key = if keycode == 0x38 {
+                Key::ShiftLeft
+            } else if keycode == 0x3c {
+                Key::ShiftRight
+            } else if K_VK_SHIFT.contains(&keycode) {
                 Key::Modifier(Modifier::Shift)
             } else if K_VK_CONTROL.contains(&keycode) {
                 Key::Modifier(Modifier::Ctrl)

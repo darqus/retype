@@ -74,6 +74,10 @@ pub enum Key {
     ArrowUp,
     ArrowDown,
     Modifier(Modifier),
+    /// Left Shift, so a bare tap can select one layout of the pair.
+    ShiftLeft,
+    /// Right Shift, so a bare tap can select the other layout.
+    ShiftRight,
     Other,
 }
 

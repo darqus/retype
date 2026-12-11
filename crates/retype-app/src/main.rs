@@ -1880,6 +1880,8 @@ fn key_label(key: &Key) -> &'static str {
         Key::ArrowUp => "ArrowUp",
         Key::ArrowDown => "ArrowDown",
         Key::Modifier(_) => "Modifier",
+        Key::ShiftLeft => "ShiftLeft",
+        Key::ShiftRight => "ShiftRight",
         Key::Other => "Other",
     }
 }

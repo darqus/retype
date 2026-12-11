@@ -15,8 +15,8 @@ use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, GetKeyboardState, RegisterHotKey, ToUnicodeEx, UnregisterHotKey, VK_BACK,
-    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT, VK_RWIN,
-    VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT,
+    VK_RSHIFT, VK_RWIN, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
@@ -180,7 +180,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 }
 
 fn update_modifiers(vk: u16, pressed: bool) {
-    let bit = if vk == VK_SHIFT {
+    let bit = if vk == VK_LSHIFT || vk == VK_RSHIFT {
         SHIFT
     } else if vk == VK_CONTROL {
         CTRL
@@ -228,7 +228,8 @@ fn special_key(vk: u16) -> Option<Key> {
         VK_RIGHT => Key::ArrowRight,
         VK_UP => Key::ArrowUp,
         VK_DOWN => Key::ArrowDown,
-        VK_SHIFT => Key::Modifier(Modifier::Shift),
+        VK_LSHIFT => Key::ShiftLeft,
+        VK_RSHIFT => Key::ShiftRight,
         VK_CONTROL => Key::Modifier(Modifier::Ctrl),
         VK_MENU => Key::Modifier(Modifier::Alt),
         VK_LWIN | VK_RWIN => Key::Modifier(Modifier::Meta),

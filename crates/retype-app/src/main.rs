@@ -857,6 +857,10 @@ fn claim_instance() -> Result<Option<retype_startup::instance::InstanceGuard>, B
 fn configure_agent(agent: &mut Agent, config: &Config) {
     agent.set_no_switch(&config.no_switch);
     agent.set_learning(config.learn_suggestions, config.learn_threshold);
+    agent.set_short_press(
+        config.short_press_switch,
+        Duration::from_millis(config.short_press_ms),
+    );
 }
 
 /// Remember a rule suggestion and tell the user how to accept it.
@@ -1163,6 +1167,18 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             let _ = text_history::save_diary(&diary);
         }
 
+        if let AgentAction::SwitchLayout { target_language } = &action {
+            if debug_enabled() {
+                eprintln!("retype: short press -> {target_language}");
+            }
+            if let Some(layout) = group_for_language(&platform, target_language) {
+                if let Err(error) = platform.set_layout(&layout) {
+                    eprintln!("retype: could not switch layout: {error}");
+                }
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
+            }
+        }
         if let AgentAction::Switch {
             target_language,
             typed,
@@ -1779,6 +1795,14 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             let _ = text_history::save_diary(&diary);
         }
 
+        if let AgentAction::SwitchLayout { target_language } = &action {
+            if let Some(layout) = group_for_language(&input, target_language) {
+                if let Err(error) = input.switch_layout(&layout) {
+                    eprintln!("retype: could not switch layout: {error}");
+                }
+                refresh_tray_layout(&layout_state, &input);
+            }
+        }
         if let AgentAction::Switch {
             target_language,
             typed,

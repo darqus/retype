@@ -96,6 +96,10 @@ mod app {
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
         agent.set_no_switch(&config.no_switch);
         agent.set_learning(config.learn_suggestions, config.learn_threshold);
+        agent.set_short_press(
+            config.short_press_switch,
+            std::time::Duration::from_millis(config.short_press_ms),
+        );
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
                 agent.set_active_layout(&language);
@@ -168,21 +172,30 @@ mod app {
                 }
             }
 
-            if let AgentAction::Switch {
-                target_language,
-                typed,
-                converted,
-                cursor_from_end,
-                ..
-            } = agent.on_key(event)
-            {
-                apply(
+            match agent.on_key(event) {
+                AgentAction::Switch {
+                    target_language,
+                    typed,
+                    converted,
+                    cursor_from_end,
+                    ..
+                } => apply(
                     &mut platform,
                     &target_language,
                     &typed,
                     &converted,
                     cursor_from_end,
-                )?;
+                )?,
+                AgentAction::SwitchLayout { target_language } => {
+                    if let Some(layout) = platform
+                        .layouts()?
+                        .into_iter()
+                        .find(|layout| layout.language.as_deref() == Some(target_language.as_str()))
+                    {
+                        let _ = platform.set_layout(&layout.id);
+                    }
+                }
+                _ => {}
             }
         }
     }

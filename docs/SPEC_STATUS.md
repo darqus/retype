@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 52 · ❌ 17.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 53 · ❌ 16.
 
 ## app-integration
 
@@ -65,7 +65,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 52 · ❌ 17.
 | Global hotkey registration | ✅ |  |
 | Default binding table | 🟠 | Toggle, undo, last-word conversion, and selection conversion |
 | Hotkey customization | 🟠 | `hotkey-<action> = chord` in the config for the main actions, `none` disables; no settings UI, Pause actions are fixed. |
-| Short-press layout switching | ❌ |  |
+| Short-press layout switching | 🟠 | `short-press-switch` + `short-press-ms`; tested on X11, not the Caps Lock exception. |
 | Supplementary directional switching | ❌ |  |
 | Hotkey suppression in sensitive contexts | ✅ |  |
 | Independence from automatic switching | 🟠 | Toggle/undo work; character conversion is reset while auto-switch is off. |

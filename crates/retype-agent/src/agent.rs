@@ -3,9 +3,11 @@
 //! The OS adapter feeds normalized input events and applies the returned
 //! actions. All decision logic lives here so every platform behaves the same.
 
+use std::time::{Duration, Instant};
+
 use retype_core::buffer::is_token_terminator;
 use retype_core::prelude::*;
-use retype_platform::{AppContext, Key, KeyEvent};
+use retype_platform::{AppContext, Key, KeyEvent, Modifier};
 
 use crate::exclusion::ExclusionSet;
 
@@ -55,6 +57,10 @@ pub enum AgentAction {
         /// Where to leave the caret inside `converted`, counted from its end.
         cursor_from_end: Option<usize>,
     },
+    /// Switch the layout without converting text.
+    SwitchLayout {
+        target_language: String,
+    },
 }
 
 impl AgentAction {
@@ -74,6 +80,10 @@ pub struct Agent {
     script: Script,
     learning: Learning,
     pending_suggestion: Option<Suggestion>,
+    /// Modifier that switches the layout when tapped alone.
+    short_press: Option<Modifier>,
+    short_press_window: Duration,
+    short_press_start: Option<Instant>,
 }
 
 impl Agent {
@@ -91,6 +101,9 @@ impl Agent {
             script: Script::Unknown,
             learning: Learning::default(),
             pending_suggestion: None,
+            short_press: None,
+            short_press_window: Duration::from_millis(250),
+            short_press_start: None,
         }
     }
 
@@ -173,6 +186,13 @@ impl Agent {
         ));
     }
 
+    /// Configure tapping a modifier alone to switch the layout.
+    pub fn set_short_press(&mut self, modifier: Option<Modifier>, window: Duration) {
+        self.short_press = modifier;
+        self.short_press_window = window;
+        self.short_press_start = None;
+    }
+
     /// Configure the repeated-undo learning.
     pub fn set_learning(&mut self, enabled: bool, threshold: usize) {
         self.learning.set_enabled(enabled);
@@ -190,6 +210,33 @@ impl Agent {
             self.script = Script::Unknown;
             self.engine.reset();
             return AgentAction::None;
+        }
+        if let Key::Modifier(modifier) = &event.key {
+            if Some(*modifier) == self.short_press {
+                let alone = match modifier {
+                    Modifier::Ctrl => !event.alt && !event.shift && !event.meta,
+                    Modifier::Alt => !event.ctrl && !event.shift && !event.meta,
+                    Modifier::Shift => !event.ctrl && !event.alt && !event.meta,
+                    Modifier::Meta => !event.ctrl && !event.alt && !event.shift,
+                };
+                if event.pressed {
+                    self.short_press_start = alone.then(Instant::now);
+                } else if let Some(start) = self.short_press_start.take() {
+                    if start.elapsed() <= self.short_press_window {
+                        let active = self.engine.active_layout().to_string();
+                        if let Some(other) = self.engine.pair().other(&active) {
+                            return AgentAction::SwitchLayout {
+                                target_language: other.id.clone(),
+                            };
+                        }
+                    }
+                }
+                return AgentAction::None;
+            }
+        }
+        if event.pressed {
+            // Any other key breaks a pending short press.
+            self.short_press_start = None;
         }
         if !event.pressed {
             return AgentAction::None;
@@ -355,6 +402,17 @@ mod tests {
         }
     }
 
+    fn release(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            pressed: false,
+            ctrl: false,
+            alt: false,
+            shift: false,
+            meta: false,
+        }
+    }
+
     fn typed(agent: &mut Agent, text: &str) -> AgentAction {
         let mut last = AgentAction::None;
         for c in text.chars() {
@@ -483,6 +541,59 @@ mod tests {
         let mut agent = Agent::new(ExclusionSet::default()).with_auto_switch(false);
         assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
         assert!(!agent.auto_switch());
+    }
+
+    #[test]
+    fn short_press_switches_the_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_short_press(Some(Modifier::Ctrl), Duration::from_millis(200));
+        assert_eq!(
+            agent.on_key(press(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::SwitchLayout {
+                target_language: "ru".into()
+            }
+        );
+    }
+
+    #[test]
+    fn short_press_is_cancelled_by_a_chord() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_short_press(Some(Modifier::Ctrl), Duration::from_millis(200));
+        agent.on_key(press(Key::Modifier(Modifier::Ctrl)));
+        agent.on_key(press(Key::Char('c')));
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+    }
+
+    #[test]
+    fn a_long_press_does_not_switch() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_short_press(Some(Modifier::Ctrl), Duration::from_millis(5));
+        agent.on_key(press(Key::Modifier(Modifier::Ctrl)));
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+    }
+
+    #[test]
+    fn short_press_is_off_by_default() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(
+            agent.on_key(press(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
     }
 
     #[test]

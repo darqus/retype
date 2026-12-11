@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use retype_agent::{ExclusionEntry, ExclusionKind};
 
 pub mod suggestions;
-use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, PasteShortcut};
+use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier, PasteShortcut};
 
 /// One configured text-expansion snippet.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,6 +57,10 @@ pub struct Config {
     pub no_switch: Vec<String>,
     /// Global hotkeys by action id; `None` disables the action.
     pub hotkeys: Vec<(String, Option<HotkeyChord>)>,
+    /// Modifier that switches the layout when tapped alone.
+    pub short_press_switch: Option<Modifier>,
+    /// Longest tap that still counts as a short press.
+    pub short_press_ms: u64,
 }
 
 impl Default for Config {
@@ -84,6 +88,8 @@ impl Default for Config {
             learn_threshold: 3,
             no_switch: Vec::new(),
             hotkeys: default_hotkeys(),
+            short_press_switch: None,
+            short_press_ms: 250,
         }
     }
 }
@@ -183,6 +189,14 @@ impl Config {
                     self.no_switch.push(value.to_string());
                 }
             }
+            "short-press-switch" => {
+                self.short_press_switch = parse_modifier(line, value)?;
+            }
+            "short-press-ms" => {
+                self.short_press_ms = value.parse().map_err(|_| {
+                    ConfigError::at(line, format!("expected a number, got `{value}`"))
+                })?;
+            }
             key if key.starts_with("hotkey-") => {
                 let action = &key["hotkey-".len()..];
                 if action.is_empty() {
@@ -269,6 +283,11 @@ impl Config {
             "diary-retention-days" => Some(self.diary_retention_days.to_string()),
             "learn-suggestions" => Some(self.learn_suggestions.to_string()),
             "learn-threshold" => Some(self.learn_threshold.to_string()),
+            "short-press-switch" => Some(
+                self.short_press_switch
+                    .map_or_else(|| "none".to_string(), modifier_name),
+            ),
+            "short-press-ms" => Some(self.short_press_ms.to_string()),
             key if key.starts_with("hotkey-") => self
                 .hotkeys
                 .iter()
@@ -317,6 +336,12 @@ impl Config {
             let value = chord.map_or_else(|| "none".to_string(), |chord| chord.to_string());
             out.push_str(&format!("hotkey-{action} = {value}\n"));
         }
+        out.push_str(&format!(
+            "short-press-switch = {}\n",
+            self.short_press_switch
+                .map_or_else(|| "none".to_string(), modifier_name)
+        ));
+        out.push_str(&format!("short-press-ms = {}\n", self.short_press_ms));
         out.push_str(&format!(
             "paste-shortcut = {}\n",
             self.paste_shortcut.as_str()
@@ -411,6 +436,30 @@ fn parse_u32(line: usize, value: &str) -> Result<u32, ConfigError> {
     value
         .parse()
         .map_err(|_| ConfigError::at(line, format!("expected a number, got `{value}`")))
+}
+
+fn parse_modifier(line: usize, value: &str) -> Result<Option<Modifier>, ConfigError> {
+    match value.to_lowercase().as_str() {
+        "" | "none" | "off" => Ok(None),
+        "ctrl" | "control" => Ok(Some(Modifier::Ctrl)),
+        "alt" | "option" => Ok(Some(Modifier::Alt)),
+        "shift" => Ok(Some(Modifier::Shift)),
+        "meta" | "super" | "win" => Ok(Some(Modifier::Meta)),
+        other => Err(ConfigError::at(
+            line,
+            format!("unknown modifier `{other}`; expected ctrl, alt, shift, meta, or none"),
+        )),
+    }
+}
+
+fn modifier_name(modifier: Modifier) -> String {
+    match modifier {
+        Modifier::Ctrl => "ctrl",
+        Modifier::Alt => "alt",
+        Modifier::Shift => "shift",
+        Modifier::Meta => "meta",
+    }
+    .to_string()
 }
 
 fn parse_bool(line: usize, value: &str) -> Result<bool, ConfigError> {

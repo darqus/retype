@@ -21,6 +21,13 @@ pub fn current_group() -> Option<usize> {
     runtime_group().or_else(gnome_group)
 }
 
+/// Whether the exact per-window layout source is available.
+///
+/// Only then can a layout switch be confirmed, which early switching needs.
+pub fn exact_source_available() -> bool {
+    runtime_file().is_some_and(|path| path.exists())
+}
+
 fn runtime_file() -> Option<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
     Some(Path::new(&dir).join("retype-layout"))

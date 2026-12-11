@@ -455,7 +455,9 @@ fn run_input_access_command(args: &[String]) -> ExitCode {
             match input_access::request() {
                 Ok(()) => {
                     println!("installed: {}", input_access::RULE_PATH);
-                    println!("A re-login may be required for the ACL to apply.");
+                    println!(
+                        "Access applies to the active session; re-login if it is still denied."
+                    );
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
@@ -734,6 +736,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     target_language,
                     typed,
                     converted,
+                    ..
                 } = agent.on_hotkey(&id)
                 {
                     // The manual action covers the same text.
@@ -861,6 +864,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             target_language,
             typed,
             converted,
+            ..
         } = action
         {
             let at_boundary = match deferred.as_mut() {
@@ -1322,6 +1326,12 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         );
     }
 
+    // Early decisions need the layout to change before the next key, and the
+    // switch is only confirmed with the exact layout from the Shell extension.
+    agent.set_early_switch(
+        config.injection == InjectionMode::LayoutSwitch
+            && retype_wayland::layout_group::exact_source_available(),
+    );
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
@@ -1440,15 +1450,40 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             target_language,
             typed,
             converted,
+            early,
         } = action
         {
-            // Do not inject at every boundary: keep the raw span and its final
-            // text, and replace them in one go once typing pauses. One paste
-            // with a stable caret cannot race the next one.
-            match deferred.as_mut() {
-                Some(pending) => pending.apply(&target_language, &typed, &converted),
-                None => {
-                    deferred = Some(Deferred::new(target_language, &typed, &converted));
+            // An early decision must switch the layout before the next key:
+            // the rest of the word arrives in the target layout. Direct typing
+            // is synchronous and held during the transaction, so apply it now
+            // instead of waiting for idle.
+            if early && config.injection == InjectionMode::LayoutSwitch && deferred.is_none() {
+                let applied = apply_switch_wayland(
+                    &mut input,
+                    &secure,
+                    &config,
+                    &capture_pause,
+                    field_text.as_ref(),
+                    PendingSwitch {
+                        target_language,
+                        typed,
+                        converted,
+                    },
+                );
+                if !applied {
+                    // The layout did not switch, so the engine's view of it is
+                    // wrong; drop the pending conversion state.
+                    agent.cancel_last_action();
+                }
+            } else {
+                // Do not inject at every boundary: keep the raw span and its
+                // final text, and replace them in one go once typing pauses.
+                // One paste with a stable caret cannot race the next one.
+                match deferred.as_mut() {
+                    Some(pending) => pending.apply(&target_language, &typed, &converted),
+                    None => {
+                        deferred = Some(Deferred::new(target_language, &typed, &converted));
+                    }
                 }
             }
         }
@@ -1606,13 +1641,13 @@ fn flush_deferred(
             pending.converted.chars().count()
         );
     }
-    apply_switch_wayland(
+    let _ = apply_switch_wayland(
         input,
         secure,
         config,
         capture_pause,
+        field_text,
         PendingSwitch {
-            field_text,
             target_language: pending.target_language,
             typed: pending.raw,
             converted: pending.converted,
@@ -1653,8 +1688,7 @@ fn feed_diary(
 }
 
 /// One replacement to inject.
-struct PendingSwitch<'a> {
-    field_text: Option<&'a field_text::FieldText>,
+struct PendingSwitch {
     target_language: String,
     typed: String,
     converted: String,
@@ -1665,16 +1699,17 @@ fn apply_switch_wayland(
     secure: &secure_input::SharedSecureInput,
     config: &Config,
     capture_pause: &AtomicU64,
-    switch: PendingSwitch<'_>,
-) {
+    field_text: Option<&field_text::FieldText>,
+    switch: PendingSwitch,
+) -> bool {
     let PendingSwitch {
-        field_text,
         target_language,
         typed,
         converted,
+        ..
     } = switch;
     let Some(target_layout) = group_for_language(input, &target_language) else {
-        return;
+        return false;
     };
 
     // Report what is really before the caret when the field exposes its text.
@@ -1750,6 +1785,7 @@ fn apply_switch_wayland(
     } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
+    outcome == ReplacementOutcome::Replaced
 }
 
 fn apply_switch(
@@ -1911,6 +1947,7 @@ mod tests {
             target_language: "ru".into(),
             typed: "ghbdtn ".into(),
             converted: "привет ".into(),
+            early: false,
         };
         feed_diary(&Key::Space, &switch, &mut capture, &mut diary);
         for c in "rfr".chars() {

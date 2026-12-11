@@ -50,6 +50,8 @@ pub enum AgentAction {
         target_language: String,
         typed: String,
         converted: String,
+        /// Decided before the word ended; the switch must happen right away.
+        early: bool,
     },
 }
 
@@ -229,10 +231,12 @@ impl Agent {
                 target_layout,
                 typed,
                 converted,
+                early,
             } => AgentAction::Switch {
                 target_language: target_layout,
                 typed,
                 converted,
+                early,
             },
         }
     }
@@ -284,10 +288,12 @@ fn agent_action(action: EngineAction) -> AgentAction {
             target_layout,
             typed,
             converted,
+            early,
         } => AgentAction::Switch {
             target_language: target_layout,
             typed,
             converted,
+            early,
         },
     }
 }
@@ -336,6 +342,7 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
+                early: false,
             }
         );
         assert_eq!(agent.active_layout(), "ru");
@@ -351,6 +358,7 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn& ".into(),
                 converted: "привет? ".into(),
+                early: false,
             }
         );
     }
@@ -365,6 +373,7 @@ mod tests {
                 target_language: "en".into(),
                 typed: "руддщ& ".into(),
                 converted: "hello& ".into(),
+                early: false,
             }
         );
     }
@@ -397,6 +406,7 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
+                early: false,
             }
         );
     }
@@ -450,6 +460,7 @@ mod tests {
                 target_language: "en".into(),
                 typed: "привет ".into(),
                 converted: "ghbdtn ".into(),
+                early: false,
             }
         );
     }
@@ -465,6 +476,7 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ltkf".into(),
                 converted: "дела".into(),
+                early: false,
             }
         );
     }
@@ -492,6 +504,7 @@ mod tests {
                 target_language: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
+                early: false,
             }
         );
     }

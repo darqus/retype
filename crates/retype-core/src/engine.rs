@@ -19,6 +19,9 @@ pub enum EngineAction {
         target_layout: String,
         typed: String,
         converted: String,
+        /// Decided before the word ended: the rest of the word will be typed
+        /// in the target layout, so the switch has to happen right away.
+        early: bool,
     },
 }
 
@@ -204,7 +207,7 @@ impl Engine {
         let active_id = self.active_layout.clone();
         let converted_raw =
             self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id);
-        self.commit(target_id, token.raw, converted_raw)
+        self.commit(target_id, token.raw, converted_raw, false)
     }
 
     /// Undo the last automatic switch, if it is still the last action.
@@ -217,6 +220,7 @@ impl Engine {
             target_layout: last.from_layout,
             typed: last.converted,
             converted: last.typed,
+            early: false,
         }
     }
 
@@ -257,6 +261,7 @@ impl Engine {
                 target,
                 format!("{}{suffix}", token.raw),
                 format!("{replacement_raw}{suffix}"),
+                false,
             );
         }
 
@@ -311,10 +316,13 @@ impl Engine {
                 .unwrap_or_else(|| converted.clone());
             let converted_raw =
                 self.raw_with_surroundings(&token.raw, &token.core, &converted_core, &active_id);
+            // A decision before the word ends has to switch the layout now:
+            // the rest of the word arrives in the target layout.
             return self.commit(
                 target_id,
                 format!("{}{suffix}", token.raw),
                 format!("{converted_raw}{suffix}"),
+                !is_final,
             );
         }
 
@@ -325,6 +333,7 @@ impl Engine {
                     self.active_layout.clone(),
                     format!("{}{suffix}", token.raw),
                     format!("{fixed_raw}{suffix}"),
+                    false,
                 );
             }
             if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
@@ -336,6 +345,7 @@ impl Engine {
                         target,
                         format!("{}{suffix}", token.raw),
                         format!("{corrected_raw}{suffix}"),
+                        false,
                     );
                 }
             }
@@ -385,6 +395,7 @@ impl Engine {
             target_id,
             format!("{}{suffix}", token.raw),
             format!("{converted_raw}{suffix}"),
+            false,
         )
     }
 
@@ -423,11 +434,18 @@ impl Engine {
         }
     }
 
-    fn commit(&mut self, target_layout: String, typed: String, converted: String) -> EngineAction {
+    fn commit(
+        &mut self,
+        target_layout: String,
+        typed: String,
+        converted: String,
+        early: bool,
+    ) -> EngineAction {
         let action = EngineAction::Switch {
             target_layout: target_layout.clone(),
             typed: typed.clone(),
             converted: converted.clone(),
+            early,
         };
         self.last_switch = Some(LastSwitch {
             from_layout: self.active_layout.clone(),
@@ -513,6 +531,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
+                early: false,
             }
         );
         assert_eq!(engine.active_layout(), "ru");
@@ -528,6 +547,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ltkf".into(),
                 converted: "дела".into(),
+                early: false,
             }
         );
         assert_eq!(engine.active_layout(), "ru");
@@ -544,6 +564,7 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "привет".into(),
                 converted: "ghbdtn".into(),
+                early: false,
             }
         );
     }
@@ -567,6 +588,7 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "дела".into(),
                 converted: "ltkf".into(),
+                early: false,
             }
         );
     }
@@ -584,6 +606,7 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "ghbdtn ".into(),
                 converted: "здравствуйте ".into(),
+                early: false,
             }
         );
     }
@@ -598,6 +621,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ПРивет ".into(),
                 converted: "Привет ".into(),
+                early: false,
             }
         );
     }
@@ -612,6 +636,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "пРИВЕТ ".into(),
                 converted: "Привет ".into(),
+                early: false,
             }
         );
     }
@@ -659,6 +684,7 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "привет ".into(),
                 converted: "ghbdtn ".into(),
+                early: false,
             }
         );
         assert_eq!(engine.active_layout(), "en");
@@ -703,6 +729,7 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "внж ".into(),
                 converted: "dy; ".into(),
+                early: false,
             }
         );
     }
@@ -726,7 +753,10 @@ mod tests {
             }
         }
         assert!(
-            matches!(&action, EngineAction::Switch { target_layout, .. } if target_layout == "ru"),
+            matches!(
+                &action,
+                EngineAction::Switch { target_layout, early: true, .. } if target_layout == "ru"
+            ),
             "expected an early switch, got {action:?}"
         );
     }
@@ -750,6 +780,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn, ".into(),
                 converted: "привет, ".into(),
+                early: false,
             }
         );
     }
@@ -764,6 +795,7 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "дд ".into(),
                 converted: "добрый день ".into(),
+                early: false,
             }
         );
     }
@@ -778,6 +810,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "звукт ".into(),
                 converted: "звуки ".into(),
+                early: false,
             }
         );
     }
@@ -802,6 +835,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ltkf& ".into(),
                 converted: "дела? ".into(),
+                early: false,
             }
         );
 
@@ -815,6 +849,7 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn, ".into(),
                 converted: "привет, ".into(),
+                early: false,
             }
         );
     }

@@ -31,7 +31,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | Token buffering | ✅ |  |
 | Layout pair restriction | ✅ |  |
 | Plausibility-based detection | ✅ |  |
-| Early and deferred decisions | 🟠 | Detector supports it; the daemon always waits for a boundary. |
+| Early and deferred decisions | 🟠 | Detector and engine decide early on a hopeless prefix; the daemon applies it only in layout-switch mode with an exact layout source, so paste mode still waits for a boundary. |
 | Conservative token shapes | ✅ |  |
 | Case and surrounding text preservation | ✅ |  |
 | Switch execution order | ✅ |  |
@@ -119,7 +119,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 45 · ❌ 25.
 | Windows backend behavior | 🟡 |  |
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
-| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend. XWayland's XKB group does not follow the compositor and GNOME keeps input sources per window, so the active layout is only approximate (`mru-sources`). Paste stays the default; switching through the compositor shortcut is not reliable enough. |
+| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Paste stays the default; switching through the compositor shortcut is confirmed against the exact layout. |
 | Single instance | ❌ |  |
 | Command-line interface | ✅ |  |
 | Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |

@@ -178,7 +178,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 54 · ❌ 15.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Delete-and-retype replacement | ✅ |  |
-| Preflight editability check | 🟠 |  |
+| Preflight editability check | 🟠 | Windows uses UI Automation plus Win32 fallback; live field coverage is platform-dependent. |
 | Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
 | Input serialization during replacement | 🟠 | Replacements wait for the triggering key's release and for a typing pause, and the unconverted tail is not retyped in the target layout. Full grab-plus-replay ownership on Wayland is deferred. |
 | Transaction timeout and rollback | ✅ |  |

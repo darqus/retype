@@ -16,6 +16,11 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows_sys::Win32::System::Variant::{VariantClear, VariantInit, VARIANT, VT_BOOL};
+use windows_sys::Win32::UI::Accessibility::{
+    UIA_IsEnabledPropertyId, UIA_IsPasswordPropertyId, UIA_ValueIsReadOnlyPropertyId,
+    UiaGetPropertyValue, UiaNodeFromHandle, UiaNodeRelease, HUIANODE,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL, INPUT,
     INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KLF_ACTIVATE,
@@ -44,6 +49,11 @@ impl WindowsPlatform {
         let Some(focus) = focused_window() else {
             return Ok(true);
         };
+        if let Ok(editable) = uia_focus_editable(focus) {
+            if !editable {
+                return Ok(false);
+            }
+        }
         unsafe {
             let mut buffer = [0u16; 256];
             let length = GetClassNameW(focus, buffer.as_mut_ptr(), buffer.len() as i32);
@@ -271,6 +281,53 @@ impl SecureInputProvider for WindowsPlatform {
             Ok((style & ES_PASSWORD) != 0)
         }
     }
+}
+
+fn uia_property_bool(node: HUIANODE, property: i32) -> Option<bool> {
+    unsafe {
+        let mut value: VARIANT = std::mem::zeroed();
+        VariantInit(&mut value);
+        if UiaGetPropertyValue(node, property, &mut value) != 0 {
+            VariantClear(&mut value);
+            return None;
+        }
+        let inner = value.Anonymous.Anonymous;
+        let result = if inner.vt == VT_BOOL {
+            inner.Anonymous.boolVal != 0
+        } else {
+            false
+        };
+        VariantClear(&mut value);
+        (inner.vt == VT_BOOL).then_some(result)
+    }
+}
+
+fn uia_focus_editable(hwnd: HWND) -> Result<bool> {
+    let mut node: HUIANODE = std::ptr::null_mut();
+    let hr = unsafe { UiaNodeFromHandle(hwnd, &mut node) };
+    if hr != 0 || node.is_null() {
+        return Err(PlatformError::new("UIA focus node unavailable"));
+    }
+    if let Some(password) = uia_property_bool(node, UIA_IsPasswordPropertyId) {
+        if password {
+            unsafe { UiaNodeRelease(node) };
+            return Ok(false);
+        }
+    }
+    if let Some(enabled) = uia_property_bool(node, UIA_IsEnabledPropertyId) {
+        if !enabled {
+            unsafe { UiaNodeRelease(node) };
+            return Ok(false);
+        }
+    }
+    if let Some(read_only) = uia_property_bool(node, UIA_ValueIsReadOnlyPropertyId) {
+        if read_only {
+            unsafe { UiaNodeRelease(node) };
+            return Ok(false);
+        }
+    }
+    unsafe { UiaNodeRelease(node) };
+    Ok(true)
 }
 
 /// The focused child window of the foreground thread, if any.

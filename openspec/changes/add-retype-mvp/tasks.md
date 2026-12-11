@@ -93,7 +93,7 @@
 
 - [x] 2.1 Implement the low-level keyboard hook and `SendInput`.
 - [x] 2.2 Implement layout control and foreground-app identity.
-- [ ] 2.3 Implement UI Automation editability and password checks.
+- [x] 2.3 Implement UI Automation editability and password checks.
 - [x] 2.4 Detect elevated targets and explain the limitation.
 - [x] 2.5 Implement tray, hotkeys, settings, and autostart.
 - [x] 2.6 Add Windows CI and manual test notes.
@@ -110,8 +110,8 @@
   `ToUnicodeEx`.
 - `InputEvent` and `KeyCapture` now live in `retype-platform` and are
   implemented by both the X11 and Windows capture paths.
-- Not implemented: UI Automation editability checks, elevated-target
-  detection, tray/hotkeys/settings on Windows, and Windows CI.
+- UI Automation now checks password, disabled, and read-only focused controls
+  before falling back to Win32 class/style detection.
 - The shared `Agent` state machine now lives in `retype-agent` and is used by
   both the Linux daemon and `retype-app-windows`.
 - `retype-app-windows` wires `WindowsKeyCapture` + `WindowsPlatform` +
@@ -182,8 +182,7 @@
 
 - **M0:** complete.
 - **M1:** complete (Linux/X11 reference implementation).
-- **M2:** open item 2.3 only (UIA editability beyond the current password-style
-  check). Everything else is implemented and type-checked.
+- **M2:** complete as specified; runtime testing on Windows remains.
 - **M3:** complete as specified; runtime testing on macOS remains.
 - **M4:** packaging, CI, and core benchmarks are in place. Cross-platform
   runtime tests and the 24-hour soak require real Windows/macOS hardware.

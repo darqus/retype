@@ -8,6 +8,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use retype_agent::{ExclusionEntry, ExclusionKind};
 
@@ -452,16 +453,33 @@ impl Config {
                 let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
             }
         }
-        let temporary = path.with_extension("conf.tmp");
-        fs::write(&temporary, self.to_text())
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let temporary = path.with_extension(format!(
+            "conf.tmp.{}.{}",
+            std::process::id(),
+            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut file = fs::File::create(&temporary)
             .map_err(|error| ConfigError::io(format!("{}: {error}", temporary.display())))?;
+        use std::io::Write as _;
+        if let Err(error) = file.write_all(self.to_text().as_bytes()) {
+            let _ = fs::remove_file(&temporary);
+            return Err(ConfigError::io(format!("{}: {error}", temporary.display())));
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600));
         }
-        fs::rename(&temporary, &path)
-            .map_err(|error| ConfigError::io(format!("{}: {error}", path.display())))?;
+        file.sync_all().map_err(|error| {
+            let _ = fs::remove_file(&temporary);
+            ConfigError::io(format!("{}: {error}", temporary.display()))
+        })?;
+        drop(file);
+        if let Err(error) = fs::rename(&temporary, &path) {
+            let _ = fs::remove_file(&temporary);
+            return Err(ConfigError::io(format!("{}: {error}", path.display())));
+        }
         Ok(path)
     }
 
@@ -955,5 +973,26 @@ exclude-folder = /opt/games
         assert_eq!(Config::load(Some(&path)).unwrap(), config);
         assert!(!path.with_extension("conf.tmp").exists());
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn repeated_saves_leave_no_temporary_files() {
+        let path =
+            std::env::temp_dir().join(format!("retype-repeated-save-{}.conf", std::process::id()));
+        let mut config = Config::default();
+        for index in 0..20 {
+            config.set("learn-threshold", &index.to_string()).unwrap();
+            assert_eq!(config.save(Some(&path)).unwrap(), path);
+        }
+        let prefix = path.file_name().unwrap().to_string_lossy();
+        let leftovers = std::env::temp_dir()
+            .read_dir()
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&*prefix))
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".conf.tmp."))
+            .count();
+        let _ = fs::remove_file(&path);
+        assert_eq!(leftovers, 0);
     }
 }

@@ -68,7 +68,13 @@ mod app {
     }
 
     pub fn run() -> Result<(), Box<dyn Error>> {
-        let config = retype_config::Config::load(None).unwrap_or_default();
+        let config = match retype_config::Config::load(None) {
+            Ok(config) => config,
+            Err(error) => {
+                eprintln!("Retype: invalid configuration; using defaults: {error}");
+                retype_config::Config::default()
+            }
+        };
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
         let mut platform = WindowsPlatform::new();
         let hotkeys = vec![

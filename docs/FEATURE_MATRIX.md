@@ -16,7 +16,7 @@ Legend:
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries only |
-| Early switch before the word ends | ❌ | `Detector` supports it; the daemon always waits for a boundary |
+| Early switch before the word ends | 🟠 | Applied in layout-switch mode when the exact layout source is available; paste mode still waits for a boundary |
 | Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends |
 | Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check |
 | Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |
@@ -24,7 +24,7 @@ Legend:
 | Replace the OS layout shortcut | ❌ | |
 | Rules and exceptions | 🟠 | Engine and rule matching exist; no rule editor |
 | Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss with `retype suggestions`. No dialog. |
-| Per-application layout memory | ❌ | |
+| Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
 | Password/secure-field protection | 🟠 | AT-SPI on Linux, `ES_PASSWORD` on Windows, secure input on macOS |
 | Elevated target handling | 🟠 | Windows detects and warns; does not restart elevated |
@@ -50,7 +50,7 @@ Legend:
 | --- | --- | --- |
 | Clipboard history | 🟠 | Opt-in polling capture in the Wayland daemon; bounded, de-duplicated, memory by default; CLI viewer `retype history` |
 | Diary | 🟠 | Opt-in; records lines on Enter per window; CLI viewer `retype diary` |
-| Diary password / encryption | ❌ | |
+| Diary password / encryption | 🟠 | Argon2 + ChaCha20-Poly1305 when `RETYPE_DIARY_PASSWORD` is set; no settings UI or keyring |
 
 ## UI and system integration
 

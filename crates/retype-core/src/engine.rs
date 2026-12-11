@@ -208,7 +208,7 @@ impl Engine {
         let target_id = target.id.clone();
         let Some(converted) =
             self.pair
-                .convert_from(&token.core, &self.active_layout, ConversionMode::Text)
+                .convert_from(&token.core, &self.active_layout, ConversionMode::Strict)
         else {
             return EngineAction::None;
         };
@@ -400,7 +400,7 @@ impl Engine {
         let target_id = target.id.clone();
         let Some(converted) =
             self.pair
-                .convert_from(&token.core, &self.active_layout, ConversionMode::Text)
+                .convert_from(&token.core, &self.active_layout, ConversionMode::Strict)
         else {
             return EngineAction::None;
         };

@@ -105,7 +105,7 @@ impl TokenBuffer {
         let removed = self.raw.pop().is_some();
         if removed {
             self.chars = self.chars.saturating_sub(1);
-            if self.raw.is_empty() {
+            if self.raw.is_empty() || self.chars < self.max_len {
                 self.overflowed = false;
             }
         }
@@ -281,6 +281,23 @@ mod tests {
         assert!(token.overflowed);
         assert!(!token.is_usable());
         assert_eq!(token.raw.chars().count(), 4);
+    }
+
+    #[test]
+    fn backspace_recovers_after_overflow() {
+        let mut buffer = TokenBuffer::new(4);
+        for c in "abcdef".chars() {
+            assert!(buffer.push(c).is_none());
+        }
+        assert!(buffer.current().is_some_and(|token| token.overflowed));
+
+        for _ in 0..3 {
+            assert!(buffer.backspace());
+        }
+        let token = buffer.current().unwrap();
+        assert_eq!(token.raw, "a");
+        assert!(!token.overflowed);
+        assert!(token.is_usable());
     }
 
     #[test]

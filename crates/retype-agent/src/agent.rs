@@ -186,12 +186,20 @@ impl Agent {
 
     /// Add "do not switch" rules for the given tokens.
     pub fn set_no_switch(&mut self, words: &[String]) {
-        self.engine.set_rules(RuleSet::new(
-            words
-                .iter()
-                .map(|word| Rule::new(word.clone(), MatchMode::Exact, RuleAction::DoNotConvert))
-                .collect(),
-        ));
+        let mut rules = self.engine.rules().clone();
+        for word in words {
+            rules.push(Rule::new(
+                word.clone(),
+                MatchMode::Exact,
+                RuleAction::DoNotConvert,
+            ));
+        }
+        self.engine.set_rules(rules);
+    }
+
+    /// Replace the configured rule set.
+    pub fn set_rules(&mut self, rules: RuleSet) {
+        self.engine.set_rules(rules);
     }
 
     /// Configure tapping a modifier alone to switch the layout.
@@ -780,6 +788,33 @@ mod tests {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_no_switch(&["ghbdtn".to_string()]);
         assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
+    }
+
+    #[test]
+    fn exact_rule_exception_beats_prefix_deny() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_rules(RuleSet::new(vec![
+            Rule::new("вн", MatchMode::Prefix, RuleAction::DoNotConvert),
+            Rule::new("внж", MatchMode::Exact, RuleAction::Convert),
+        ]));
+        assert_eq!(
+            agent.engine.rules().decide("внж"),
+            Some(RuleAction::Convert)
+        );
+        for c in "внж".chars() {
+            assert_eq!(agent.on_key(press(Key::Char(c))), AgentAction::None);
+        }
+        assert_eq!(agent.script, Script::Cyrillic);
+        assert_eq!(
+            agent.on_key(press(Key::Space)),
+            AgentAction::Switch {
+                target_language: "en".into(),
+                typed: "внж ".into(),
+                converted: "dy; ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
     }
 
     #[test]

@@ -29,7 +29,7 @@ use retype_agent::{
 use retype_config::suggestions::Suggestions;
 use retype_config::{Config, SnippetEntry, UiLanguage};
 use retype_core::learning::Suggestion;
-use retype_core::prelude::{Snippet, SnippetSet};
+use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
@@ -308,6 +308,8 @@ CONFIG:
 
     auto-switch = true
     hard-exclusions = false
+    rule = внж => deny, exact, sensitive, priority=10
+    rule = ы => convert, prefix, insensitive
     exclude-exe = keeper
     exclude-title = Банк
     exclude-folder = /opt/games"
@@ -1017,6 +1019,23 @@ fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
 
 /// Apply the settings that shape the shared agent.
 fn configure_agent(agent: &mut Agent, config: &Config) {
+    agent.set_rules(RuleSet::new(
+        config
+            .rules
+            .iter()
+            .map(|rule| {
+                let mut entry = Rule::new(rule.pattern.clone(), rule.mode, rule.action)
+                    .with_priority(rule.priority);
+                if rule.case_sensitive {
+                    entry = entry.case_sensitive();
+                }
+                if !rule.enabled {
+                    entry = entry.disabled();
+                }
+                entry
+            })
+            .collect(),
+    ));
     agent.set_no_switch(&config.no_switch);
     agent.set_learning(config.learn_suggestions, config.learn_threshold);
     agent.set_short_press(

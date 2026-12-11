@@ -12,6 +12,7 @@ mod app {
         Agent, AgentAction, ExclusionSet, ReplacementConfig, ReplacementExecutor,
         ReplacementRequest,
     };
+    use retype_core::{Rule, RuleSet};
     use retype_platform::{
         AppContextProvider, InputEvent, Key, KeyCapture, LayoutController, SecureInputProvider,
     };
@@ -100,6 +101,23 @@ mod app {
             eprintln!("retype: tray unavailable: {error}");
         }
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+        agent.set_rules(RuleSet::new(
+            config
+                .rules
+                .iter()
+                .map(|rule| {
+                    let mut entry = Rule::new(rule.pattern.clone(), rule.mode, rule.action)
+                        .with_priority(rule.priority);
+                    if rule.case_sensitive {
+                        entry = entry.case_sensitive();
+                    }
+                    if !rule.enabled {
+                        entry = entry.disabled();
+                    }
+                    entry
+                })
+                .collect(),
+        ));
         agent.set_no_switch(&config.no_switch);
         agent.set_learning(config.learn_suggestions, config.learn_threshold);
         agent.set_short_press(

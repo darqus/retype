@@ -448,7 +448,12 @@ fn run_x11(args: &[String]) -> Result<(), String> {
             .ok()
             .and_then(|out| out.lines().next().map(str::to_string))
     })?;
-    xdotool(&display, &["windowfocus", &window])?;
+    // The window can be found before it is viewable; focusing it then fails
+    // with BadMatch, so map it and retry for a moment.
+    xdotool(&display, &["windowmap", &window])?;
+    wait_for("focus on the test window", Duration::from_secs(5), || {
+        xdotool(&display, &["windowfocus", &window]).ok()
+    })?;
 
     // In paste mode the text is staged in the clipboard and pasted into the
     // window, the way the Wayland backend inserts replacements. The owner must

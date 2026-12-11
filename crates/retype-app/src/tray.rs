@@ -30,6 +30,7 @@ static TRAY: OnceLock<Handle<RetypeTray>> = OnceLock::new();
 #[derive(Debug)]
 struct RetypeTray {
     auto_switch: Arc<AtomicBool>,
+    sound: Arc<AtomicBool>,
     layout: Arc<Mutex<String>>,
     language: UiLanguage,
 }
@@ -42,6 +43,12 @@ impl RetypeTray {
 
     fn auto_switch(&self) -> bool {
         self.auto_switch.load(Ordering::Relaxed)
+    }
+
+    fn toggle_sound(&self) {
+        let next = !self.sound.load(Ordering::Relaxed);
+        self.sound.store(next, Ordering::Relaxed);
+        crate::sound::set_enabled(next);
     }
 
     fn layout_label(&self) -> String {
@@ -93,7 +100,7 @@ impl ksni::Tray for RetypeTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::{MenuItem, StandardItem};
+        use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
         let layout = self.layout_label();
         let (auto_switch_label, auto_switch_icon) =
             auto_switch_action(self.auto_switch(), self.language);
@@ -110,6 +117,59 @@ impl ksni::Tray for RetypeTray {
                 label: auto_switch_label.into(),
                 icon_name: auto_switch_icon.into(),
                 activate: Box::new(|tray: &mut Self| tray.toggle()),
+                ..Default::default()
+            }
+            .into(),
+            CheckmarkItem {
+                label: i18n::tr(self.language, Msg::Sound).into(),
+                checked: self.sound.load(Ordering::Relaxed),
+                icon_name: "audio-volume-high".into(),
+                activate: Box::new(|tray: &mut Self| tray.toggle_sound()),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            SubMenu {
+                label: i18n::tr(self.language, Msg::Settings).into(),
+                icon_name: "preferences-system".into(),
+                submenu: vec![
+                    CheckmarkItem {
+                        label: i18n::tr(self.language, Msg::AutoSwitch).into(),
+                        checked: self.auto_switch.load(Ordering::Relaxed),
+                        activate: Box::new(|tray: &mut Self| tray.toggle()),
+                        ..Default::default()
+                    }
+                    .into(),
+                    CheckmarkItem {
+                        label: i18n::tr(self.language, Msg::Sound).into(),
+                        checked: self.sound.load(Ordering::Relaxed),
+                        activate: Box::new(|tray: &mut Self| tray.toggle_sound()),
+                        ..Default::default()
+                    }
+                    .into(),
+                    MenuItem::Separator,
+                ],
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: i18n::tr(self.language, Msg::ClipboardHistory).into(),
+                icon_name: "edit-paste".into(),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: i18n::tr(self.language, Msg::Diary).into(),
+                icon_name: "x-office-calendar".into(),
+                enabled: false,
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: i18n::tr(self.language, Msg::About).into(),
+                icon_name: "help-about".into(),
+                enabled: false,
                 ..Default::default()
             }
             .into(),
@@ -132,11 +192,13 @@ impl ksni::Tray for RetypeTray {
 /// without talking to the tray thread directly.
 pub fn spawn(
     auto_switch: Arc<AtomicBool>,
+    sound: Arc<AtomicBool>,
     layout: Arc<Mutex<String>>,
     language: UiLanguage,
 ) -> Result<(), String> {
     let tray = RetypeTray {
         auto_switch,
+        sound,
         layout,
         language,
     };

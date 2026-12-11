@@ -11,6 +11,11 @@ pub enum Msg {
     AutoSwitchPaused,
     PauseAutoSwitch,
     ResumeAutoSwitch,
+    Settings,
+    Sound,
+    ClipboardHistory,
+    Diary,
+    About,
     Quit,
 }
 
@@ -29,6 +34,16 @@ pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
         (Ru, Msg::PauseAutoSwitch) => "Приостановить автопереключение",
         (En, Msg::ResumeAutoSwitch) => "Resume auto-switch",
         (Ru, Msg::ResumeAutoSwitch) => "Возобновить автопереключение",
+        (En, Msg::Settings) => "Settings",
+        (Ru, Msg::Settings) => "Настройки",
+        (En, Msg::Sound) => "Sound",
+        (Ru, Msg::Sound) => "Звук",
+        (En, Msg::ClipboardHistory) => "Clipboard history",
+        (Ru, Msg::ClipboardHistory) => "История буфера",
+        (En, Msg::Diary) => "Diary",
+        (Ru, Msg::Diary) => "Дневник",
+        (En, Msg::About) => "About Retype",
+        (Ru, Msg::About) => "О Retype",
         (En, Msg::Quit) => "Quit Retype",
         (Ru, Msg::Quit) => "Выйти из Retype",
     }
@@ -47,13 +62,18 @@ pub fn auto_switch_state(language: UiLanguage, active: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    const ALL: [Msg; 7] = [
+    const ALL: [Msg; 12] = [
         Msg::Layout,
         Msg::AutoSwitch,
         Msg::AutoSwitchOn,
         Msg::AutoSwitchPaused,
         Msg::PauseAutoSwitch,
         Msg::ResumeAutoSwitch,
+        Msg::Settings,
+        Msg::Sound,
+        Msg::ClipboardHistory,
+        Msg::Diary,
+        Msg::About,
         Msg::Quit,
     ];
 

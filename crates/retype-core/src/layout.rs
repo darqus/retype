@@ -160,7 +160,11 @@ fn convert_with(text: &str, map: &CharMap, mode: ConversionMode) -> String {
             ConversionMode::Text => {
                 if source.is_alphabetic() {
                     let target = map.get(source).unwrap_or(source);
-                    out.push(apply_case(source, target));
+                    if target.is_alphabetic() {
+                        out.push(apply_case(source, target));
+                    } else {
+                        out.push(source);
+                    }
                 } else {
                     out.push(source);
                 }
@@ -306,6 +310,18 @@ mod tests {
                 .unwrap(),
             "Привет, мир!"
         );
+    }
+
+    #[test]
+    fn text_mode_does_not_turn_unmatched_letters_into_punctuation() {
+        let pair = pair();
+        for text in ["э", "ъ", "ё", "ж", "ю"] {
+            assert_eq!(
+                pair.convert_from(text, "ru", ConversionMode::Text).unwrap(),
+                text,
+                "text conversion changed {text:?}"
+            );
+        }
     }
 
     #[test]

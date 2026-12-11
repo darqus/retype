@@ -40,6 +40,26 @@ fn layout_round_trip_for_letters() {
 }
 
 #[test]
+fn layout_round_trip_for_cyrillic() {
+    let pair = default_pair();
+    let alphabet = "абвгдеёжзийклмнопрстуфхцчшщъыьэюяАБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ";
+    let mut state = 84;
+    for _ in 0..2_000 {
+        let original = random_text(&mut state, alphabet, 24);
+        let converted = pair
+            .convert_from(&original, "ru", ConversionMode::Text)
+            .unwrap();
+        let back = pair
+            .convert_from(&converted, "en", ConversionMode::Text)
+            .unwrap();
+        assert_eq!(
+            back, original,
+            "Cyrillic round trip failed for {original:?}"
+        );
+    }
+}
+
+#[test]
 fn buffer_never_exceeds_its_limit() {
     let limit = 8;
     let mut buffer = TokenBuffer::new(limit);
@@ -49,6 +69,35 @@ fn buffer_never_exceeds_its_limit() {
         let c = pick(&mut state, alphabet);
         if let Some(token) = buffer.push(c) {
             assert!(token.raw.chars().count() <= limit, "token {:?}", token.raw);
+        }
+    }
+}
+
+#[test]
+fn buffer_backspace_invariants_hold_for_random_edits() {
+    let limit = 8;
+    let mut buffer = TokenBuffer::new(limit);
+    let mut state = 11;
+    let alphabet = "abcxyz ,.!?-";
+    for _ in 0..30_000 {
+        match next(&mut state) & 3 {
+            0..=2 => {
+                let c = pick(&mut state, alphabet);
+                let _ = buffer.push(c);
+            }
+            _ => {
+                let changed = buffer.backspace();
+                if !changed {
+                    assert!(buffer.is_empty());
+                }
+            }
+        }
+        assert!(buffer.len() <= limit);
+        if let Some(token) = buffer.current() {
+            assert!(token.raw.chars().count() <= limit);
+        }
+        if buffer.is_empty() {
+            assert_eq!(buffer.len(), 0);
         }
     }
 }

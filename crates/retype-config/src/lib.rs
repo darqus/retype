@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use retype_agent::{ExclusionEntry, ExclusionKind};
 
 pub mod suggestions;
-use retype_platform::{InjectionMode, LayoutSwitchShortcut, PasteShortcut};
+use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, PasteShortcut};
 
 /// Runtime configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +48,8 @@ pub struct Config {
     pub learn_threshold: usize,
     /// Tokens that are never switched.
     pub no_switch: Vec<String>,
+    /// Global hotkeys by action id; `None` disables the action.
+    pub hotkeys: Vec<(String, Option<HotkeyChord>)>,
 }
 
 impl Default for Config {
@@ -74,8 +76,23 @@ impl Default for Config {
             learn_suggestions: true,
             learn_threshold: 3,
             no_switch: Vec::new(),
+            hotkeys: default_hotkeys(),
         }
     }
+}
+
+/// The built-in hotkeys. Every action is listed, so `None` means disabled.
+pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
+    [
+        ("toggle-auto-switch", "ctrl-alt-super-k"),
+        ("undo-conversion", "ctrl-alt-super-z"),
+        ("transliterate-selection", "ctrl-alt-super-t"),
+        ("case-selection", "ctrl-alt-super-c"),
+        ("number-selection", "ctrl-alt-super-n"),
+    ]
+    .into_iter()
+    .map(|(action, chord)| (action.to_string(), chord.parse().ok()))
+    .collect()
 }
 
 /// A configuration error. `line` is `None` for I/O errors.
@@ -159,6 +176,25 @@ impl Config {
                     self.no_switch.push(value.to_string());
                 }
             }
+            key if key.starts_with("hotkey-") => {
+                let action = &key["hotkey-".len()..];
+                if action.is_empty() {
+                    return Err(ConfigError::at(line, "empty hotkey action"));
+                }
+                let chord = if value.is_empty() || value.eq_ignore_ascii_case("none") {
+                    None
+                } else {
+                    Some(
+                        value
+                            .parse()
+                            .map_err(|error| ConfigError::at(line, error))?,
+                    )
+                };
+                match self.hotkeys.iter_mut().find(|(id, _)| id == action) {
+                    Some(entry) => entry.1 = chord,
+                    None => self.hotkeys.push((action.to_string(), chord)),
+                }
+            }
             "paste-shortcut" => {
                 self.paste_shortcut = value
                     .parse()
@@ -223,6 +259,13 @@ impl Config {
             "diary-retention-days" => Some(self.diary_retention_days.to_string()),
             "learn-suggestions" => Some(self.learn_suggestions.to_string()),
             "learn-threshold" => Some(self.learn_threshold.to_string()),
+            key if key.starts_with("hotkey-") => self
+                .hotkeys
+                .iter()
+                .find(|(action, _)| action == &key["hotkey-".len()..])
+                .map(|(_, chord)| {
+                    chord.map_or_else(|| "none".to_string(), |chord| chord.to_string())
+                }),
             "paste-shortcut" => Some(self.paste_shortcut.as_str().to_string()),
             "injection" => Some(self.injection.as_str().to_string()),
             "layout-switch" => Some(self.layout_switch.as_str().to_string()),
@@ -259,6 +302,10 @@ impl Config {
         out.push_str(&format!("learn-threshold = {}\n", self.learn_threshold));
         for word in &self.no_switch {
             out.push_str(&format!("no-switch = {word}\n"));
+        }
+        for (action, chord) in &self.hotkeys {
+            let value = chord.map_or_else(|| "none".to_string(), |chord| chord.to_string());
+            out.push_str(&format!("hotkey-{action} = {value}\n"));
         }
         out.push_str(&format!(
             "paste-shortcut = {}\n",

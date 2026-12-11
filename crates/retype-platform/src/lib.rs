@@ -165,6 +165,94 @@ impl std::str::FromStr for InjectionMode {
     }
 }
 
+/// A global hotkey: one printable key plus modifiers.
+///
+/// Written as `ctrl-alt-super-z` (or with `+`). Modifier names are
+/// `ctrl`/`control`, `alt`, `shift`, and `super`/`meta`/`win`/`cmd`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HotkeyChord {
+    pub key: char,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub meta: bool,
+}
+
+impl HotkeyChord {
+    pub const fn new(key: char, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Self {
+        Self {
+            key,
+            ctrl,
+            alt,
+            shift,
+            meta,
+        }
+    }
+
+    /// Whether a key event with these modifiers is this chord.
+    pub fn matches(&self, key: &Key, ctrl: bool, alt: bool, shift: bool, meta: bool) -> bool {
+        self.ctrl == ctrl
+            && self.alt == alt
+            && self.shift == shift
+            && self.meta == meta
+            && matches!(key, Key::Char(c) if c.eq_ignore_ascii_case(&self.key))
+    }
+}
+
+impl fmt::Display for HotkeyChord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (set, name) in [
+            (self.ctrl, "ctrl"),
+            (self.alt, "alt"),
+            (self.shift, "shift"),
+            (self.meta, "super"),
+        ] {
+            if set {
+                write!(f, "{name}-")?;
+            }
+        }
+        write!(f, "{}", self.key)
+    }
+}
+
+impl std::str::FromStr for HotkeyChord {
+    type Err = String;
+
+    fn from_str(value: &str) -> std::result::Result<Self, Self::Err> {
+        let parts: Vec<&str> = value
+            .split(['+', '-'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .collect();
+        let Some((key, modifiers)) = parts.split_last() else {
+            return Err("empty hotkey chord".into());
+        };
+        let mut chord = HotkeyChord::new(' ', false, false, false, false);
+        for modifier in modifiers {
+            match modifier.to_lowercase().as_str() {
+                "ctrl" | "control" => chord.ctrl = true,
+                "alt" | "option" => chord.alt = true,
+                "shift" => chord.shift = true,
+                "super" | "meta" | "win" | "cmd" | "command" => chord.meta = true,
+                other => return Err(format!("unknown hotkey modifier `{other}`")),
+            }
+        }
+        let mut chars = key.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => chord.key = c,
+            _ => {
+                return Err(format!(
+                    "hotkey key `{key}` must be a single character (function keys are not supported yet)"
+                ))
+            }
+        }
+        if !chord.key.is_ascii() {
+            return Err("hotkey key must be ASCII".into());
+        }
+        Ok(chord)
+    }
+}
+
 /// The compositor shortcut used to switch keyboard layouts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayoutSwitchShortcut {
@@ -442,6 +530,29 @@ mod tests {
             name: id.to_uppercase(),
             language: Some(id.into()),
         }
+    }
+
+    #[test]
+    fn parses_hotkey_chords() {
+        let chord: HotkeyChord = "ctrl-alt-super-z".parse().unwrap();
+        assert_eq!(chord, HotkeyChord::new('z', true, true, false, true));
+        assert_eq!(chord.to_string(), "ctrl-alt-super-z");
+        let plus = "Ctrl+Shift+F9".parse::<HotkeyChord>().unwrap_err();
+        assert!(plus.contains("single character"));
+        let chord: HotkeyChord = "ctrl+shift+v".parse().unwrap();
+        assert_eq!(chord, HotkeyChord::new('v', true, false, true, false));
+        assert!("ctrl-nope-z".parse::<HotkeyChord>().is_err());
+        assert!("".parse::<HotkeyChord>().is_err());
+    }
+
+    #[test]
+    fn hotkey_chord_matches_modifiers_and_key() {
+        let chord = HotkeyChord::new('z', true, true, false, true);
+        assert!(chord.matches(&Key::Char('z'), true, true, false, true));
+        assert!(chord.matches(&Key::Char('Z'), true, true, false, true));
+        assert!(!chord.matches(&Key::Char('z'), true, false, false, true));
+        assert!(!chord.matches(&Key::Char('y'), true, true, false, true));
+        assert!(!chord.matches(&Key::Space, true, true, false, true));
     }
 
     #[test]

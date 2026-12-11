@@ -828,14 +828,18 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     platform.set_indicator_enabled(config.indicator);
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
-    for (id, key) in [
-        ("toggle-auto-switch", 'k'),
-        ("undo-conversion", 'z'),
-        ("transliterate-selection", 't'),
-        ("case-selection", 'c'),
-        ("number-selection", 'n'),
-    ] {
-        if let Err(error) = platform.register_hotkey_chord(id, key, true, true, false, true) {
+    for (id, chord) in &config.hotkeys {
+        let Some(chord) = chord else {
+            continue;
+        };
+        if let Err(error) = platform.register_hotkey_chord(
+            id.clone(),
+            chord.key,
+            chord.ctrl,
+            chord.alt,
+            chord.shift,
+            chord.meta,
+        ) {
             eprintln!("retype: hotkey `{id}` is unavailable: {error}");
         }
     }
@@ -1619,17 +1623,14 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
 
         let key = event.key.clone();
         let mut action = AgentAction::None;
-        let chord = if event.ctrl && event.alt && event.meta && !event.shift {
-            match &event.key {
-                Key::Char('k') => Some("toggle-auto-switch"),
-                Key::Char('z') => Some("undo-conversion"),
-                _ => None,
-            }
-        } else {
-            None
-        };
+        let chord = config.hotkeys.iter().find_map(|(id, chord)| {
+            let chord = (*chord)?;
+            chord
+                .matches(&event.key, event.ctrl, event.alt, event.shift, event.meta)
+                .then(|| id.clone())
+        });
         if let Some(id) = chord {
-            action = agent.on_hotkey(id);
+            action = agent.on_hotkey(&id);
             if let Some(suggestion) = agent.take_suggestion() {
                 offer_suggestion(&suggestion);
             }

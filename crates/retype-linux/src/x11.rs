@@ -626,8 +626,11 @@ impl X11Platform {
                 }
             }
             Event::KeyRelease(event) => {
+                // The state can already be missing the modifiers when they are
+                // released first, so match the keycode alone. Otherwise the
+                // chord stays "active" and never fires again.
                 self.active_hotkeys
-                    .remove(&(event.detail, normalize_modifiers(event.state)));
+                    .retain(|(keycode, _)| *keycode != event.detail);
                 None
             }
             Event::Expose(event) if Some(event.window) == indicator_window => {

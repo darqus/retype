@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 47 · ❌ 22.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 48 · ❌ 21.
 
 ## app-integration
 
@@ -64,7 +64,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 47 · ❌ 22.
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
 | Default binding table | 🟠 | Toggle, undo, last-word conversion, and selection conversion |
-| Hotkey customization | ❌ |  |
+| Hotkey customization | 🟠 | `hotkey-<action> = chord` in the config for the main actions, `none` disables; no settings UI, Pause actions are fixed. |
 | Short-press layout switching | ❌ |  |
 | Supplementary directional switching | ❌ |  |
 | Hotkey suppression in sensitive contexts | ✅ |  |

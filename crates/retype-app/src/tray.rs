@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ksni::blocking::{Handle, TrayMethods};
+use retype_config::UiLanguage;
+
+use crate::i18n::{self, Msg};
 
 const ICON_SIZE: i32 = 32;
 const GLYPH_WIDTH: i32 = 5;
@@ -28,6 +31,7 @@ static TRAY: OnceLock<Handle<RetypeTray>> = OnceLock::new();
 struct RetypeTray {
     auto_switch: Arc<AtomicBool>,
     layout: Arc<Mutex<String>>,
+    language: UiLanguage,
 }
 
 impl RetypeTray {
@@ -72,10 +76,14 @@ impl ksni::Tray for RetypeTray {
 
     fn tool_tip(&self) -> ksni::ToolTip {
         let layout = self.layout_label();
-        let auto_switch = if self.auto_switch() { "on" } else { "paused" };
+        let auto_switch = i18n::auto_switch_state(self.language, self.auto_switch());
         ksni::ToolTip {
             title: "Retype".into(),
-            description: format!("Layout: {layout} · Auto-switch: {auto_switch}"),
+            description: format!(
+                "{}: {layout} · {}: {auto_switch}",
+                i18n::tr(self.language, Msg::Layout),
+                i18n::tr(self.language, Msg::AutoSwitch),
+            ),
             ..Default::default()
         }
     }
@@ -87,10 +95,11 @@ impl ksni::Tray for RetypeTray {
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::{MenuItem, StandardItem};
         let layout = self.layout_label();
-        let (auto_switch_label, auto_switch_icon) = auto_switch_action(self.auto_switch());
+        let (auto_switch_label, auto_switch_icon) =
+            auto_switch_action(self.auto_switch(), self.language);
         vec![
             StandardItem {
-                label: format!("Layout: {layout}"),
+                label: format!("{}: {layout}", i18n::tr(self.language, Msg::Layout)),
                 enabled: false,
                 icon_name: "input-keyboard".into(),
                 ..Default::default()
@@ -106,7 +115,7 @@ impl ksni::Tray for RetypeTray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Quit Retype".into(),
+                label: i18n::tr(self.language, Msg::Quit).into(),
                 icon_name: "application-exit".into(),
                 activate: Box::new(|_| std::process::exit(0)),
                 ..Default::default()
@@ -121,10 +130,15 @@ impl ksni::Tray for RetypeTray {
 ///
 /// `layout` is read whenever the tray is updated, so callers can update it
 /// without talking to the tray thread directly.
-pub fn spawn(auto_switch: Arc<AtomicBool>, layout: Arc<Mutex<String>>) -> Result<(), String> {
+pub fn spawn(
+    auto_switch: Arc<AtomicBool>,
+    layout: Arc<Mutex<String>>,
+    language: UiLanguage,
+) -> Result<(), String> {
     let tray = RetypeTray {
         auto_switch,
         layout,
+        language,
     };
     let handle = tray.spawn().map_err(|error| error.to_string())?;
     let _ = TRAY.set(handle);
@@ -139,11 +153,17 @@ pub fn refresh() {
 }
 
 /// Menu action and icon for the current auto-switch state.
-fn auto_switch_action(active: bool) -> (&'static str, &'static str) {
+fn auto_switch_action(active: bool, language: UiLanguage) -> (&'static str, &'static str) {
     if active {
-        ("Pause auto-switch", "media-playback-pause")
+        (
+            i18n::tr(language, Msg::PauseAutoSwitch),
+            "media-playback-pause",
+        )
     } else {
-        ("Resume auto-switch", "media-playback-start")
+        (
+            i18n::tr(language, Msg::ResumeAutoSwitch),
+            "media-playback-start",
+        )
     }
 }
 
@@ -363,12 +383,16 @@ mod tests {
     #[test]
     fn auto_switch_action_reflects_state() {
         assert_eq!(
-            auto_switch_action(true),
+            auto_switch_action(true, UiLanguage::En),
             ("Pause auto-switch", "media-playback-pause")
         );
         assert_eq!(
-            auto_switch_action(false),
+            auto_switch_action(false, UiLanguage::En),
             ("Resume auto-switch", "media-playback-start")
+        );
+        assert_eq!(
+            auto_switch_action(true, UiLanguage::Ru),
+            ("Приостановить автопереключение", "media-playback-pause")
         );
     }
 }

@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 53 · ❌ 16.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 54 · ❌ 15.
 
 ## app-integration
 
@@ -80,7 +80,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 53 · ❌ 16.
 | Application menu | 🟠 |  |
 | Floating indicator | ✅ |  |
 | Indicator appearance | 🟠 | Text/badge; no flags, pinning, or full brightness options. |
-| Indicator accessibility and localization | ❌ |  |
+| Indicator accessibility and localization | 🟠 | `ui-language = en|ru` localizes the tray; the floating indicator is not exposed to assistive technology yet. |
 | Menu reflects real state | ✅ | Auto-switch state and layout label follow XKB state changes. |
 
 ## layout-core

@@ -14,6 +14,35 @@ use retype_agent::{ExclusionEntry, ExclusionKind};
 pub mod suggestions;
 use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier, PasteShortcut};
 
+/// Language of the user interface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UiLanguage {
+    #[default]
+    En,
+    Ru,
+}
+
+impl UiLanguage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            UiLanguage::En => "en",
+            UiLanguage::Ru => "ru",
+        }
+    }
+}
+
+impl std::str::FromStr for UiLanguage {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.trim().to_lowercase().as_str() {
+            "en" | "english" => Ok(UiLanguage::En),
+            "ru" | "russian" => Ok(UiLanguage::Ru),
+            other => Err(format!("unknown UI language `{other}`; expected en or ru")),
+        }
+    }
+}
+
 /// One configured text-expansion snippet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetEntry {
@@ -61,6 +90,8 @@ pub struct Config {
     pub short_press_switch: Option<Modifier>,
     /// Longest tap that still counts as a short press.
     pub short_press_ms: u64,
+    /// Language of the user interface.
+    pub ui_language: UiLanguage,
 }
 
 impl Default for Config {
@@ -90,6 +121,7 @@ impl Default for Config {
             hotkeys: default_hotkeys(),
             short_press_switch: None,
             short_press_ms: 250,
+            ui_language: UiLanguage::En,
         }
     }
 }
@@ -192,6 +224,11 @@ impl Config {
             "short-press-switch" => {
                 self.short_press_switch = parse_modifier(line, value)?;
             }
+            "ui-language" => {
+                self.ui_language = value
+                    .parse()
+                    .map_err(|error| ConfigError::at(line, error))?;
+            }
             "short-press-ms" => {
                 self.short_press_ms = value.parse().map_err(|_| {
                     ConfigError::at(line, format!("expected a number, got `{value}`"))
@@ -288,6 +325,7 @@ impl Config {
                     .map_or_else(|| "none".to_string(), modifier_name),
             ),
             "short-press-ms" => Some(self.short_press_ms.to_string()),
+            "ui-language" => Some(self.ui_language.as_str().to_string()),
             key if key.starts_with("hotkey-") => self
                 .hotkeys
                 .iter()
@@ -342,6 +380,7 @@ impl Config {
                 .map_or_else(|| "none".to_string(), modifier_name)
         ));
         out.push_str(&format!("short-press-ms = {}\n", self.short_press_ms));
+        out.push_str(&format!("ui-language = {}\n", self.ui_language.as_str()));
         out.push_str(&format!(
             "paste-shortcut = {}\n",
             self.paste_shortcut.as_str()

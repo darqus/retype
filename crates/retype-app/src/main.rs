@@ -5,6 +5,7 @@
 
 mod dictionaries;
 mod field_text;
+mod i18n;
 mod input_access;
 mod secure_input;
 mod secure_text;
@@ -903,7 +904,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if config.indicator {
-        if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
+        if let Err(error) = tray::spawn(
+            Arc::clone(&auto_switch_state),
+            Arc::clone(&layout_state),
+            config.ui_language,
+        ) {
             eprintln!("retype: tray unavailable: {error}");
         }
     }
@@ -1612,7 +1617,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     if config.indicator {
-        if let Err(error) = tray::spawn(Arc::clone(&auto_switch_state), Arc::clone(&layout_state)) {
+        if let Err(error) = tray::spawn(
+            Arc::clone(&auto_switch_state),
+            Arc::clone(&layout_state),
+            config.ui_language,
+        ) {
             eprintln!("retype: tray unavailable: {error}");
         }
     }

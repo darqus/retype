@@ -330,6 +330,12 @@ impl LanguageModel {
             score -= 40;
         }
 
+        // No word begins with the same letter twice ("ппочту"): a conversion
+        // that produces one is almost certainly wrong.
+        if len > 1 && chars[0] == chars[1] && chars[0].is_alphabetic() {
+            score -= 50;
+        }
+
         // Penalize implausible vowel/consonant runs.
         let mut run = 0usize;
         let mut previous_vowel: Option<bool> = None;
@@ -442,6 +448,12 @@ ab
 cab
 back
 ";
+
+    #[test]
+    fn a_leading_double_letter_is_penalized() {
+        let ru = russian_model();
+        assert!(ru.score("ппочту") < ru.score("почту"));
+    }
 
     #[test]
     fn parses_sections() {

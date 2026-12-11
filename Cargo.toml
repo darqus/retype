@@ -26,3 +26,21 @@ license = "MIT"
 lto = "thin"
 codegen-units = 1
 panic = "abort"
+
+[workspace.metadata.scripts]
+# Visible in the Cargo Scripts VS Code panel via `cargo run-script <name>`.
+build = "cargo build --workspace"
+check = "cargo check --workspace --all-targets"
+test = "cargo test --workspace"
+fmt = "cargo fmt --all"
+fmt-check = "cargo fmt --all -- --check"
+lint = "cargo clippy --workspace --all-targets"
+lint-strict = "cargo clippy --workspace --all-targets -- -D warnings"
+run = "cargo run -p retype-app"
+run-x11 = "env XDG_SESSION_TYPE=x11 cargo run -p retype-app -- x11"
+settings = "cargo run -p retype-app -- --settings"
+diagnose = "cargo run -p retype-app -- --diagnose"
+ui = "cargo run -p retype-testbed -- ui --daemon target/debug/retype"
+ui-manual = "cargo run -p retype-testbed -- ui --daemon target/debug/retype --manual-only"
+sandbox = "cargo run -p retype-testbed -- sandbox x11 --daemon target/debug/retype 'ghbdtn rfr ltkf& '"
+live-x11 = "cargo test -p retype-testbed --test x11_slow_typing -- --ignored"

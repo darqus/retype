@@ -67,6 +67,21 @@ not available.
 - A crash or failed replacement must leave the original text and layout
   recoverable where the platform provides enough information.
 
+## Developer sandbox
+
+The Linux testbed may run under Bubblewrap. The sandbox closes the host input
+and display boundary for test processes:
+
+- private `/tmp` and `/dev`;
+- private process and mount namespaces;
+- no host Wayland socket;
+- no host X11 display;
+- no host `/dev/input` or `/dev/uinput`.
+
+The test itself uses its own Xvfb server and xterm process. This is a testing
+boundary, not a production privilege model: a test launched outside the
+sandbox can still access host devices according to normal OS permissions.
+
 ## Out of scope
 
 This project does not protect against account compromise, cloud synchronization

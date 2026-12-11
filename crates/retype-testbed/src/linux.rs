@@ -23,9 +23,10 @@ pub fn main() -> ExitCode {
         "vkbd" => dump_vkbd(&rest),
         "pty" => run_pty(&rest),
         "x11" => run_x11(&rest),
+        "sandbox" => run_sandbox(&rest),
         other => {
             eprintln!("retype-testbed: unknown command `{other}`");
-            eprintln!("commands: type, click, vkbd, pty, x11");
+            eprintln!("commands: type, click, vkbd, pty, x11, sandbox");
             return ExitCode::FAILURE;
         }
     };
@@ -366,6 +367,75 @@ impl Drop for Children {
         for path in &self.files {
             let _ = std::fs::remove_file(path);
         }
+    }
+}
+
+fn run_sandbox(args: &[String]) -> Result<(), String> {
+    let subcommand = args.first().map(String::as_str).unwrap_or_default();
+    if subcommand != "x11" {
+        return Err("sandbox currently supports only `sandbox x11 [options] <text>`".into());
+    }
+
+    let bwrap = std::env::var_os("BWRAP")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("bwrap"));
+    if bwrap.as_os_str() == std::ffi::OsStr::new("bwrap")
+        && std::process::Command::new("bwrap")
+            .arg("--version")
+            .output()
+            .is_err()
+    {
+        return Err(
+            "Bubblewrap (`bwrap`) is required; install it and retry `retype-testbed sandbox x11 ...`"
+                .into(),
+        );
+    }
+
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let exe_dir = exe
+        .parent()
+        .ok_or("cannot locate testbed executable directory")?;
+
+    let mut command = Command::new(&bwrap);
+    command
+        .arg("--unshare-all")
+        .arg("--die-with-parent")
+        .arg("--clearenv")
+        .args(["--proc", "/proc"])
+        .args(["--dev", "/dev"])
+        .args(["--tmpfs", "/tmp"]);
+
+    for path in ["/usr", "/bin", "/lib", "/lib64", "/etc/fonts", "/etc/X11"] {
+        if Path::new(path).exists() {
+            command.args(["--ro-bind", path, path]);
+        }
+    }
+
+    command.args([
+        "--ro-bind",
+        exe_dir.to_str().ok_or("invalid executable path")?,
+        exe_dir.to_str().ok_or("invalid executable path")?,
+    ]);
+    command
+        .args(["--setenv", "PATH", "/usr/bin:/bin"])
+        .args(["--setenv", "TERM", "xterm"])
+        .args(["--setenv", "LANG", "C.UTF-8"])
+        .arg(exe);
+
+    for arg in args {
+        command.arg(arg);
+    }
+
+    let status = command
+        .status()
+        .map_err(|error| format!("cannot start Bubblewrap sandbox: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "sandbox exited with status {}",
+            status.code().unwrap_or(-1)
+        ))
     }
 }
 

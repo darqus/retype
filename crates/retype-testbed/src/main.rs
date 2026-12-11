@@ -9,6 +9,8 @@
 //! - `x11 [--paste] [--daemon PATH] [--display :N] <text>` - run the daemon
 //!   against an isolated Xvfb window, or with `--paste` stage the text in the
 //!   clipboard and paste it, and print what the window received
+//! - `sandbox x11 [options] <text>` - run the X11 testbed in a Bubblewrap
+//!   namespace with private `/tmp` and `/dev`
 //!
 //! Escaped bytes understand `\n`, `\r`, `\t`, `\0`, `\\`, and `\xNN`.
 

@@ -21,7 +21,7 @@
 - [x] 3.2 Restore layout after preparation/deletion/type failures.
 - [x] 3.3 Bound queued input and abandon safely on queue overflow.
 - [x] 3.4 Preserve key order for replay after replacement.
-- [ ] 3.5 Add timeout/failure tests for layout, clipboard, Backspace, typing, and caret.
+- [x] 3.5 Add timeout/failure tests for layout, clipboard, Backspace, typing, and caret.
 
 ## 4. Verification
 

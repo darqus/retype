@@ -56,6 +56,7 @@ enum Command {
     History,
     Diary,
     Config,
+    Rules,
     Snippets,
     Suggestions,
     InputAccess,
@@ -120,6 +121,7 @@ fn main() -> ExitCode {
         }
         Command::Diary => text_history::run_diary_command(&cli.positionals),
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
+        Command::Rules => run_rules_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Snippets => run_snippets_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Suggestions => {
             run_suggestions_command(&cli.positionals, cli.config_path.as_deref())
@@ -195,6 +197,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "history" => cli.command = Command::History,
             "diary" => cli.command = Command::Diary,
             "config" => cli.command = Command::Config,
+            "rules" => cli.command = Command::Rules,
             "snippets" => cli.command = Command::Snippets,
             "suggestions" => cli.command = Command::Suggestions,
             "input-access" => cli.command = Command::InputAccess,
@@ -224,6 +227,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::History
                         | Command::Diary
                         | Command::Config
+                        | Command::Rules
                         | Command::Snippets
                         | Command::Suggestions
                         | Command::InputAccess
@@ -281,6 +285,9 @@ USAGE:
     retype config import <path> [--yes]
                                   validate and apply a settings file
     retype config reset [--yes]   restore every setting's default
+    retype rules [list]           configured conversion rules
+    retype rules add <pattern> => <deny|convert>, <exact|prefix|contains>, [sensitive|insensitive], [priority=N]
+    retype rules remove|enable|disable <pattern>
     retype snippets [list]        configured text expansions
     retype snippets add <trigger> => <replacement>
     retype snippets remove <trigger>
@@ -673,6 +680,91 @@ fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
         }
         Some(other) => {
             eprintln!("retype: unknown config command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_rules_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            if config.rules.is_empty() {
+                println!("no rules");
+            }
+            for rule in &config.rules {
+                let mode = match rule.mode {
+                    retype_core::MatchMode::Exact => "exact",
+                    retype_core::MatchMode::Prefix => "prefix",
+                    retype_core::MatchMode::Contains => "contains",
+                };
+                let action = match rule.action {
+                    retype_core::RuleAction::Convert => "convert",
+                    retype_core::RuleAction::DoNotConvert => "deny",
+                };
+                let case = if rule.case_sensitive {
+                    "sensitive"
+                } else {
+                    "insensitive"
+                };
+                println!(
+                    "{} {} => {}, {}, {}, priority={}",
+                    if rule.enabled { "on " } else { "off" },
+                    rule.pattern,
+                    action,
+                    mode,
+                    case,
+                    rule.priority
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Some("add") => {
+            let text = args[1..].join(" ");
+            if text.is_empty() || !text.contains("=>") {
+                eprintln!(
+                    "retype: expected `retype rules add <pattern> => deny|convert, exact|prefix|contains, ...`"
+                );
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = config.set("rule", &text) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            save_config(&config, path)
+        }
+        Some("remove") | Some("enable") | Some("disable") => {
+            let command = args[0].as_str();
+            let Some(pattern) = args.get(1) else {
+                eprintln!("retype: `rules {command}` needs a pattern");
+                return ExitCode::FAILURE;
+            };
+            let Some(index) = config
+                .rules
+                .iter()
+                .position(|rule| rule.pattern.eq_ignore_ascii_case(pattern))
+            else {
+                eprintln!("retype: no rule `{pattern}`");
+                return ExitCode::FAILURE;
+            };
+            match command {
+                "remove" => {
+                    config.rules.remove(index);
+                }
+                "enable" => config.rules[index].enabled = true,
+                "disable" => config.rules[index].enabled = false,
+                _ => unreachable!(),
+            }
+            save_config(&config, path)
+        }
+        Some(other) => {
+            eprintln!("retype: unknown rules command `{other}`");
             ExitCode::FAILURE
         }
     }
@@ -2569,6 +2661,21 @@ impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rules_command_parses_positionals() {
+        let cli = parse_args(vec![
+            "rules".into(),
+            "add".into(),
+            "внж".into(),
+            "=>".into(),
+            "deny".into(),
+            "exact".into(),
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::Rules));
+        assert_eq!(cli.positionals, vec!["add", "внж", "=>", "deny", "exact"]);
+    }
 
     #[test]
     fn deferred_event_queue_is_bounded() {

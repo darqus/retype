@@ -84,6 +84,8 @@ pub struct Agent {
     short_press: Option<Modifier>,
     short_press_window: Duration,
     short_press_start: Option<Instant>,
+    shift_used_for_text: bool,
+    shift_held: bool,
 }
 
 impl Agent {
@@ -104,6 +106,8 @@ impl Agent {
             short_press: None,
             short_press_window: Duration::from_millis(250),
             short_press_start: None,
+            shift_used_for_text: false,
+            shift_held: false,
         }
     }
 
@@ -213,19 +217,33 @@ impl Agent {
         }
         match &event.key {
             Key::ShiftLeft if !event.pressed => {
-                let target = self.engine.pair().b.id.clone();
-                if self.engine.active_layout() != target {
-                    return AgentAction::SwitchLayout {
-                        target_language: target,
-                    };
+                if !self.shift_held {
+                    return AgentAction::None;
+                }
+                let used = std::mem::take(&mut self.shift_used_for_text);
+                self.shift_held = false;
+                if !used {
+                    let target = self.engine.pair().b.id.clone();
+                    if self.engine.active_layout() != target {
+                        return AgentAction::SwitchLayout {
+                            target_language: target,
+                        };
+                    }
                 }
             }
             Key::ShiftRight if !event.pressed => {
-                let target = self.engine.pair().a.id.clone();
-                if self.engine.active_layout() != target {
-                    return AgentAction::SwitchLayout {
-                        target_language: target,
-                    };
+                if !self.shift_held {
+                    return AgentAction::None;
+                }
+                let used = std::mem::take(&mut self.shift_used_for_text);
+                self.shift_held = false;
+                if !used {
+                    let target = self.engine.pair().a.id.clone();
+                    if self.engine.active_layout() != target {
+                        return AgentAction::SwitchLayout {
+                            target_language: target,
+                        };
+                    }
                 }
             }
             _ => {}
@@ -233,8 +251,13 @@ impl Agent {
         if matches!(event.key, Key::ShiftLeft | Key::ShiftRight) {
             if event.pressed {
                 self.short_press_start = None;
+                self.shift_used_for_text = false;
+                self.shift_held = true;
             }
             return AgentAction::None;
+        }
+        if event.pressed && event.shift {
+            self.shift_used_for_text = true;
         }
         if let Key::Modifier(modifier) = &event.key {
             if Some(*modifier) == self.short_press {
@@ -625,6 +648,17 @@ mod tests {
     fn left_shift_selects_the_second_layout() {
         let mut agent = Agent::new(ExclusionSet::default());
         assert_eq!(
+            agent.on_key(KeyEvent {
+                key: Key::ShiftLeft,
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: true,
+                meta: false,
+            }),
+            AgentAction::None
+        );
+        assert_eq!(
             agent.on_key(release(Key::ShiftLeft)),
             AgentAction::SwitchLayout {
                 target_language: "ru".into()
@@ -637,11 +671,51 @@ mod tests {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_active_layout("ru");
         assert_eq!(
+            agent.on_key(KeyEvent {
+                key: Key::ShiftRight,
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: true,
+                meta: false,
+            }),
+            AgentAction::None
+        );
+        assert_eq!(
             agent.on_key(release(Key::ShiftRight)),
             AgentAction::SwitchLayout {
                 target_language: "en".into()
             }
         );
+    }
+
+    #[test]
+    fn shift_used_for_punctuation_does_not_switch_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(
+            agent.on_key(KeyEvent {
+                key: Key::ShiftLeft,
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: true,
+                meta: false,
+            }),
+            AgentAction::None
+        );
+        assert_eq!(
+            agent.on_key(KeyEvent {
+                key: Key::Char('&'),
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: true,
+                meta: false,
+            }),
+            AgentAction::None
+        );
+        assert_eq!(agent.on_key(release(Key::ShiftLeft)), AgentAction::None);
+        assert_eq!(agent.on_key(release(Key::ShiftLeft)), AgentAction::None);
     }
 
     #[test]

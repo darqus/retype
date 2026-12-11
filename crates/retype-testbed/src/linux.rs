@@ -82,6 +82,8 @@ fn type_text(args: &[String]) -> Result<(), String> {
     let wait = args.get(2).map(std::path::Path::new);
 
     let mut keys = AttributeSet::<KeyCode>::new();
+    keys.insert(KeyCode::KEY_LEFTSHIFT);
+    keys.insert(KeyCode::KEY_7);
     for c in "abcdefghijklmnopqrstuvwxyz \n".chars() {
         if let Some(code) = key_code(c) {
             keys.insert(code);
@@ -105,6 +107,30 @@ fn type_text(args: &[String]) -> Result<(), String> {
         }
     }
     for c in text.replace("\\n", "\n").chars() {
+        if c == '&' {
+            keyboard
+                .emit(&[InputEvent::new(
+                    EventType::KEY.0,
+                    KeyCode::KEY_LEFTSHIFT.code(),
+                    1,
+                )])
+                .map_err(|error| error.to_string())?;
+            keyboard
+                .emit(&[InputEvent::new(EventType::KEY.0, KeyCode::KEY_7.code(), 1)])
+                .map_err(|error| error.to_string())?;
+            keyboard
+                .emit(&[InputEvent::new(EventType::KEY.0, KeyCode::KEY_7.code(), 0)])
+                .map_err(|error| error.to_string())?;
+            keyboard
+                .emit(&[InputEvent::new(
+                    EventType::KEY.0,
+                    KeyCode::KEY_LEFTSHIFT.code(),
+                    0,
+                )])
+                .map_err(|error| error.to_string())?;
+            thread::sleep(Duration::from_millis(delay));
+            continue;
+        }
         let Some(code) = key_code(c) else {
             continue;
         };
@@ -457,7 +483,7 @@ fn run_x11(args: &[String]) -> Result<(), String> {
     std::fs::write(
         &config_file,
         format!(
-            "auto-switch = true\nsound = false\ninjection = {}\npaste-shortcut = ctrl-shift-v\n",
+            "auto-switch = true\nsound = false\ninjection = {}\nlayout-switch = super-space\npaste-shortcut = ctrl-shift-v\n",
             if options.early {
                 "layout-switch"
             } else {
@@ -566,16 +592,34 @@ fn run_x11(args: &[String]) -> Result<(), String> {
         // Give the daemon time to connect and select raw key events: keys
         // typed before that are never delivered to it.
         thread::sleep(Duration::from_millis(1500));
-        xdotool(
-            &display,
-            &[
-                "type",
-                "--delay",
-                &options.delay.to_string(),
-                "--",
-                &options.text,
-            ],
-        )?;
+        for c in options.text.chars() {
+            match c {
+                '&' => {
+                    let _ = xdotool(&display, &["key", "--clearmodifiers", "shift+7"])?;
+                }
+                ' ' => {
+                    let _ = xdotool(&display, &["key", "--clearmodifiers", "space"])?;
+                    thread::sleep(Duration::from_millis(
+                        options.delay.saturating_mul(2).max(300),
+                    ));
+                }
+                '\n' => {
+                    let _ = xdotool(&display, &["key", "--clearmodifiers", "Return"])?;
+                }
+                c => {
+                    let _ = xdotool(
+                        &display,
+                        &[
+                            "type",
+                            "--delay",
+                            &options.delay.to_string(),
+                            "--",
+                            &c.to_string(),
+                        ],
+                    )?;
+                }
+            }
+        }
         thread::sleep(Duration::from_millis(1500));
     }
     xdotool(&display, &["key", "Return"])?;

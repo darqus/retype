@@ -13,6 +13,7 @@ pub enum Msg {
     ResumeAutoSwitch,
     Settings,
     Sound,
+    Autocorrect,
     ClipboardHistory,
     Diary,
     About,
@@ -38,6 +39,8 @@ pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
         (Ru, Msg::Settings) => "Настройки",
         (En, Msg::Sound) => "Sound",
         (Ru, Msg::Sound) => "Звук",
+        (En, Msg::Autocorrect) => "Autocorrection",
+        (Ru, Msg::Autocorrect) => "Автозамена",
         (En, Msg::ClipboardHistory) => "Clipboard history",
         (Ru, Msg::ClipboardHistory) => "История буфера",
         (En, Msg::Diary) => "Diary",
@@ -62,7 +65,7 @@ pub fn auto_switch_state(language: UiLanguage, active: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    const ALL: [Msg; 12] = [
+    const ALL: [Msg; 13] = [
         Msg::Layout,
         Msg::AutoSwitch,
         Msg::AutoSwitchOn,
@@ -71,6 +74,7 @@ mod tests {
         Msg::ResumeAutoSwitch,
         Msg::Settings,
         Msg::Sound,
+        Msg::Autocorrect,
         Msg::ClipboardHistory,
         Msg::Diary,
         Msg::About,

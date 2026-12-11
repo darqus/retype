@@ -887,6 +887,26 @@ mod tests {
     }
 
     #[test]
+    fn autocorrects_application_typo() {
+        let mut engine = Engine::new(
+            default_pair(),
+            RuleSet::default(),
+            Detector::default_ru_en(),
+            "ru",
+        );
+        assert_eq!(
+            type_text(&mut engine, "прилдожения "),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "прилдожения ".into(),
+                converted: "приложения ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
     fn autocorrect_can_be_disabled() {
         let detector = Detector::with_extra_words(std::iter::empty(), ["звуки".to_string()]);
         let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");

@@ -170,6 +170,10 @@ impl Agent {
         self.engine.set_autocorrect(enabled);
     }
 
+    pub fn autocorrect(&self) -> bool {
+        self.engine.autocorrect()
+    }
+
     /// Decide before a word ends when its prefix is hopeless. Only safe where
     /// the platform switches the layout immediately.
     pub fn set_early_switch(&mut self, enabled: bool) {

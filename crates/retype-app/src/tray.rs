@@ -31,6 +31,7 @@ static TRAY: OnceLock<Handle<RetypeTray>> = OnceLock::new();
 struct RetypeTray {
     auto_switch: Arc<AtomicBool>,
     sound: Arc<AtomicBool>,
+    autocorrect: Arc<AtomicBool>,
     layout: Arc<Mutex<String>>,
     language: UiLanguage,
 }
@@ -49,6 +50,11 @@ impl RetypeTray {
         let next = !self.sound.load(Ordering::Relaxed);
         self.sound.store(next, Ordering::Relaxed);
         crate::sound::set_enabled(next);
+    }
+
+    fn toggle_autocorrect(&self) {
+        let next = !self.autocorrect.load(Ordering::Relaxed);
+        self.autocorrect.store(next, Ordering::Relaxed);
     }
 
     fn layout_label(&self) -> String {
@@ -147,6 +153,13 @@ impl ksni::Tray for RetypeTray {
                         ..Default::default()
                     }
                     .into(),
+                    CheckmarkItem {
+                        label: i18n::tr(self.language, Msg::Autocorrect).into(),
+                        checked: self.autocorrect.load(Ordering::Relaxed),
+                        activate: Box::new(|tray: &mut Self| tray.toggle_autocorrect()),
+                        ..Default::default()
+                    }
+                    .into(),
                     MenuItem::Separator,
                 ],
                 ..Default::default()
@@ -193,12 +206,14 @@ impl ksni::Tray for RetypeTray {
 pub fn spawn(
     auto_switch: Arc<AtomicBool>,
     sound: Arc<AtomicBool>,
+    autocorrect: Arc<AtomicBool>,
     layout: Arc<Mutex<String>>,
     language: UiLanguage,
 ) -> Result<(), String> {
     let tray = RetypeTray {
         auto_switch,
         sound,
+        autocorrect,
         layout,
         language,
     };

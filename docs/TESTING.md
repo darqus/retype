@@ -115,6 +115,38 @@ indicator), on the development machine:
 The numbers are indicative, not a release gate: the full 24-hour soak and
 burst-input test are still open.
 
+## Wrong-layout phrase
+
+Start with English layout active and run:
+
+```sh
+target/debug/retype-testbed sandbox x11 --daemon target/debug/retype \
+  'ghbdtn rfr ltkf& '
+```
+
+Expected result:
+
+```text
+привет как дела?
+```
+
+The replacement must occur at the first word or near its end, emit the switch
+sound, and continue converting the following words. `&` is handled as an
+immediate terminating punctuation, so layout switching must not be triggered
+by the Shift key used to type it.
+
+Layout switching is configurable:
+
+```ini
+layout-switch = super-space
+# or:
+short-press-switch = capslock
+```
+
+The project does not assume one modifier scheme for all platforms. On macOS,
+Caps Lock can be assigned to layout switching; normal Caps Lock text correction
+remains a separate feature.
+
 ## Isolated Linux sandbox
 
 The testbed can run the complete X11 loop inside a Bubblewrap namespace:

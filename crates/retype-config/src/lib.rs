@@ -484,9 +484,12 @@ fn parse_modifier(line: usize, value: &str) -> Result<Option<Modifier>, ConfigEr
         "alt" | "option" => Ok(Some(Modifier::Alt)),
         "shift" => Ok(Some(Modifier::Shift)),
         "meta" | "super" | "win" => Ok(Some(Modifier::Meta)),
+        "capslock" | "caps-lock" | "caps" => Ok(Some(Modifier::CapsLock)),
         other => Err(ConfigError::at(
             line,
-            format!("unknown modifier `{other}`; expected ctrl, alt, shift, meta, or none"),
+            format!(
+                "unknown modifier `{other}`; expected ctrl, alt, shift, meta, capslock, or none"
+            ),
         )),
     }
 }
@@ -497,6 +500,7 @@ fn modifier_name(modifier: Modifier) -> String {
         Modifier::Alt => "alt",
         Modifier::Shift => "shift",
         Modifier::Meta => "meta",
+        Modifier::CapsLock => "capslock",
     }
     .to_string()
 }

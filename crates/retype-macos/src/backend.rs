@@ -629,6 +629,8 @@ unsafe extern "C" fn tap_callback(
                 Key::ShiftLeft
             } else if keycode == 0x3c {
                 Key::ShiftRight
+            } else if keycode == 0x39 {
+                Key::Modifier(Modifier::CapsLock)
             } else if K_VK_SHIFT.contains(&keycode) {
                 Key::Modifier(Modifier::Shift)
             } else if K_VK_CONTROL.contains(&keycode) {

@@ -900,12 +900,15 @@ mod tests {
             vec![Rule::new("ltkf", MatchMode::Prefix, RuleAction::Convert)],
             "en",
         );
+        for c in "ltkf".chars() {
+            assert_eq!(engine.on_char(c), EngineAction::None);
+        }
         assert_eq!(
-            type_text(&mut engine, "ltkf& "),
+            engine.on_char('&'),
             EngineAction::Switch {
                 target_layout: "ru".into(),
-                typed: "ltkf& ".into(),
-                converted: "дела? ".into(),
+                typed: "ltkf&".into(),
+                converted: "дела?".into(),
                 early: false,
                 cursor_from_end: None,
             }

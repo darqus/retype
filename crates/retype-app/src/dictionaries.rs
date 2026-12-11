@@ -103,17 +103,27 @@ mod tests {
             detector(),
         );
         agent.set_active_layout("en");
-        let mut action = retype_agent::AgentAction::None;
-        for c in "ltkf& ".chars() {
-            action = agent.on_key(retype_platform::KeyEvent {
-                key: retype_platform::Key::Char(c),
-                pressed: true,
-                ctrl: false,
-                alt: false,
-                shift: c == '&',
-                meta: false,
-            });
+        for c in "ltkf".chars() {
+            assert_eq!(
+                agent.on_key(retype_platform::KeyEvent {
+                    key: retype_platform::Key::Char(c),
+                    pressed: true,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                    meta: false,
+                }),
+                retype_agent::AgentAction::None
+            );
         }
+        let action = agent.on_key(retype_platform::KeyEvent {
+            key: retype_platform::Key::Char('&'),
+            pressed: true,
+            ctrl: false,
+            alt: false,
+            shift: true,
+            meta: false,
+        });
         match action {
             retype_agent::AgentAction::Switch {
                 target_language,
@@ -121,7 +131,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!(target_language, "ru");
-                assert_eq!(converted, "дела? ");
+                assert_eq!(converted, "дела?");
             }
             other => panic!("expected switch, got {other:?}"),
         }
@@ -186,7 +196,7 @@ mod tests {
             [
                 ("ghbdtn ".into(), "привет ".into()),
                 ("rfr ".into(), "как ".into()),
-                ("ltkf& ".into(), "дела? ".into()),
+                ("ltkf&".into(), "дела?".into()),
             ]
         );
     }
@@ -221,7 +231,7 @@ mod tests {
             type_text(&mut agent, "ghbdtn, ltkf& "),
             [
                 ("ghbdtn, ".into(), "привет, ".into()),
-                ("ltkf& ".into(), "дела? ".into()),
+                ("ltkf&".into(), "дела?".into()),
             ]
         );
     }

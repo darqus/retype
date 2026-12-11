@@ -25,12 +25,24 @@ can be changed before release.
 
 The current implementation covers the MVP core and the Linux/X11 agent, plus
 compile-checked Windows and macOS backends. It is **not** a full Punto
-Switcher equivalent: manual conversion hotkeys, autocorrect, transliteration,
-number-to-words, clipboard history, the diary, and several UI features are
-specified but not implemented.
+Switcher equivalent. Implemented text tools include manual conversion,
+transliteration, case inversion, number-to-words, snippets, and Caps Lock
+repair. Clipboard history and the diary are opt-in partial implementations;
+several UI features remain incomplete.
 
-See [`docs/FEATURE_MATRIX.md`](../docs/FEATURE_MATRIX.md) for the per-feature
-status.
+Implementation status is defined by the following states:
+
+- **Implemented** means exercised on Linux or covered by shared unit tests.
+- **Compile-checked** means a cross-platform backend builds for its target,
+  but it has not been runtime-verified on that OS.
+- **Partial** means the core or a platform slice exists without complete UI,
+  lifecycle, or verification coverage.
+- **Not implemented** means no working implementation is present.
+
+The canonical summaries are [`docs/SPEC_STATUS.md`](../docs/SPEC_STATUS.md)
+and [`docs/FEATURE_MATRIX.md`](../docs/FEATURE_MATRIX.md). Security assumptions
+are documented in [`docs/THREAT_MODEL.md`](../docs/THREAT_MODEL.md). Spec status
+blocks and task progress notes must not contradict the canonical summaries.
 
 ## Current scope
 
@@ -47,9 +59,9 @@ current implementation scope.
 
 | Platform | Target support |
 | --- | --- |
-| Windows 10/11 (x86_64, aarch64) | Full |
-| macOS 12+ (Apple Silicon, Intel) | Full after Accessibility and Input Monitoring permissions |
-| Linux X11 (x86_64, aarch64) | Full |
+| Windows 10/11 (x86_64, aarch64) | Implemented; cross-compiled, runtime verification pending |
+| macOS 12+ (Apple Silicon, Intel) | Implemented; requires Accessibility and Input Monitoring permissions; runtime verification pending |
+| Linux X11 (x86_64, aarch64) | Runtime-verified reference implementation |
 | Linux Wayland | Limited; depends on compositor and user-granted input access |
 
 "All desktop platforms" is interpreted as the matrix above. Wayland's

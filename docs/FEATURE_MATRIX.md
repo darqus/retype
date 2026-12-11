@@ -1,5 +1,7 @@
 # Feature matrix: Punto Switcher → Retype
 
+Status snapshot: 2026-12-11.
+
 Status of every documented Punto behavior against this repository. The
 long-form behavior is in `openspec/changes/add-retype-desktop-switcher/`; the
 active MVP is `openspec/changes/add-retype-mvp/`.
@@ -62,7 +64,7 @@ Legend:
 | Floating indicator | ✅ | X11 only |
 | Flag-style indicator | ❌ | Text/badge label |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
-| Configurable global hotkeys | 🟠 | Fixed defaults; no UI |
+| Configurable global hotkeys | 🟠 | Shared config supports custom chords and disabling actions; no settings UI |
 | Settings UI | 🟠 | CLI/config file and tray toggles; no window |
 | Sound on switch | ✅ | Linux; `sound = true` |
 | Per-event sounds | ❌ | |
@@ -84,12 +86,13 @@ Legend:
 
 ## What is still required for a full Punto equivalent
 
-1. Last-word conversion and selection handling on Wayland, Windows, and macOS
+1. Selection conversion runtime verification on Wayland, Windows, and macOS
    (Linux/X11 has `Shift+Break`).
-2. Autocorrect snippets and typo correction.
-3. Expose transliteration, case inversion, and number-to-words on every shell
-   and as hotkeys.
-4. Clipboard history and the diary.
-5. Rules/learning UI and per-app layout memory.
+2. Complete settings/UI management for snippets, rules, clipboard history,
+   and the diary.
+3. Expose transliteration, case inversion, and number-to-words as complete
+   shell/UI actions and hotkeys.
+4. Add clipboard persistence encryption and remaining history/diary safeguards.
+5. Complete rules/learning UI.
 6. Multi-language detection beyond the RU/EN pair.
 7. Runtime verification on Windows and macOS.

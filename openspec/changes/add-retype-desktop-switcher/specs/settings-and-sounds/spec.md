@@ -4,7 +4,9 @@ Define how Retype stores and validates user settings, where data lives on each
 platform, how settings are imported and migrated, and how sound feedback is
 configured and played.
 
-> **Status:** Partial. Versioned config file, atomic save, autostart, and a switch sound exist. A settings window and per-event sound configuration are not.
+> **Status:** Partial. Shared config loading, validation, atomic save, autostart,
+> and a single switch sound exist. Schema migration, settings window, export/
+> import, corrupt-file recovery UI, and per-event sound configuration remain incomplete.
 
 ## ADDED Requirements
 

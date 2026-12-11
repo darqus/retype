@@ -1,0 +1,75 @@
+# Retype threat model
+
+This document describes the threats Retype is designed to reduce and the threats
+that remain outside its trust boundary. It is a product-level security
+description, not a security guarantee.
+
+## Assets
+
+- Typed text visible to or buffered by the application
+- Clipboard history and diary content
+- Configuration, rules, exclusions, and local history files
+- Keyboard and layout state
+- OS permissions for global capture and injection
+
+## Protected threats
+
+Retype is designed to reduce the following risks:
+
+- Accidental logging of typed text. Diagnostics normally record event categories
+  and timings, not text. Text logging requires the explicit
+  `RETYPE_DEBUG_TEXT` switch.
+- Sensitive-input capture. Password fields and OS-reported secure input should
+  suspend buffering and replacement.
+- World-readable local data. User configuration and sensitive diary files are
+  intended to use user-only file permissions.
+- Unencrypted diary disclosure when a password is configured. Diary writes use
+  Argon2id plus ChaCha20-Poly1305 and an authenticated nonce.
+- Clipboard privacy by default. Clipboard history is memory-only unless the
+  user explicitly enables persistence.
+- Unrequested network activity. Retype does not enable telemetry or network
+  features in the default configuration.
+
+## Unprotected threats
+
+Retype does not protect against:
+
+- Malware running with the same user privileges or kernel access
+- A compromised operating system, desktop session, or input stack
+- Kernel-level keylogging or device capture before application-level filtering
+- Screen capture, remote desktop, or visual observation of the active window
+- An attacker who knows or obtains the diary password
+- Physical access to an unlocked and running session
+- Clipboard managers or other applications that independently copy or read
+  clipboard content
+- Malicious applications that run elevated beyond Retype's permitted integrity
+
+## Permission boundary
+
+Global keyboard capture is security-sensitive. Retype must describe the
+permissions it requests and must fail explicitly when capture or injection is
+not available.
+
+- Linux X11 provides the most complete reference implementation, but X11 itself
+  does not provide a universal secure-input signal.
+- Linux Wayland does not provide unrestricted capture or injection. The
+  privileged evdev/uinput mode is opt-in and requires explicit device access.
+- macOS requires Accessibility and Input Monitoring permissions.
+- Windows requires appropriate process integrity and may not control elevated
+  targets unless Retype itself is elevated.
+
+## Trust and key handling
+
+- Diary passwords are not stored in the application configuration.
+- Persisted clipboard history is not encrypted in the current implementation.
+- Configuration may contain user rules and exclusions but must not contain typed
+  text or secrets.
+- A crash or failed replacement must leave the original text and layout
+  recoverable where the platform provides enough information.
+
+## Out of scope
+
+This project does not protect against account compromise, cloud synchronization
+by a third party, or malicious operating-system updates. Update authentication
+and signed installers are separate release requirements and are not implemented
+until the packaging and updater specifications are complete.

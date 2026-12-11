@@ -1,11 +1,15 @@
 # Requirement status
 
+Status snapshot: 2026-12-11.
+
 Line-by-line status for every requirement in
 `openspec/changes/add-retype-desktop-switcher/specs/`.
 
-Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
+Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform build
+verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
+implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 54 · ❌ 15.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 55 · ❌ 14.
 
 ## app-integration
 
@@ -66,7 +70,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 54 · ❌ 15.
 | Default binding table | 🟠 | Toggle, undo, last-word conversion, and selection conversion |
 | Hotkey customization | 🟠 | `hotkey-<action> = chord` in the config for the main actions, `none` disables; no settings UI, Pause actions are fixed. |
 | Short-press layout switching | 🟠 | `short-press-switch` + `short-press-ms`; tested on X11, not the Caps Lock exception. |
-| Supplementary directional switching | ❌ |  |
+| Supplementary directional switching | 🟠 | Left/right Shift switching exists in the shared agent; Caps Lock and complete platform verification remain open. |
 | Hotkey suppression in sensitive contexts | ✅ |  |
 | Independence from automatic switching | 🟠 | Toggle/undo work; character conversion is reset while auto-switch is off. |
 | Hotkey feedback | 🟠 |  |

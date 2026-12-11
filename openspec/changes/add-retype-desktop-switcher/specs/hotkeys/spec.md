@@ -3,7 +3,10 @@
 Define the global hotkey system: default actions, customization, conflict
 handling, short-press layout switching, and suppression in sensitive contexts.
 
-> **Status:** Partial. Toggle and undo defaults are registered on Linux and Windows, and macOS uses the event tap. Customizable bindings, short-press layout switching, and directional Shift switching are not.
+> **Status:** Partial. Toggle, undo, manual conversion, configurable chords,
+> short-press switching, and left/right Shift directional switching have
+> shared or Linux implementations. Settings UI and complete cross-platform
+> runtime verification are not complete.
 
 ## ADDED Requirements
 

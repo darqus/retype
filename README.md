@@ -4,8 +4,8 @@ A fast, privacy-first keyboard layout switcher for Windows, macOS, and Linux,
 inspired by Punto Switcher. It notices that a word was typed in the wrong
 layout and fixes it.
 
-**Status:** the shared core is complete and all three platform backends
-type-check for their targets.
+**Status:** the shared MVP core is complete and all three platform backends
+type-check for their targets. Linux/X11 is the only runtime-verified backend.
 
 - **Linux/X11:** working daemon (capture → detect → safe replacement →
   injected-event suppression), exclusions, hotkeys, tray, floating indicator,
@@ -17,9 +17,9 @@ type-check for their targets.
   foreground context, secure-input detection, and a shared-Agent shell.
   Checked with `aarch64-apple-darwin`.
 
-Windows and macOS runtime behavior has not been tested yet. Remaining work:
-platform UI (tray/menu bar), permission guidance, hotkeys and settings on
-Windows/macOS, and runtime test matrices.
+Windows and macOS runtime behavior has not been tested yet. Remaining work
+includes real-machine runtime matrices, 24-hour and burst testing, signed
+packages, complete settings UI, and platform-specific hardening.
 
 ## Build and test
 
@@ -46,6 +46,7 @@ comparing.
 | [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) | Punto Switcher features vs. current implementation |
 | [`docs/SPEC_STATUS.md`](docs/SPEC_STATUS.md) | Line-by-line status of all 120 requirements |
 | [`docs/TESTING.md`](docs/TESTING.md) | Automated and manual test matrix for Windows/macOS |
+| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Protected and unprotected security assumptions |
 | [`docs/PACKAGING.md`](docs/PACKAGING.md) | Package and install on Linux, Windows, and macOS |
 | [`openspec/changes/add-retype-desktop-switcher/`](openspec/changes/add-retype-desktop-switcher/) | Detailed backlog reference (not active scope) |
 

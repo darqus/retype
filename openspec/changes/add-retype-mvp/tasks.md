@@ -182,8 +182,8 @@
 
 - **M0:** complete.
 - **M1:** complete (Linux/X11 reference implementation).
-- **M2:** complete as specified; runtime testing on Windows remains.
-- **M3:** complete as specified; runtime testing on macOS remains.
+- **M2:** implementation complete and cross-compiled; runtime testing on Windows remains.
+- **M3:** implementation complete and cross-compiled; runtime testing on macOS remains.
 - **M4:** packaging, CI, and core benchmarks are in place. Cross-platform
   runtime tests and the 24-hour soak require real Windows/macOS hardware.
 

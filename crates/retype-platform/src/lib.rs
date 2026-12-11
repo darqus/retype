@@ -232,6 +232,14 @@ pub trait TextInjector {
 
     fn type_text(&mut self, text: &str) -> Result<()>;
     fn send_backspaces(&mut self, count: usize) -> Result<()>;
+
+    /// Move the caret left by `count` positions, if the backend can.
+    ///
+    /// Used after a snippet expansion with a cursor marker. Backends that
+    /// cannot move the caret keep the default; the text is inserted anyway.
+    fn move_caret_left(&mut self, _count: usize) -> Result<()> {
+        Err(PlatformError::unsupported("moving the caret"))
+    }
 }
 
 /// Read and write the system clipboard.

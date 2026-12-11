@@ -15,6 +15,8 @@ pub struct ReplacementRequest {
     pub typed: String,
     /// Text that should replace it.
     pub converted: String,
+    /// Where to leave the caret inside `converted`, counted from its end.
+    pub cursor_from_end: Option<usize>,
 }
 
 /// Why a replacement was not attempted.
@@ -117,6 +119,14 @@ impl<'a> ReplacementExecutor<'a> {
             };
         }
 
+        if let Some(count) = request.cursor_from_end {
+            // The text is already in place; a caret failure is not worth a
+            // rollback.
+            if count > 0 {
+                let _ = self.target.move_caret_left(count);
+            }
+        }
+
         ReplacementOutcome::Replaced
     }
 }
@@ -142,6 +152,7 @@ mod tests {
             target_layout: target.into(),
             typed: typed.into(),
             converted: converted.into(),
+            cursor_from_end: None,
         }
     }
 
@@ -149,6 +160,7 @@ mod tests {
     struct TestInjector {
         text: String,
         backspaces: usize,
+        caret: usize,
         fail_backspaces: bool,
         fail_prepare: bool,
         fail_type_calls: usize,
@@ -177,6 +189,11 @@ mod tests {
                 return Err(PlatformError::new("no backspace"));
             }
             self.backspaces += count;
+            Ok(())
+        }
+
+        fn move_caret_left(&mut self, count: usize) -> Result<()> {
+            self.caret += count;
             Ok(())
         }
     }
@@ -225,6 +242,10 @@ mod tests {
         fn send_backspaces(&mut self, count: usize) -> Result<()> {
             self.injector.send_backspaces(count)
         }
+
+        fn move_caret_left(&mut self, count: usize) -> Result<()> {
+            self.injector.move_caret_left(count)
+        }
     }
 
     impl SecureInputProvider for TestTarget {
@@ -246,6 +267,28 @@ mod tests {
         assert_eq!(target.injector.backspaces, 6);
         assert_eq!(target.injector.text, "привет");
         assert_eq!(target.layout.active, "ru");
+    }
+
+    #[test]
+    fn moves_the_caret_after_expanding() {
+        let mut target = TestTarget::new();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        let mut request = request("en", "подп", "С уважением, Отдел продаж");
+        request.cursor_from_end = Some("Отдел продаж".chars().count());
+        assert_eq!(executor.execute(&request), ReplacementOutcome::Replaced);
+        assert_eq!(target.injector.text, "С уважением, Отдел продаж");
+        assert_eq!(target.injector.caret, "Отдел продаж".chars().count());
+    }
+
+    #[test]
+    fn a_failed_caret_move_keeps_the_inserted_text() {
+        let mut target = TestTarget::new();
+        target.injector.caret = 0;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        let mut request = request("en", "a", "ab");
+        request.cursor_from_end = Some(0);
+        assert_eq!(executor.execute(&request), ReplacementOutcome::Replaced);
+        assert_eq!(target.injector.caret, 0);
     }
 
     #[test]

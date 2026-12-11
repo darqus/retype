@@ -29,11 +29,18 @@ impl Snippet {
     }
 }
 
+/// Marks where the caret goes inside an expanded snippet.
+///
+/// Only the first marker is special; it is removed from the typed text.
+pub const CURSOR_MARKER: char = '|';
+
 /// The result of a successful match.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expansion {
     pub trigger: String,
     pub replacement: String,
+    /// Characters between the caret and the end of `replacement`.
+    pub cursor_from_end: Option<usize>,
 }
 
 /// A collection of snippets.
@@ -77,11 +84,26 @@ impl SnippetSet {
                     token.to_lowercase() == snippet.trigger.to_lowercase()
                 }
             })
-            .map(|snippet| Expansion {
-                trigger: snippet.trigger.clone(),
-                replacement: apply_case(case_source, &snippet.replacement),
+            .map(|snippet| {
+                let (replacement, cursor_from_end) =
+                    split_cursor(&apply_case(case_source, &snippet.replacement));
+                Expansion {
+                    trigger: snippet.trigger.clone(),
+                    replacement,
+                    cursor_from_end,
+                }
             })
     }
+}
+
+/// Remove the first cursor marker and count what follows it.
+fn split_cursor(text: &str) -> (String, Option<usize>) {
+    let Some(index) = text.find(CURSOR_MARKER) else {
+        return (text.to_string(), None);
+    };
+    let before = &text[..index];
+    let after = &text[index + CURSOR_MARKER.len_utf8()..];
+    (format!("{before}{after}"), Some(after.chars().count()))
 }
 
 fn apply_case(typed: &str, replacement: &str) -> String {
@@ -94,10 +116,18 @@ fn apply_case(typed: &str, replacement: &str) -> String {
         return replacement.to_uppercase();
     }
     if typed.chars().next().is_some_and(|c| c.is_uppercase()) {
-        let mut chars = replacement.chars();
-        if let Some(first) = chars.next() {
-            return first.to_uppercase().collect::<String>() + chars.as_str();
+        // Capitalize the first letter, not a leading marker or punctuation.
+        let mut out = String::with_capacity(replacement.len());
+        let mut done = false;
+        for c in replacement.chars() {
+            if !done && c.is_alphabetic() {
+                out.extend(c.to_uppercase());
+                done = true;
+            } else {
+                out.push(c);
+            }
         }
+        return out;
     }
     replacement.to_string()
 }
@@ -146,6 +176,39 @@ mod tests {
         assert_eq!(expansion.replacement, "здравствуйте");
         let expansion = set.expand_as("привет", "Ghbdtn").unwrap();
         assert_eq!(expansion.replacement, "Здравствуйте");
+    }
+
+    #[test]
+    fn cursor_marker_is_removed_and_counted() {
+        let set = SnippetSet::new(vec![Snippet::new("подп", "С уважением, |Отдел продаж")]);
+        let expansion = set.expand("подп").unwrap();
+        assert_eq!(expansion.replacement, "С уважением, Отдел продаж");
+        assert_eq!(
+            expansion.cursor_from_end,
+            Some("Отдел продаж".chars().count())
+        );
+    }
+
+    #[test]
+    fn only_the_first_marker_is_special() {
+        let set = SnippetSet::new(vec![Snippet::new("x", "a|b|c")]);
+        let expansion = set.expand("x").unwrap();
+        assert_eq!(expansion.replacement, "ab|c");
+        assert_eq!(expansion.cursor_from_end, Some(3));
+    }
+
+    #[test]
+    fn no_marker_leaves_the_cursor_alone() {
+        let set = SnippetSet::new(vec![Snippet::new("x", "plain")]);
+        assert_eq!(set.expand("x").unwrap().cursor_from_end, None);
+    }
+
+    #[test]
+    fn a_marker_at_the_start_still_gets_the_leading_capital() {
+        let set = SnippetSet::new(vec![Snippet::new("xy", "|hello")]);
+        let expansion = set.expand("Xy").unwrap();
+        assert_eq!(expansion.replacement, "Hello");
+        assert_eq!(expansion.cursor_from_end, Some(5));
     }
 
     #[test]

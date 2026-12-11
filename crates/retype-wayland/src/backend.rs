@@ -175,6 +175,7 @@ impl WaylandInput {
             KEY_INSERT,
             KEY_SPACE,
             KEY_K,
+            KEY_LEFT,
             KEY_RIGHT,
         ]);
         let virtual_keyboard = create_virtual_keyboard(&virtual_keys)?;
@@ -889,6 +890,13 @@ impl TextInjector for WaylandInput {
         }
         self.ungrab();
         result
+    }
+
+    fn move_caret_left(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            self.tap(KeyCode::KEY_LEFT)?;
+        }
+        Ok(())
     }
 }
 

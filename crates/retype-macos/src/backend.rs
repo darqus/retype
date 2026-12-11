@@ -293,6 +293,14 @@ impl TextInjector for MacosPlatform {
         }
         Ok(())
     }
+
+    fn move_caret_left(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            post_key(K_VK_LEFT, true)?;
+            post_key(K_VK_LEFT, false)?;
+        }
+        Ok(())
+    }
 }
 
 impl SecureInputProvider for MacosPlatform {

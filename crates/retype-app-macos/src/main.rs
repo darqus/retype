@@ -108,10 +108,17 @@ mod app {
                         target_language,
                         typed,
                         converted,
+                        cursor_from_end,
                         ..
                     } = agent.on_hotkey(&id)
                     {
-                        apply(&mut platform, &target_language, &typed, &converted)?;
+                        apply(
+                            &mut platform,
+                            &target_language,
+                            &typed,
+                            &converted,
+                            cursor_from_end,
+                        )?;
                     }
                     continue;
                 }
@@ -138,10 +145,17 @@ mod app {
                 target_language,
                 typed,
                 converted,
+                cursor_from_end,
                 ..
             } = agent.on_key(event)
             {
-                apply(&mut platform, &target_language, &typed, &converted)?;
+                apply(
+                    &mut platform,
+                    &target_language,
+                    &typed,
+                    &converted,
+                    cursor_from_end,
+                )?;
             }
         }
     }
@@ -151,6 +165,7 @@ mod app {
         target_language: &str,
         typed: &str,
         converted: &str,
+        cursor_from_end: Option<usize>,
     ) -> Result<(), Box<dyn Error>> {
         let target_layout = platform
             .layouts()?
@@ -164,6 +179,7 @@ mod app {
             target_layout,
             typed: typed.to_string(),
             converted: converted.to_string(),
+            cursor_from_end,
         };
         let mut executor = ReplacementExecutor::new(platform, ReplacementConfig::default());
         let _ = executor.execute(&request);

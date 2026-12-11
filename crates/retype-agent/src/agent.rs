@@ -52,6 +52,8 @@ pub enum AgentAction {
         converted: String,
         /// Decided before the word ended; the switch must happen right away.
         early: bool,
+        /// Where to leave the caret inside `converted`, counted from its end.
+        cursor_from_end: Option<usize>,
     },
 }
 
@@ -232,11 +234,13 @@ impl Agent {
                 typed,
                 converted,
                 early,
+                cursor_from_end,
             } => AgentAction::Switch {
                 target_language: target_layout,
                 typed,
                 converted,
                 early,
+                cursor_from_end,
             },
         }
     }
@@ -289,11 +293,13 @@ fn agent_action(action: EngineAction) -> AgentAction {
             typed,
             converted,
             early,
+            cursor_from_end,
         } => AgentAction::Switch {
             target_language: target_layout,
             typed,
             converted,
             early,
+            cursor_from_end,
         },
     }
 }
@@ -343,6 +349,7 @@ mod tests {
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
         assert_eq!(agent.active_layout(), "ru");
@@ -359,6 +366,7 @@ mod tests {
                 typed: "ghbdtn& ".into(),
                 converted: "привет? ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -374,6 +382,7 @@ mod tests {
                 typed: "руддщ& ".into(),
                 converted: "hello& ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -407,6 +416,7 @@ mod tests {
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -461,6 +471,7 @@ mod tests {
                 typed: "привет ".into(),
                 converted: "ghbdtn ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -477,6 +488,7 @@ mod tests {
                 typed: "ltkf".into(),
                 converted: "дела".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -505,6 +517,7 @@ mod tests {
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }

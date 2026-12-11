@@ -22,6 +22,8 @@ pub enum EngineAction {
         /// Decided before the word ended: the rest of the word will be typed
         /// in the target layout, so the switch has to happen right away.
         early: bool,
+        /// Where to leave the caret inside `converted`, counted from its end.
+        cursor_from_end: Option<usize>,
     },
 }
 
@@ -221,6 +223,7 @@ impl Engine {
             typed: last.converted,
             converted: last.typed,
             early: false,
+            cursor_from_end: None,
         }
     }
 
@@ -257,11 +260,18 @@ impl Engine {
                 &active_id,
             );
             let target = self.active_layout.clone();
-            return self.commit(
-                target,
-                format!("{}{suffix}", token.raw),
-                format!("{replacement_raw}{suffix}"),
-                false,
+            // The terminator follows the marker, so the caret stays after it.
+            let cursor_from_end = expansion
+                .cursor_from_end
+                .map(|n| n + suffix.chars().count());
+            return with_cursor(
+                self.commit(
+                    target,
+                    format!("{}{suffix}", token.raw),
+                    format!("{replacement_raw}{suffix}"),
+                    false,
+                ),
+                cursor_from_end,
             );
         }
 
@@ -446,6 +456,7 @@ impl Engine {
             typed: typed.clone(),
             converted: converted.clone(),
             early,
+            cursor_from_end: None,
         };
         self.last_switch = Some(LastSwitch {
             from_layout: self.active_layout.clone(),
@@ -455,6 +466,26 @@ impl Engine {
         self.active_layout = target_layout;
         self.buffer.reset();
         action
+    }
+}
+
+/// Attach a caret position to a switch, if the source had one.
+fn with_cursor(action: EngineAction, cursor_from_end: Option<usize>) -> EngineAction {
+    match action {
+        EngineAction::Switch {
+            target_layout,
+            typed,
+            converted,
+            early,
+            ..
+        } => EngineAction::Switch {
+            target_layout,
+            typed,
+            converted,
+            early,
+            cursor_from_end,
+        },
+        other => other,
     }
 }
 
@@ -532,6 +563,7 @@ mod tests {
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
         assert_eq!(engine.active_layout(), "ru");
@@ -548,6 +580,7 @@ mod tests {
                 typed: "ltkf".into(),
                 converted: "дела".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
         assert_eq!(engine.active_layout(), "ru");
@@ -565,6 +598,7 @@ mod tests {
                 typed: "привет".into(),
                 converted: "ghbdtn".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -589,6 +623,7 @@ mod tests {
                 typed: "дела".into(),
                 converted: "ltkf".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -607,6 +642,7 @@ mod tests {
                 typed: "ghbdtn ".into(),
                 converted: "здравствуйте ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -622,6 +658,7 @@ mod tests {
                 typed: "ПРивет ".into(),
                 converted: "Привет ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -637,6 +674,7 @@ mod tests {
                 typed: "пРИВЕТ ".into(),
                 converted: "Привет ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -685,6 +723,7 @@ mod tests {
                 typed: "привет ".into(),
                 converted: "ghbdtn ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
         assert_eq!(engine.active_layout(), "en");
@@ -730,6 +769,7 @@ mod tests {
                 typed: "внж ".into(),
                 converted: "dy; ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -781,6 +821,7 @@ mod tests {
                 typed: "ghbdtn, ".into(),
                 converted: "привет, ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -796,8 +837,28 @@ mod tests {
                 typed: "дд ".into(),
                 converted: "добрый день ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
+    }
+
+    #[test]
+    fn snippet_expansion_carries_the_cursor() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new(
+            "подп",
+            "С уважением, |Отдел продаж",
+        )]));
+        let EngineAction::Switch {
+            converted,
+            cursor_from_end,
+            ..
+        } = type_text(&mut engine, "подп ")
+        else {
+            panic!("expected a switch");
+        };
+        assert_eq!(converted, "С уважением, Отдел продаж ");
+        assert_eq!(cursor_from_end, Some("Отдел продаж ".chars().count()));
     }
 
     #[test]
@@ -811,6 +872,7 @@ mod tests {
                 typed: "звукт ".into(),
                 converted: "звуки ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }
@@ -836,6 +898,7 @@ mod tests {
                 typed: "ltkf& ".into(),
                 converted: "дела? ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
 
@@ -850,6 +913,7 @@ mod tests {
                 typed: "ghbdtn, ".into(),
                 converted: "привет, ".into(),
                 early: false,
+                cursor_from_end: None,
             }
         );
     }

@@ -91,6 +91,7 @@ struct X11Keymap {
     special: HashMap<Keycode, Key>,
     shift: Keycode,
     backspace: Keycode,
+    left_arrow: Keycode,
 }
 
 impl X11Keymap {
@@ -171,6 +172,8 @@ impl X11Keymap {
             .ok_or_else(|| PlatformError::new("X11: Shift key not found"))?;
         let backspace =
             find(XK_BACKSPACE).ok_or_else(|| PlatformError::new("X11: Backspace key not found"))?;
+        let left_arrow =
+            find(XK_LEFT).ok_or_else(|| PlatformError::new("X11: Left key not found"))?;
 
         Ok(Self {
             slot_keycodes,
@@ -180,6 +183,7 @@ impl X11Keymap {
             special,
             shift,
             backspace,
+            left_arrow,
         })
     }
 
@@ -996,6 +1000,13 @@ impl TextInjector for X11Platform {
         // window in which the next user key can arrive and be deleted.
         for _ in 0..count {
             self.send_key(self.keymap.backspace, false)?;
+        }
+        Ok(())
+    }
+
+    fn move_caret_left(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            self.send_key(self.keymap.left_arrow, false)?;
         }
         Ok(())
     }

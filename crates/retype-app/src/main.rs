@@ -825,6 +825,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     target_language,
                     typed,
                     converted,
+                    cursor_from_end,
                     ..
                 } = agent.on_hotkey(&id)
                 {
@@ -835,9 +836,12 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         &mut guard,
                         &secure,
                         &capture_pause,
-                        target_language,
-                        typed,
-                        converted,
+                        PendingSwitch {
+                            target_language,
+                            typed,
+                            converted,
+                            cursor_from_end,
+                        },
                     );
                 }
                 auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
@@ -953,16 +957,22 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             target_language,
             typed,
             converted,
+            cursor_from_end,
             ..
         } = action
         {
             let at_boundary = match deferred.as_mut() {
                 Some(pending) => {
-                    pending.apply(&target_language, &typed, &converted);
+                    pending.apply(&target_language, &typed, &converted, cursor_from_end);
                     pending.tail.is_empty()
                 }
                 None => {
-                    deferred = Some(Deferred::new(target_language, &typed, &converted));
+                    deferred = Some(Deferred::new(
+                        target_language,
+                        &typed,
+                        &converted,
+                        cursor_from_end,
+                    ));
                     true
                 }
             };
@@ -1105,9 +1115,12 @@ fn flush_x11_deferred(
         guard,
         secure,
         capture_pause,
-        pending.target_language,
-        pending.raw,
-        pending.converted,
+        PendingSwitch {
+            target_language: pending.target_language,
+            typed: pending.raw,
+            converted: pending.converted,
+            cursor_from_end: pending.cursor_from_end,
+        },
     );
 }
 
@@ -1543,6 +1556,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             typed,
             converted,
             early,
+            cursor_from_end,
         } = action
         {
             // An early decision must switch the layout before the next key:
@@ -1560,6 +1574,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                         target_language,
                         typed,
                         converted,
+                        cursor_from_end,
                     },
                 );
                 if !applied {
@@ -1572,9 +1587,16 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 // final text, and replace them in one go once typing pauses.
                 // One paste with a stable caret cannot race the next one.
                 match deferred.as_mut() {
-                    Some(pending) => pending.apply(&target_language, &typed, &converted),
+                    Some(pending) => {
+                        pending.apply(&target_language, &typed, &converted, cursor_from_end)
+                    }
                     None => {
-                        deferred = Some(Deferred::new(target_language, &typed, &converted));
+                        deferred = Some(Deferred::new(
+                            target_language,
+                            &typed,
+                            &converted,
+                            cursor_from_end,
+                        ));
                     }
                 }
             }
@@ -1634,16 +1656,24 @@ struct Deferred {
     tail: String,
     /// False when the mirror no longer matches the conversion stream.
     valid: bool,
+    /// Where the caret goes inside `converted`, counted from its end.
+    cursor_from_end: Option<usize>,
 }
 
 impl Deferred {
-    fn new(target_language: String, typed: &str, converted: &str) -> Self {
+    fn new(
+        target_language: String,
+        typed: &str,
+        converted: &str,
+        cursor_from_end: Option<usize>,
+    ) -> Self {
         Self {
             target_language,
             raw: typed.to_string(),
             converted: converted.to_string(),
             tail: String::new(),
             valid: true,
+            cursor_from_end,
         }
     }
 
@@ -1655,6 +1685,7 @@ impl Deferred {
             converted: tail.clone(),
             tail,
             valid: true,
+            cursor_from_end: None,
         }
     }
 
@@ -1671,11 +1702,18 @@ impl Deferred {
     }
 
     /// Fold a conversion into the pending text.
-    fn apply(&mut self, target_language: &str, typed: &str, converted: &str) {
+    fn apply(
+        &mut self,
+        target_language: &str,
+        typed: &str,
+        converted: &str,
+        cursor_from_end: Option<usize>,
+    ) {
         match self.converted.strip_suffix(typed) {
             Some(rest) => {
                 self.converted = format!("{rest}{converted}");
                 self.target_language = target_language.to_string();
+                self.cursor_from_end = cursor_from_end;
                 // Everything up to the end of `typed` is now converted.
                 self.tail.clear();
             }
@@ -1743,6 +1781,7 @@ fn flush_deferred(
             target_language: pending.target_language,
             typed: pending.raw,
             converted: pending.converted,
+            cursor_from_end: pending.cursor_from_end,
         },
     );
     *deferred = resume;
@@ -1784,6 +1823,7 @@ struct PendingSwitch {
     target_language: String,
     typed: String,
     converted: String,
+    cursor_from_end: Option<usize>,
 }
 
 fn apply_switch_wayland(
@@ -1798,7 +1838,7 @@ fn apply_switch_wayland(
         target_language,
         typed,
         converted,
-        ..
+        cursor_from_end,
     } = switch;
     let Some(target_layout) = group_for_language(input, &target_language) else {
         return false;
@@ -1846,6 +1886,7 @@ fn apply_switch_wayland(
         target_layout,
         typed,
         converted,
+        cursor_from_end,
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let layout_before = input.active_layout().map(|layout| layout.id).ok();
@@ -1885,10 +1926,14 @@ fn apply_switch(
     guard: &mut SyntheticGuard,
     secure: &secure_input::SharedSecureInput,
     capture_pause: &AtomicU64,
-    target_language: String,
-    typed: String,
-    converted: String,
+    switch: PendingSwitch,
 ) {
+    let PendingSwitch {
+        target_language,
+        typed,
+        converted,
+        cursor_from_end,
+    } = switch;
     if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
     }
@@ -1900,6 +1945,7 @@ fn apply_switch(
         target_layout,
         typed,
         converted,
+        cursor_from_end,
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let layout_before = platform.active_layout().map(|layout| layout.id).ok();
@@ -1952,12 +1998,20 @@ impl<T: LayoutController + ?Sized> LayoutController for SecuredTarget<'_, T> {
 }
 
 impl<T: TextInjector + ?Sized> TextInjector for SecuredTarget<'_, T> {
+    fn prepare_text(&mut self, text: &str) -> PlatformResult<()> {
+        self.inner.prepare_text(text)
+    }
+
     fn type_text(&mut self, text: &str) -> PlatformResult<()> {
         self.inner.type_text(text)
     }
 
     fn send_backspaces(&mut self, count: usize) -> PlatformResult<()> {
         self.inner.send_backspaces(count)
+    }
+
+    fn move_caret_left(&mut self, count: usize) -> PlatformResult<()> {
+        self.inner.move_caret_left(count)
     }
 }
 
@@ -1973,11 +2027,11 @@ mod tests {
 
     #[test]
     fn deferred_coalesces_conversions() {
-        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ");
+        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
         for c in "rfr ".chars() {
             deferred.push(c);
         }
-        deferred.apply("ru", "rfr ", "как ");
+        deferred.apply("ru", "rfr ", "как ", None);
         assert!(deferred.valid);
         assert_eq!(deferred.raw, "ghbdtn rfr ");
         assert_eq!(deferred.converted, "привет как ");
@@ -1985,7 +2039,7 @@ mod tests {
 
     #[test]
     fn deferred_mirrors_plain_text_and_backspace() {
-        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ");
+        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
         for c in "тут".chars() {
             deferred.push(c);
         }
@@ -1997,15 +2051,15 @@ mod tests {
 
     #[test]
     fn deferred_invalidates_on_mismatch() {
-        let mut deferred = Deferred::new("ru".into(), "abc ", "абв ");
-        deferred.apply("ru", "xyz ", "?");
+        let mut deferred = Deferred::new("ru".into(), "abc ", "абв ", None);
+        deferred.apply("ru", "xyz ", "?", None);
         assert!(!deferred.valid);
     }
 
     #[test]
     fn deferred_resumes_from_the_pasted_tail() {
         // The first run converts "ghbdtn " and the user starts the next word.
-        let mut first = Deferred::new("ru".into(), "ghbdtn ", "привет ");
+        let mut first = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
         first.push('r');
         assert_eq!(first.tail, "r");
         // The r was pasted unconverted, so the next run starts from it.
@@ -2013,7 +2067,7 @@ mod tests {
         for c in "fr ".chars() {
             resumed.push(c);
         }
-        resumed.apply("ru", "rfr ", "как ");
+        resumed.apply("ru", "rfr ", "как ", None);
         assert!(resumed.valid);
         assert_eq!(resumed.raw, "rfr ");
         assert_eq!(resumed.converted, "как ");
@@ -2040,6 +2094,7 @@ mod tests {
             typed: "ghbdtn ".into(),
             converted: "привет ".into(),
             early: false,
+            cursor_from_end: None,
         };
         feed_diary(&Key::Space, &switch, &mut capture, &mut diary);
         for c in "rfr".chars() {

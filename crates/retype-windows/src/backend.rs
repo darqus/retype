@@ -19,7 +19,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL, INPUT,
     INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KLF_ACTIVATE,
-    VIRTUAL_KEY, VK_BACK,
+    VIRTUAL_KEY, VK_BACK, VK_LEFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowTextLengthW,
@@ -249,6 +249,13 @@ impl TextInjector for WindowsPlatform {
     fn send_backspaces(&mut self, count: usize) -> Result<()> {
         for _ in 0..count {
             send_virtual_key(VK_BACK)?;
+        }
+        Ok(())
+    }
+
+    fn move_caret_left(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            send_virtual_key(VK_LEFT)?;
         }
         Ok(())
     }

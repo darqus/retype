@@ -5,7 +5,7 @@ Line-by-line status for every requirement in
 
 Legend: ✅ implemented · 🟡 compile-checked only · 🟠 partial · ❌ not implemented.
 
-Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 46 · ❌ 24.
+Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 46 · ❌ 23.
 
 ## app-integration
 
@@ -48,7 +48,7 @@ Total: 120 requirements — ✅ 48 · 🟡 2 · 🟠 46 · ❌ 24.
 | --- | --- | --- |
 | Snippet matching | 🟠 | Exact match at a word boundary; no UI |
 | Expansion triggers | 🟠 | Space/Enter/Tab/punctuation boundaries; no custom hotkey |
-| Cursor position in expansion | ❌ |  |
+| Cursor position in expansion | ✅ | `|` in the replacement; implemented on Linux, type-checked for Windows/macOS. |
 | Case handling in snippets | ✅ | Leading capital and all-caps preserved |
 | Cross-layout snippet matching | ✅ |  |
 | Duplicated capital correction | ✅ |  |

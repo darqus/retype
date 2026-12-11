@@ -211,6 +211,31 @@ impl Agent {
             self.engine.reset();
             return AgentAction::None;
         }
+        match &event.key {
+            Key::ShiftLeft if !event.pressed => {
+                let target = self.engine.pair().b.id.clone();
+                if self.engine.active_layout() != target {
+                    return AgentAction::SwitchLayout {
+                        target_language: target,
+                    };
+                }
+            }
+            Key::ShiftRight if !event.pressed => {
+                let target = self.engine.pair().a.id.clone();
+                if self.engine.active_layout() != target {
+                    return AgentAction::SwitchLayout {
+                        target_language: target,
+                    };
+                }
+            }
+            _ => {}
+        }
+        if matches!(event.key, Key::ShiftLeft | Key::ShiftRight) {
+            if event.pressed {
+                self.short_press_start = None;
+            }
+            return AgentAction::None;
+        }
         if let Key::Modifier(modifier) = &event.key {
             if Some(*modifier) == self.short_press {
                 let alone = match modifier {
@@ -593,6 +618,29 @@ mod tests {
         assert_eq!(
             agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
             AgentAction::None
+        );
+    }
+
+    #[test]
+    fn left_shift_selects_the_second_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(
+            agent.on_key(release(Key::ShiftLeft)),
+            AgentAction::SwitchLayout {
+                target_language: "ru".into()
+            }
+        );
+    }
+
+    #[test]
+    fn right_shift_selects_the_first_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("ru");
+        assert_eq!(
+            agent.on_key(release(Key::ShiftRight)),
+            AgentAction::SwitchLayout {
+                target_language: "en".into()
+            }
         );
     }
 

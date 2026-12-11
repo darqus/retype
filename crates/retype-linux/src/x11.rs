@@ -90,6 +90,8 @@ struct X11Keymap {
     modifiers: HashMap<Keycode, Modifier>,
     special: HashMap<Keycode, Key>,
     shift: Keycode,
+    shift_left: Option<Keycode>,
+    shift_right: Option<Keycode>,
     backspace: Keycode,
     left_arrow: Keycode,
 }
@@ -170,6 +172,8 @@ impl X11Keymap {
         let shift = find(XK_SHIFT_L)
             .or_else(|| find(XK_SHIFT_R))
             .ok_or_else(|| PlatformError::new("X11: Shift key not found"))?;
+        let shift_left = find(XK_SHIFT_L);
+        let shift_right = find(XK_SHIFT_R);
         let backspace =
             find(XK_BACKSPACE).ok_or_else(|| PlatformError::new("X11: Backspace key not found"))?;
         let left_arrow =
@@ -182,6 +186,8 @@ impl X11Keymap {
             modifiers,
             special,
             shift,
+            shift_left,
+            shift_right,
             backspace,
             left_arrow,
         })
@@ -796,6 +802,28 @@ impl X11Platform {
 
     /// Translate a raw key using the cached group and modifier state.
     pub fn translate(&mut self, raw: RawKey) -> KeyEvent {
+        if self.keymap.shift_left == Some(raw.keycode) {
+            self.modifiers.shift = raw.pressed;
+            return KeyEvent {
+                key: Key::ShiftLeft,
+                pressed: raw.pressed,
+                ctrl: self.modifiers.ctrl,
+                alt: self.modifiers.alt,
+                shift: self.modifiers.shift,
+                meta: self.modifiers.meta,
+            };
+        }
+        if self.keymap.shift_right == Some(raw.keycode) {
+            self.modifiers.shift = raw.pressed;
+            return KeyEvent {
+                key: Key::ShiftRight,
+                pressed: raw.pressed,
+                ctrl: self.modifiers.ctrl,
+                alt: self.modifiers.alt,
+                shift: self.modifiers.shift,
+                meta: self.modifiers.meta,
+            };
+        }
         if let Some(modifier) = self.keymap.modifiers.get(&raw.keycode).copied() {
             match modifier {
                 Modifier::Shift => self.modifiers.shift = raw.pressed,

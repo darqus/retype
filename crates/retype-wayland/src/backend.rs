@@ -226,17 +226,29 @@ impl WaylandInput {
                 if let Some(down) = modifier_change(raw.value) {
                     self.modifiers.update(raw.keycode, down);
                 }
-                if tracked == TrackedKey::CapsLock || !pressed {
+                if tracked == TrackedKey::CapsLock {
                     continue;
                 }
-                let modifier = match tracked {
-                    TrackedKey::Shift => Modifier::Shift,
-                    TrackedKey::Ctrl => Modifier::Ctrl,
-                    TrackedKey::Alt => Modifier::Alt,
-                    TrackedKey::Meta => Modifier::Meta,
+                let key = match tracked {
+                    TrackedKey::Shift if raw.keycode == KEY_LEFTSHIFT => Key::ShiftLeft,
+                    TrackedKey::Shift if raw.keycode == KEY_RIGHTSHIFT => Key::ShiftRight,
+                    TrackedKey::Shift => Key::Modifier(Modifier::Shift),
+                    TrackedKey::Ctrl => Key::Modifier(Modifier::Ctrl),
+                    TrackedKey::Alt => Key::Modifier(Modifier::Alt),
+                    TrackedKey::Meta => Key::Modifier(Modifier::Meta),
                     TrackedKey::CapsLock => unreachable!(),
                 };
-                return Ok(self.event(Key::Modifier(modifier), true));
+                if !pressed && matches!(key, Key::Modifier(_)) {
+                    let modifier = match tracked {
+                        TrackedKey::Shift => Modifier::Shift,
+                        TrackedKey::Ctrl => Modifier::Ctrl,
+                        TrackedKey::Alt => Modifier::Alt,
+                        TrackedKey::Meta => Modifier::Meta,
+                        _ => unreachable!(),
+                    };
+                    return Ok(self.event(Key::Modifier(modifier), false));
+                }
+                return Ok(self.event(key, pressed));
             }
 
             // Only key presses matter to the agent; releases update modifiers.
@@ -298,17 +310,19 @@ impl WaylandInput {
                 if let Some(down) = modifier_change(raw.value) {
                     self.modifiers.update(raw.keycode, down);
                 }
-                if tracked == TrackedKey::CapsLock || !pressed {
+                if tracked == TrackedKey::CapsLock {
                     continue;
                 }
-                let modifier = match tracked {
-                    TrackedKey::Shift => Modifier::Shift,
-                    TrackedKey::Ctrl => Modifier::Ctrl,
-                    TrackedKey::Alt => Modifier::Alt,
-                    TrackedKey::Meta => Modifier::Meta,
+                let key = match tracked {
+                    TrackedKey::Shift if raw.keycode == KEY_LEFTSHIFT => Key::ShiftLeft,
+                    TrackedKey::Shift if raw.keycode == KEY_RIGHTSHIFT => Key::ShiftRight,
+                    TrackedKey::Shift => Key::Modifier(Modifier::Shift),
+                    TrackedKey::Ctrl => Key::Modifier(Modifier::Ctrl),
+                    TrackedKey::Alt => Key::Modifier(Modifier::Alt),
+                    TrackedKey::Meta => Key::Modifier(Modifier::Meta),
                     TrackedKey::CapsLock => unreachable!(),
                 };
-                return Ok(Some(self.event(Key::Modifier(modifier), true)));
+                return Ok(Some(self.event(key, pressed)));
             }
 
             // Autorepeat (value 2) is a press: the target types the character

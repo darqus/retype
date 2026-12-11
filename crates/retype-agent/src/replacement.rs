@@ -93,11 +93,12 @@ impl<'a> ReplacementExecutor<'a> {
             Ok(layout) => layout.id,
             Err(error) => return ReplacementOutcome::LayoutReadFailed(error),
         };
-        if let Err(error) = self.target.prepare_text(&request.converted) {
-            return ReplacementOutcome::PrepareFailed(error);
-        }
         if let Err(error) = self.target.set_layout(&request.target_layout) {
             return ReplacementOutcome::LayoutSwitchFailed(error);
+        }
+        if let Err(error) = self.target.prepare_text(&request.converted) {
+            let _ = self.target.set_layout(&previous);
+            return ReplacementOutcome::PrepareFailed(error);
         }
 
         if let Err(error) = self.target.send_backspaces(graphemes) {

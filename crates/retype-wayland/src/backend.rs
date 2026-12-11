@@ -27,6 +27,8 @@ use crate::layout_group;
 use crate::modifiers::{ModifierState, TrackedKey};
 
 pub const VIRTUAL_DEVICE_NAME: &str = "Retype virtual keyboard";
+/// Maximum raw key events retained while a replacement owns input.
+pub const HELD_KEY_QUEUE_LIMIT: usize = 256;
 
 // linux/input-event-codes.h
 const KEY_ESC: u16 = 1;
@@ -375,7 +377,10 @@ impl WaylandInput {
     /// them before injecting anything.
     pub fn take_pending(&mut self) -> Vec<RawKey> {
         let mut events = Vec::new();
-        while let Ok(raw) = self.receiver.try_recv() {
+        while events.len() < HELD_KEY_QUEUE_LIMIT {
+            let Ok(raw) = self.receiver.try_recv() else {
+                break;
+            };
             events.push(raw);
         }
         events
@@ -488,6 +493,10 @@ impl WaylandInput {
     pub fn hold_input(&mut self) -> Option<Vec<RawKey>> {
         let mut before: Vec<RawKey> = self.pending.drain(..).collect();
         before.extend(self.take_pending());
+        if before.len() > HELD_KEY_QUEUE_LIMIT {
+            eprintln!("retype: held-key queue overflow before replacement; input was not grabbed");
+            return None;
+        }
         if !self.grab() {
             self.push_back(before);
             return None;
@@ -499,8 +508,10 @@ impl WaylandInput {
     pub fn release_input(&mut self, before: Vec<RawKey>) {
         let after = self.take_pending();
         self.ungrab();
-        let mut keys = before;
-        keys.extend(after);
+        let Some(keys) = merge_held_keys(before, after) else {
+            eprintln!("retype: held-key queue overflow; replacement replay abandoned");
+            return;
+        };
         if keys.is_empty() {
             return;
         }
@@ -1008,6 +1019,15 @@ fn has_text_input(events: &[RawKey]) -> bool {
         .any(|raw| raw.value == 1 && !is_modifier(raw.keycode))
 }
 
+fn merge_held_keys(before: Vec<RawKey>, after: Vec<RawKey>) -> Option<Vec<RawKey>> {
+    if before.len().saturating_add(after.len()) > HELD_KEY_QUEUE_LIMIT {
+        return None;
+    }
+    let mut keys = before;
+    keys.extend(after);
+    Some(keys)
+}
+
 /// Modifier state change for a raw key value: press (1), release (0), or
 /// `None` for autorepeat (2), which must keep the current state.
 fn modifier_change(value: i32) -> Option<bool> {
@@ -1039,6 +1059,40 @@ fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_key_queue_rejects_overflow_and_preserves_order() {
+        let before: Vec<RawKey> = (0..HELD_KEY_QUEUE_LIMIT)
+            .map(|keycode| RawKey {
+                keycode: keycode as u16,
+                value: 1,
+            })
+            .collect();
+        let after = vec![RawKey {
+            keycode: 999,
+            value: 1,
+        }];
+        assert!(merge_held_keys(before.clone(), after).is_none());
+
+        let keys = merge_held_keys(
+            before[..2].to_vec(),
+            vec![
+                RawKey {
+                    keycode: 30,
+                    value: 1,
+                },
+                RawKey {
+                    keycode: 31,
+                    value: 1,
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(keys[0].keycode, before[0].keycode);
+        assert_eq!(keys[1].keycode, before[1].keycode);
+        assert_eq!(keys[2].keycode, 30);
+        assert_eq!(keys[3].keycode, 31);
+    }
 
     #[test]
     fn text_input_ignores_modifiers() {

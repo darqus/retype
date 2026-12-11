@@ -115,6 +115,31 @@ indicator), on the development machine:
 The numbers are indicative, not a release gate: the full 24-hour soak and
 burst-input test are still open.
 
+## Isolated Linux sandbox
+
+The testbed can run the complete X11 loop inside a Bubblewrap namespace:
+
+```sh
+cargo build -p retype-app -p retype-testbed
+target/debug/retype-testbed sandbox x11 'ghbdtn '
+```
+
+The sandbox uses a private `/tmp`, `/dev`, process namespace, mount namespace,
+and separate Xvfb display. It does not expose host Wayland sockets, host X11
+displays, `/dev/input`, or `/dev/uinput` to the test processes.
+
+Bubblewrap is required:
+
+```sh
+sudo apt install bubblewrap
+```
+
+Use `--daemon` when the test binary is outside the testbed directory:
+
+```sh
+target/debug/retype-testbed sandbox x11 --daemon target/debug/retype 'ghbdtn '
+```
+
 ## Reporting
 
 Include the OS version, session type, the `--diagnose` output, the exact keys

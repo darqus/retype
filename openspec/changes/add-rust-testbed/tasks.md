@@ -10,4 +10,6 @@
 - [x] Isolated windowed loop: `retype-testbed x11 'ghbdtn '` -> `привет `.
 - [x] Clipboard paste scenario: `retype-testbed x11 --paste 'привет мир '` ->
       `привет мир `.
+- [x] Add a Bubblewrap namespace for X11 tests with private `/tmp` and `/dev`,
+      excluding host X11, Wayland, input, and uinput devices.
 - [ ] Move the remaining ad-hoc harness scripts into it.

@@ -444,7 +444,7 @@ impl Engine {
     }
 
     fn convert_surrounding(&self, c: char, from: &str) -> char {
-        if c.is_alphanumeric() {
+        if c.is_alphanumeric() || keeps_punctuation(c) {
             return c;
         }
         match self.pair.convert_char(c, from) {
@@ -519,6 +519,35 @@ fn is_technical(text: &str) -> bool {
         || text.contains('/')
         || text.contains('\\')
         || text.starts_with("www.")
+}
+
+/// Punctuation kept exactly as typed.
+///
+/// These characters mean the same in both layouts. Swapping them (Russian
+/// `,` sits on the `?` key) would change what the user wrote, so only
+/// symbols with no prose meaning are converted.
+fn keeps_punctuation(c: char) -> bool {
+    matches!(
+        c,
+        '.' | ','
+            | ';'
+            | ':'
+            | '!'
+            | '?'
+            | '('
+            | ')'
+            | '['
+            | ']'
+            | '{'
+            | '}'
+            | '"'
+            | '\''
+            | '«'
+            | '»'
+            | '…'
+            | '—'
+            | '–'
+    )
 }
 
 /// Replace the first occurrence of `core` inside `raw`, keeping everything
@@ -925,6 +954,20 @@ mod tests {
         let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
         engine.set_autocorrect(false);
         assert_eq!(type_text(&mut engine, "звукт "), EngineAction::None);
+    }
+
+    #[test]
+    fn a_trailing_comma_stays_a_comma() {
+        let mut engine = Engine::new(
+            default_pair(),
+            RuleSet::default(),
+            Detector::default_ru_en(),
+            "ru",
+        );
+        match type_text(&mut engine, "руддщ, ") {
+            EngineAction::Switch { converted, .. } => assert_eq!(converted, "hello, "),
+            other => panic!("expected switch, got {other:?}"),
+        }
     }
 
     #[test]

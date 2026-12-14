@@ -100,6 +100,10 @@ pub struct WaylandInput {
     /// True when the backend grabbed the keyboards for its lifetime and
     /// forwards every captured event itself.
     owns_input: bool,
+    /// Set when direct typing cannot produce the text and a paste was staged.
+    paste_override: bool,
+    /// Whether an unreachable character may fall back to a clipboard paste.
+    unreachable_paste: bool,
 }
 
 impl WaylandInput {
@@ -190,6 +194,8 @@ impl WaylandInput {
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             injected: Vec::new(),
             owns_input,
+            paste_override: false,
+            unreachable_paste: false,
         })
     }
 
@@ -595,6 +601,11 @@ impl WaylandInput {
         self.layout_switch = shortcut;
     }
 
+    /// Allow a clipboard paste when the target layout cannot type the text.
+    pub fn set_unreachable_paste(&mut self, enabled: bool) {
+        self.unreachable_paste = enabled;
+    }
+
     /// Paste text through the clipboard and a synthetic paste chord.
     pub fn paste_text(&mut self, text: &str) -> Result<()> {
         if self.pending_text.as_deref() != Some(text) {
@@ -964,13 +975,30 @@ impl WaylandInput {
 
 impl TextInjector for WaylandInput {
     fn prepare_text(&mut self, text: &str) -> Result<()> {
+        self.paste_override = false;
         match self.injection {
             InjectionMode::Paste => self.stage_text(text),
-            InjectionMode::LayoutSwitch => Ok(()),
+            InjectionMode::LayoutSwitch => {
+                let group = self.current_group()?;
+                match self.keymap.plan_text_in(group, text) {
+                    Ok(_) => Ok(()),
+                    Err(_) if self.unreachable_paste => {
+                        // Delete and retype would fail after the deletion; paste
+                        // is layout-independent, but only with consent.
+                        self.paste_override = true;
+                        self.stage_text(text)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
         }
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
+        if self.paste_override {
+            self.paste_override = false;
+            return self.paste_text(text);
+        }
         match self.injection {
             InjectionMode::Paste => self.paste_text(text),
             InjectionMode::LayoutSwitch => self.type_direct(text),

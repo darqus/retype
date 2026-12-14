@@ -140,6 +140,8 @@ pub struct Config {
     pub sound: bool,
     /// Sound choices per feedback event.
     pub sounds: SoundSettings,
+    /// Paste when the target layout cannot type the converted text.
+    pub unreachable_paste: bool,
     /// Show the tray and floating layout indicators.
     pub indicator: bool,
     /// Optional floating X11 layout indicator.
@@ -192,6 +194,7 @@ impl Default for Config {
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
             sounds: SoundSettings::default(),
+            unreachable_paste: false,
             indicator: true,
             floating_indicator: false,
             autocorrect: true,
@@ -310,6 +313,7 @@ impl Config {
             "auto-switch" => self.auto_switch = parse_bool(line, value)?,
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
+            "unreachable-paste" => self.unreachable_paste = parse_bool(line, value)?,
             key if key.starts_with("sound-") => {
                 self.sounds.set(&key["sound-".len()..], value)?;
             }
@@ -429,6 +433,7 @@ impl Config {
             "auto-switch" => Some(self.auto_switch.to_string()),
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "sound" => Some(self.sound.to_string()),
+            "unreachable-paste" => Some(self.unreachable_paste.to_string()),
             key if key.starts_with("sound-") => Some(self.sounds.get(&key["sound-".len()..])),
             "indicator" => Some(self.indicator.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
@@ -473,6 +478,7 @@ impl Config {
         out.push_str(&format!("auto-switch = {}\n", self.auto_switch));
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
+        out.push_str(&format!("unreachable-paste = {}\n", self.unreachable_paste));
         for (event, value) in self.sounds.entries() {
             out.push_str(&format!("sound-{event} = {value}\n"));
         }

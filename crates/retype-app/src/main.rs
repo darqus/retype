@@ -471,33 +471,34 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let mut dialogs = Zenity;
     loop {
         let sections: Vec<(String, bool)> = SETTINGS_SECTIONS
             .iter()
             .map(|section| ((*section).to_string(), *section == "General"))
             .collect();
-        let Some(section) = zenity_radio(
+        let Some(section) = dialogs.radio(
             "Retype settings\nChanges are saved per section; restart Retype to apply backend settings.",
             &sections,
         ) else {
             return ExitCode::SUCCESS;
         };
         let changed = match section.as_str() {
-            "General" => edit_general(&mut config),
-            "Layouts and input" => edit_layouts(&mut config),
-            "Rules" => edit_rules(&mut config),
-            "Exclusions" => edit_exclusions(&mut config),
-            "Hotkeys" => edit_hotkeys(&mut config),
-            "Clipboard and diary" => edit_history(&mut config),
-            "Sounds and indicator" => edit_feedback(&mut config),
-            "Troubleshooting" => edit_troubleshooting(&mut config, path),
+            "General" => edit_general(&mut dialogs, &mut config),
+            "Layouts and input" => edit_layouts(&mut dialogs, &mut config),
+            "Rules" => edit_rules(&mut dialogs, &mut config),
+            "Exclusions" => edit_exclusions(&mut dialogs, &mut config),
+            "Hotkeys" => edit_hotkeys(&mut dialogs, &mut config),
+            "Clipboard and diary" => edit_history(&mut dialogs, &mut config),
+            "Sounds and indicator" => edit_feedback(&mut dialogs, &mut config),
+            "Troubleshooting" => edit_troubleshooting(&mut dialogs, &mut config, path),
             _ => return ExitCode::SUCCESS,
         };
         if changed {
             match config.save(path) {
                 Ok(saved) => {
                     println!("saved: {}", saved.display());
-                    if zenity_confirm("Saved. Restart Retype to apply it now?") {
+                    if dialogs.confirm("Saved. Restart Retype to apply it now?") {
                         retype_startup::instance::send_command("restart");
                     }
                 }
@@ -593,13 +594,52 @@ fn zenity_file(save: bool, text: &str) -> Option<String> {
     zenity_args(&args)
 }
 
+/// Dialogs the settings window needs, so the flows are testable without a GUI.
+trait SettingsDialogs {
+    fn radio(&mut self, text: &str, items: &[(String, bool)]) -> Option<String>;
+    fn checklist(&mut self, text: &str, items: &[(String, bool)]) -> Option<Vec<String>>;
+    fn entry(&mut self, text: &str, value: &str) -> Option<String>;
+    fn info(&mut self, text: &str);
+    fn confirm(&mut self, text: &str) -> bool;
+    fn file(&mut self, save: bool, text: &str) -> Option<String>;
+}
+
+/// The real dialogs, drawn with zenity.
+struct Zenity;
+
+impl SettingsDialogs for Zenity {
+    fn radio(&mut self, text: &str, items: &[(String, bool)]) -> Option<String> {
+        zenity_radio(text, items)
+    }
+
+    fn checklist(&mut self, text: &str, items: &[(String, bool)]) -> Option<Vec<String>> {
+        zenity_checklist(text, items)
+    }
+
+    fn entry(&mut self, text: &str, value: &str) -> Option<String> {
+        zenity_entry(text, value)
+    }
+
+    fn info(&mut self, text: &str) {
+        zenity_info(text);
+    }
+
+    fn confirm(&mut self, text: &str) -> bool {
+        zenity_confirm(text)
+    }
+
+    fn file(&mut self, save: bool, text: &str) -> Option<String> {
+        zenity_file(save, text)
+    }
+}
+
 fn selected(items: &[String], key: &str) -> bool {
     items.iter().any(|item| item == key)
 }
 
-fn edit_general(config: &mut Config) -> bool {
+fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
-    if let Some(items) = zenity_checklist(
+    if let Some(items) = dialogs.checklist(
         "Core behavior",
         &[
             ("auto-switch".to_string(), config.auto_switch),
@@ -631,7 +671,7 @@ fn edit_general(config: &mut Config) -> bool {
         changed = true;
     }
     let english = config.ui_language == UiLanguage::En;
-    if let Some(language) = zenity_radio(
+    if let Some(language) = dialogs.radio(
         "Interface language",
         &[
             ("English".to_string(), english),
@@ -648,9 +688,9 @@ fn edit_general(config: &mut Config) -> bool {
     changed
 }
 
-fn edit_layouts(config: &mut Config) -> bool {
+fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
-    if let Some(choice) = zenity_radio(
+    if let Some(choice) = dialogs.radio(
         "How a switched word is rewritten",
         &[
             (
@@ -665,7 +705,7 @@ fn edit_layouts(config: &mut Config) -> bool {
     ) {
         changed |= config.set("injection", &choice).is_ok();
     }
-    if let Some(choice) = zenity_radio(
+    if let Some(choice) = dialogs.radio(
         "Layout switch shortcut",
         &[
             (
@@ -684,7 +724,7 @@ fn edit_layouts(config: &mut Config) -> bool {
     ) {
         changed |= config.set("layout-switch", &choice).is_ok();
     }
-    if let Some(choice) = zenity_radio(
+    if let Some(choice) = dialogs.radio(
         "Paste shortcut (used by paste injection)",
         &[
             (
@@ -716,7 +756,7 @@ fn edit_layouts(config: &mut Config) -> bool {
         ),
     ] {
         let current = config.get(key).unwrap_or_else(|| fallback.to_string());
-        if let Some(value) = zenity_entry(label, &current) {
+        if let Some(value) = dialogs.entry(label, &current) {
             let value = value.trim();
             let value = if value.is_empty() || value.eq_ignore_ascii_case("none") {
                 "none"
@@ -751,7 +791,7 @@ fn rule_line(rule: &retype_config::RuleEntry) -> String {
     )
 }
 
-fn edit_rules(config: &mut Config) -> bool {
+fn edit_rules(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
     if !config.rules.is_empty() {
         let items: Vec<(String, bool)> = config
@@ -759,7 +799,7 @@ fn edit_rules(config: &mut Config) -> bool {
             .iter()
             .map(|rule| (rule_line(rule), false))
             .collect();
-        if let Some(remove) = zenity_checklist("Select rules to remove", &items) {
+        if let Some(remove) = dialogs.checklist("Select rules to remove", &items) {
             for line in remove {
                 if let Some(index) = config.rules.iter().position(|rule| rule_line(rule) == line) {
                     config.rules.remove(index);
@@ -768,21 +808,21 @@ fn edit_rules(config: &mut Config) -> bool {
             }
         }
     }
-    if let Some(line) = zenity_entry(
+    if let Some(line) = dialogs.entry(
         "Add a rule: pattern => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
         "",
     ) {
         if !line.trim().is_empty() {
             match config.set("rule", line.trim()) {
                 Ok(()) => changed = true,
-                Err(error) => zenity_info(&format!("Invalid rule: {error}")),
+                Err(error) => dialogs.info(&format!("Invalid rule: {error}")),
             }
         }
     }
     changed
 }
 
-fn edit_exclusions(config: &mut Config) -> bool {
+fn edit_exclusions(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
     if !config.exclusions.is_empty() {
         let items: Vec<(String, bool)> = config
@@ -797,7 +837,7 @@ fn edit_exclusions(config: &mut Config) -> bool {
                 (format!("{kind}:{}", exclusion.pattern), false)
             })
             .collect();
-        if let Some(remove) = zenity_checklist("Select exclusions to remove", &items) {
+        if let Some(remove) = dialogs.checklist("Select exclusions to remove", &items) {
             for line in remove {
                 let (kind, pattern) = line.split_once(':').unwrap_or(("exe", &line));
                 let kind = match kind {
@@ -812,7 +852,7 @@ fn edit_exclusions(config: &mut Config) -> bool {
             }
         }
     }
-    if let Some(line) = zenity_entry(
+    if let Some(line) = dialogs.entry(
         "Add an exclusion as exe:PATTERN, title:TEXT, or folder:PATH",
         "",
     ) {
@@ -827,14 +867,14 @@ fn edit_exclusions(config: &mut Config) -> bool {
             };
             match config.set(key, value.trim()) {
                 Ok(()) => changed = true,
-                Err(error) => zenity_info(&format!("Invalid exclusion: {error}")),
+                Err(error) => dialogs.info(&format!("Invalid exclusion: {error}")),
             }
         }
     }
     changed
 }
 
-fn edit_hotkeys(config: &mut Config) -> bool {
+fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let items: Vec<(String, bool)> = config
         .hotkeys
         .iter()
@@ -843,7 +883,7 @@ fn edit_hotkeys(config: &mut Config) -> bool {
             (format!("{action} = {chord}"), false)
         })
         .collect();
-    let Some(choice) = zenity_radio("Pick an action to rebind", &items) else {
+    let Some(choice) = dialogs.radio("Pick an action to rebind", &items) else {
         return false;
     };
     let action = choice.split(" = ").next().unwrap_or_default().to_string();
@@ -853,7 +893,7 @@ fn edit_hotkeys(config: &mut Config) -> bool {
         .find(|(id, _)| *id == action)
         .map(|(_, chord)| chord.map_or_else(|| "none".to_string(), |chord| chord.to_string()))
         .unwrap_or_else(|| "none".to_string());
-    let Some(value) = zenity_entry(
+    let Some(value) = dialogs.entry(
         &format!("New chord for `{action}` (for example ctrl-alt-super-k, or none)"),
         &current,
     ) else {
@@ -862,15 +902,15 @@ fn edit_hotkeys(config: &mut Config) -> bool {
     match config.set(&format!("hotkey-{action}"), value.trim()) {
         Ok(()) => true,
         Err(error) => {
-            zenity_info(&format!("Invalid chord: {error}"));
+            dialogs.info(&format!("Invalid chord: {error}"));
             false
         }
     }
 }
 
-fn edit_history(config: &mut Config) -> bool {
+fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
-    if let Some(items) = zenity_checklist(
+    if let Some(items) = dialogs.checklist(
         "Text history",
         &[
             ("clipboard-history".to_string(), config.clipboard_history),
@@ -915,18 +955,18 @@ fn edit_history(config: &mut Config) -> bool {
             config.learn_threshold.to_string(),
         ),
     ] {
-        if let Some(edited) = zenity_entry(label, &value) {
+        if let Some(edited) = dialogs.entry(label, &value) {
             match config.set(key, edited.trim()) {
                 Ok(()) => changed = true,
-                Err(error) => zenity_info(&format!("{key}: {error}")),
+                Err(error) => dialogs.info(&format!("{key}: {error}")),
             }
         }
     }
     changed
 }
 
-fn edit_feedback(config: &mut Config) -> bool {
-    let Some(items) = zenity_checklist(
+fn edit_feedback(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
+    let Some(items) = dialogs.checklist(
         "Feedback and indicator",
         &[
             ("indicator".to_string(), config.indicator),
@@ -954,7 +994,7 @@ fn edit_feedback(config: &mut Config) -> bool {
         };
         let _ = config.set(key, value);
     }
-    edit_sound_events(config);
+    edit_sound_events(dialogs, config);
     true
 }
 
@@ -965,7 +1005,7 @@ fn sound_file_is_valid(path: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn edit_sound_events(config: &mut Config) -> bool {
+fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let events: Vec<(String, bool)> = retype_config::SoundSettings::EVENTS
         .iter()
         .map(|event| {
@@ -973,7 +1013,7 @@ fn edit_sound_events(config: &mut Config) -> bool {
             (format!("{event} = {value}"), value != "off")
         })
         .collect();
-    let Some(selected) = zenity_checklist("Sounds per event (checked = enabled)", &events) else {
+    let Some(selected) = dialogs.checklist("Sounds per event (checked = enabled)", &events) else {
         return false;
     };
     let mut changed = false;
@@ -987,7 +1027,7 @@ fn edit_sound_events(config: &mut Config) -> bool {
             continue;
         }
         let current = config.sounds.get(event);
-        let Some(value) = zenity_entry(
+        let Some(value) = dialogs.entry(
             &format!("Sound for `{event}`: click, beep, off, or a WAV path"),
             &current,
         ) else {
@@ -1001,12 +1041,12 @@ fn edit_sound_events(config: &mut Config) -> bool {
             .iter()
             .any(|name| value.eq_ignore_ascii_case(name));
         if !named && !sound_file_is_valid(value) {
-            zenity_info(&format!(
+            dialogs.info(&format!(
                 "{value} is not a readable WAV file; keeping {current}"
             ));
             continue;
         }
-        if zenity_confirm("Preview it now?") {
+        if dialogs.confirm("Preview it now?") {
             sound::preview(value);
         }
         changed |= config.set(&key, value).is_ok();
@@ -1014,12 +1054,16 @@ fn edit_sound_events(config: &mut Config) -> bool {
     changed
 }
 
-fn edit_troubleshooting(config: &mut Config, path: Option<&std::path::Path>) -> bool {
+fn edit_troubleshooting(
+    dialogs: &mut dyn SettingsDialogs,
+    config: &mut Config,
+    path: Option<&std::path::Path>,
+) -> bool {
     let location = path
         .map(|path| path.display().to_string())
         .or_else(|| retype_config::default_path().map(|path| path.display().to_string()))
         .unwrap_or_else(|| "unknown".into());
-    let choice = zenity_radio(
+    let choice = dialogs.radio(
         &format!("Retype {VERSION} (build {BUILD})\nSettings file: {location}"),
         &[
             ("Export settings".to_string(), false),
@@ -1030,16 +1074,16 @@ fn edit_troubleshooting(config: &mut Config, path: Option<&std::path::Path>) -> 
     );
     match choice.as_deref() {
         Some("Export settings") => {
-            if let Some(file) = zenity_file(true, "Export settings to") {
+            if let Some(file) = dialogs.file(true, "Export settings to") {
                 match std::fs::write(&file, config.to_text()) {
-                    Ok(()) => zenity_info(&format!("Exported to {file}")),
-                    Err(error) => zenity_info(&format!("Cannot write {file}: {error}")),
+                    Ok(()) => dialogs.info(&format!("Exported to {file}")),
+                    Err(error) => dialogs.info(&format!("Cannot write {file}: {error}")),
                 }
             }
             false
         }
         Some("Import settings") => {
-            let Some(file) = zenity_file(false, "Import settings from") else {
+            let Some(file) = dialogs.file(false, "Import settings from") else {
                 return false;
             };
             let result = std::fs::read_to_string(&file)
@@ -1048,27 +1092,27 @@ fn edit_troubleshooting(config: &mut Config, path: Option<&std::path::Path>) -> 
             match result {
                 Ok(imported) => {
                     *config = imported;
-                    zenity_info("Imported. Review the sections or close to keep it.");
+                    dialogs.info("Imported. Review the sections or close to keep it.");
                     true
                 }
                 Err(error) => {
-                    zenity_info(&format!("Invalid settings file: {error}"));
+                    dialogs.info(&format!("Invalid settings file: {error}"));
                     false
                 }
             }
         }
         Some("Reset to defaults") => {
-            let confirmed = zenity_confirm("Reset every setting to its default?");
+            let confirmed = dialogs.confirm("Reset every setting to its default?");
             if confirmed {
                 *config = Config::default();
             }
             confirmed
         }
         Some("Delete all local data") => {
-            let confirmed = zenity_confirm("Delete settings, clipboard history, and diary?");
+            let confirmed = dialogs.confirm("Delete settings, clipboard history, and diary?");
             if confirmed && remove_user_data(&user_data_paths()) {
                 *config = Config::default();
-                zenity_info("Deleted. Settings return to defaults.");
+                dialogs.info("Deleted. Settings return to defaults.");
             }
             false
         }
@@ -3484,6 +3528,163 @@ impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One canned answer for the settings dialogs.
+    enum Answer {
+        Radio(String),
+        Checklist(Vec<String>),
+        Entry(String),
+        Confirm(bool),
+        File(String),
+    }
+
+    /// Settings dialogs driven by a script instead of a GUI.
+    struct Scripted {
+        answers: std::collections::VecDeque<Answer>,
+        prompts: Vec<String>,
+    }
+
+    impl Scripted {
+        fn new(answers: Vec<Answer>) -> Self {
+            Self {
+                answers: answers.into(),
+                prompts: Vec::new(),
+            }
+        }
+
+        fn next(&mut self, text: &str) -> Option<Answer> {
+            self.prompts.push(text.to_string());
+            self.answers.pop_front()
+        }
+    }
+
+    impl SettingsDialogs for Scripted {
+        fn radio(&mut self, text: &str, _items: &[(String, bool)]) -> Option<String> {
+            match self.next(text) {
+                Some(Answer::Radio(value)) => Some(value),
+                _ => None,
+            }
+        }
+
+        fn checklist(&mut self, text: &str, _items: &[(String, bool)]) -> Option<Vec<String>> {
+            match self.next(text) {
+                Some(Answer::Checklist(value)) => Some(value),
+                _ => None,
+            }
+        }
+
+        fn entry(&mut self, text: &str, _value: &str) -> Option<String> {
+            match self.next(text) {
+                Some(Answer::Entry(value)) => Some(value),
+                _ => None,
+            }
+        }
+
+        fn info(&mut self, text: &str) {
+            self.prompts.push(format!("info: {text}"));
+        }
+
+        fn confirm(&mut self, text: &str) -> bool {
+            matches!(self.next(text), Some(Answer::Confirm(true)))
+        }
+
+        fn file(&mut self, _save: bool, text: &str) -> Option<String> {
+            match self.next(text) {
+                Some(Answer::File(value)) => Some(value),
+                _ => None,
+            }
+        }
+    }
+
+    #[test]
+    fn troubleshooting_section_imports_settings() {
+        let path = std::env::temp_dir().join(format!("retype-import-{}.conf", std::process::id()));
+        std::fs::write(&path, "auto-switch = false\n").unwrap();
+        let mut config = Config::default();
+        let mut dialogs = Scripted::new(vec![
+            Answer::Radio("Import settings".into()),
+            Answer::File(path.to_string_lossy().into_owned()),
+        ]);
+        assert!(edit_troubleshooting(&mut dialogs, &mut config, None));
+        assert!(!config.auto_switch);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn rules_section_removes_and_adds() {
+        let mut config = Config::parse("rule = ltkf => convert, exact\n").unwrap();
+        let existing = rule_line(&config.rules[0]);
+        let mut dialogs = Scripted::new(vec![
+            Answer::Checklist(vec![existing]),
+            Answer::Entry("внж => deny, contains".into()),
+        ]);
+        assert!(edit_rules(&mut dialogs, &mut config));
+        assert_eq!(config.rules.len(), 1);
+        assert_eq!(config.rules[0].pattern, "внж");
+    }
+
+    #[test]
+    fn exclusions_section_adds_a_title_pattern() {
+        let mut config = Config::default();
+        let mut dialogs = Scripted::new(vec![Answer::Entry("title:Bank".into())]);
+        assert!(edit_exclusions(&mut dialogs, &mut config));
+        assert_eq!(config.exclusions.len(), 1);
+        assert_eq!(config.exclusions[0].kind, ExclusionKind::Title);
+        assert_eq!(config.exclusions[0].pattern, "Bank");
+    }
+
+    #[test]
+    fn hotkeys_section_rebinds_an_action() {
+        let mut config = Config::default();
+        let current = config
+            .hotkeys
+            .iter()
+            .find(|(id, _)| id == "undo-conversion")
+            .map(|(id, chord)| {
+                format!(
+                    "{id} = {}",
+                    chord.map_or_else(|| "none".to_string(), |chord| chord.to_string())
+                )
+            });
+        let Some(current) = current else {
+            panic!("undo-conversion has no default chord");
+        };
+        let mut dialogs = Scripted::new(vec![
+            Answer::Radio(current),
+            Answer::Entry("ctrl-alt-p".into()),
+        ]);
+        assert!(edit_hotkeys(&mut dialogs, &mut config));
+        assert_eq!(
+            config.get("hotkey-undo-conversion").as_deref(),
+            Some("ctrl-alt-p")
+        );
+    }
+
+    #[test]
+    fn sound_events_section_sets_one_event() {
+        let mut config = Config::default();
+        let mut dialogs = Scripted::new(vec![
+            Answer::Checklist(vec!["typo = off".into()]),
+            Answer::Entry("beep".into()),
+            Answer::Confirm(false),
+        ]);
+        assert!(edit_sound_events(&mut dialogs, &mut config));
+        assert_eq!(config.get("sound-typo").as_deref(), Some("beep"));
+        assert_eq!(config.get("sound-switch").as_deref(), Some("off"));
+    }
+
+    #[test]
+    fn general_section_updates_features_and_language() {
+        let mut config = Config::default();
+        let mut dialogs = Scripted::new(vec![
+            Answer::Checklist(vec!["auto-switch".into()]),
+            Answer::Radio("Русский".into()),
+        ]);
+        assert!(edit_general(&mut dialogs, &mut config));
+        assert!(config.auto_switch);
+        assert!(!config.sound);
+        assert_eq!(config.ui_language, UiLanguage::Ru);
+    }
 
     #[test]
     fn rules_command_parses_positionals() {

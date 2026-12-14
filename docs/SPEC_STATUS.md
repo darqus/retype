@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 61 · 🟡 2 · 🟠 44 · ❌ 13.
+Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
 
 ## app-integration
 
@@ -73,7 +73,7 @@ Total: 120 requirements — ✅ 61 · 🟡 2 · 🟠 44 · ❌ 13.
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |
 | Hotkey suppression in sensitive contexts | ✅ |  |
 | Independence from automatic switching | ✅ | Toggle, undo, and manual last-word conversion keep working; the token buffer is kept while auto-switch is off |
-| Hotkey feedback | 🟠 |  |
+| Hotkey feedback | ✅ | A non-blocking `notify-send` message (sound fallback) when a convert hotkey has nothing to convert |
 
 ## indicator-and-menu
 

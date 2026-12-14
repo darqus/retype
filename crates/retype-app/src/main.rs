@@ -930,6 +930,7 @@ fn edit_feedback(config: &mut Config) -> bool {
         "Feedback and indicator",
         &[
             ("indicator".to_string(), config.indicator),
+            ("indicator-bright".to_string(), config.indicator_bright),
             ("floating-indicator".to_string(), config.floating_indicator),
             ("per-app-layout".to_string(), config.per_app_layout),
             ("hard-exclusions".to_string(), config.hard_exclusions),
@@ -940,6 +941,7 @@ fn edit_feedback(config: &mut Config) -> bool {
     };
     for key in [
         "indicator",
+        "indicator-bright",
         "floating-indicator",
         "per-app-layout",
         "hard-exclusions",
@@ -1944,6 +1946,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
 
     let mut platform = X11Platform::connect()?;
     platform.set_indicator_enabled(config.indicator);
+    platform.set_indicator_bright(config.indicator_bright);
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
     if config.indicator {

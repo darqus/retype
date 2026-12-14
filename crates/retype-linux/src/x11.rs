@@ -269,6 +269,8 @@ pub struct X11Platform {
     held: Vec<Keycode>,
     /// Whether the floating layout indicator is shown.
     indicator_enabled: bool,
+    /// Keep the indicator bright while automatic switching is off.
+    indicator_bright: bool,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -333,6 +335,7 @@ impl X11Platform {
             injected: Vec::new(),
             held: Vec::new(),
             indicator_enabled: true,
+            indicator_bright: false,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -669,6 +672,11 @@ impl X11Platform {
         }
     }
 
+    /// Keep the floating indicator at full brightness while auto-switch is off.
+    pub fn set_indicator_bright(&mut self, bright: bool) {
+        self.indicator_bright = bright;
+    }
+
     /// Create and show the floating layout indicator.
     pub fn show_indicator(&mut self, auto_switch: bool) -> Result<()> {
         if self.indicator.is_none() {
@@ -761,7 +769,7 @@ impl X11Platform {
         let window = indicator.window;
         let gc = indicator.gc;
         let text = indicator.text.clone();
-        let background = if indicator.auto_switch {
+        let background = if indicator.auto_switch || self.indicator_bright {
             0x00ff_ffff
         } else {
             0x00cc_cccc

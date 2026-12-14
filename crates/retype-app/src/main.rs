@@ -1012,9 +1012,15 @@ fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool 
             ("clipboard-history".to_string(), config.clipboard_history),
             ("clipboard-persist".to_string(), config.clipboard_persist),
             ("diary".to_string(), config.diary),
+            ("diary-clipboard".to_string(), config.diary_clipboard),
         ],
     ) {
-        for key in ["clipboard-history", "clipboard-persist", "diary"] {
+        for key in [
+            "clipboard-history",
+            "clipboard-persist",
+            "diary",
+            "diary-clipboard",
+        ] {
             let value = if selected(&items, key) {
                 "true"
             } else {
@@ -2180,6 +2186,11 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     diary.retain(text_history::now_secs());
     let mut diary_capture = text_history::DiaryCapture::default();
     let capture_pause = Arc::new(AtomicU64::new(0));
+    let clipboard_events = (config.diary && config.diary_clipboard).then(|| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        text_history::spawn_clipboard_events(sender, secure.clone(), Arc::clone(&capture_pause));
+        receiver
+    });
     let history = Arc::new(Mutex::new(text_history::load_history(&config)));
     if config.clipboard_history {
         text_history::spawn_clipboard_capture(
@@ -2223,6 +2234,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         restart_self();
                         return Ok(());
                     }
+                }
+            }
+        }
+        if let Some(events) = &clipboard_events {
+            while let Ok(text) = events.try_recv() {
+                if diary.record(text_history::now_secs(), None, None, &text) {
+                    let _ = text_history::save_diary(&diary);
                 }
             }
         }
@@ -2957,6 +2975,11 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     diary.retain(text_history::now_secs());
     let mut diary_capture = text_history::DiaryCapture::default();
     let capture_pause = Arc::new(AtomicU64::new(0));
+    let clipboard_events = (config.diary && config.diary_clipboard).then(|| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        text_history::spawn_clipboard_events(sender, secure.clone(), Arc::clone(&capture_pause));
+        receiver
+    });
     let history = Arc::new(Mutex::new(text_history::load_history(&config)));
     if config.clipboard_history {
         text_history::spawn_clipboard_capture(
@@ -3014,6 +3037,13 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                         restart_self();
                         return Ok(());
                     }
+                }
+            }
+        }
+        if let Some(events) = &clipboard_events {
+            while let Ok(text) = events.try_recv() {
+                if diary.record(text_history::now_secs(), None, None, &text) {
+                    let _ = text_history::save_diary(&diary);
                 }
             }
         }

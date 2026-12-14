@@ -17,6 +17,18 @@ install -Dm644 packaging/linux/retype.svg \
 The desktop entry launches the agent. Autostart is managed separately by
 `retype --autostart-enable`.
 
+A Debian package can be built from the same files:
+
+```sh
+packaging/linux/build-deb.sh
+# or reuse an existing binary:
+RETYPE_BINARY=target/release/retype packaging/linux/build-deb.sh
+```
+
+It writes `target/deb/retype_<version>_<arch>.deb` with `/usr/bin/retype`,
+the desktop entry, and the icon. `RETYPE_OUT`, `RETYPE_VERSION`, and
+`RETYPE_ARCH` override the defaults.
+
 For Wayland input access, ship
 `packaging/linux/70-retype-input.rules` or the helper script
 `packaging/linux/retype-input-access.sh`. The user must run it explicitly;

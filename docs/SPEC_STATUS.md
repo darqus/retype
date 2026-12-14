@@ -128,7 +128,7 @@ Total: 120 requirements — ✅ 59 · 🟡 2 · 🟠 46 · ❌ 13.
 | Command-line interface | ✅ |  |
 | Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |
 | Upgrade and update behavior | ❌ |  |
-| Packaging per platform | 🟠 | Templates and scripts exist; no signed packages. |
+| Packaging per platform | 🟠 | `packaging/linux/build-deb.sh` builds an unsigned `.deb`; installer scripts for each platform; no signed packages |
 
 ## privacy-security
 

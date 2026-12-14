@@ -544,6 +544,23 @@ mod tests {
     }
 
     #[test]
+    fn caps_lock_short_press_switches_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("en");
+        agent.set_short_press(Some(Modifier::CapsLock), Duration::from_millis(250));
+        assert_eq!(
+            agent.on_key(press(Key::Modifier(Modifier::CapsLock))),
+            AgentAction::None
+        );
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::CapsLock))),
+            AgentAction::SwitchLayout {
+                target_language: "ru".into()
+            }
+        );
+    }
+
+    #[test]
     fn autocorrects_a_misspelled_word() {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_active_layout("en");

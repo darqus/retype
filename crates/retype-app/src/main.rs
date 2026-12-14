@@ -446,6 +446,8 @@ const SETTINGS_SECTIONS: &[&str] = &[
     "Rules",
     "Exclusions",
     "Hotkeys",
+    "Snippets",
+    "Suggestions",
     "Clipboard and diary",
     "Sounds and indicator",
     "Troubleshooting",
@@ -489,6 +491,11 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             "Rules" => edit_rules(&mut dialogs, &mut config),
             "Exclusions" => edit_exclusions(&mut dialogs, &mut config),
             "Hotkeys" => edit_hotkeys(&mut dialogs, &mut config),
+            "Snippets" => edit_snippets(&mut dialogs, &mut config),
+            "Suggestions" => {
+                let mut list = Suggestions::load();
+                edit_suggestions(&mut dialogs, &mut config, &mut list)
+            }
             "Clipboard and diary" => edit_history(&mut dialogs, &mut config),
             "Sounds and indicator" => edit_feedback(&mut dialogs, &mut config),
             "Troubleshooting" => edit_troubleshooting(&mut dialogs, &mut config, path),
@@ -905,6 +912,95 @@ fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool 
             dialogs.info(&format!("Invalid chord: {error}"));
             false
         }
+    }
+}
+
+fn snippet_line(snippet: &SnippetEntry) -> String {
+    format!("{} => {}", snippet.trigger, snippet.replacement)
+}
+
+fn edit_snippets(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
+    let mut changed = false;
+    if !config.snippets.is_empty() {
+        let items: Vec<(String, bool)> = config
+            .snippets
+            .iter()
+            .map(|snippet| (snippet_line(snippet), snippet.enabled))
+            .collect();
+        if let Some(enabled) = dialogs.checklist("Enabled snippets", &items) {
+            for snippet in &mut config.snippets {
+                snippet.enabled = enabled.contains(&snippet_line(snippet));
+            }
+            changed = true;
+        }
+        let items: Vec<(String, bool)> = config
+            .snippets
+            .iter()
+            .map(|snippet| (snippet_line(snippet), false))
+            .collect();
+        if let Some(remove) = dialogs.checklist("Select snippets to delete", &items) {
+            let before = config.snippets.len();
+            config
+                .snippets
+                .retain(|snippet| !remove.contains(&snippet_line(snippet)));
+            changed |= config.snippets.len() != before;
+        }
+    }
+    if let Some(line) = dialogs.entry(
+        "Add a snippet as trigger => replacement (empty to skip)",
+        "",
+    ) {
+        if !line.trim().is_empty() {
+            match config.set("snippet", line.trim()) {
+                Ok(()) => changed = true,
+                Err(error) => dialogs.info(&format!("Invalid snippet: {error}")),
+            }
+        }
+    }
+    changed
+}
+
+fn edit_suggestions(
+    dialogs: &mut dyn SettingsDialogs,
+    config: &mut Config,
+    list: &mut Suggestions,
+) -> bool {
+    if list.is_empty() {
+        dialogs.info("No rule suggestions yet. Undo a switch a few times to create one.");
+        return false;
+    }
+    let items: Vec<(String, bool)> = list
+        .items()
+        .iter()
+        .map(|item| (item.clone(), false))
+        .collect();
+    let Some(chosen) = dialogs.radio("Suggested tokens", &items) else {
+        return false;
+    };
+    let Some(action) = dialogs.radio(
+        &format!("Suggestion for `{chosen}`"),
+        &[
+            ("Accept and never switch it".to_string(), true),
+            ("Dismiss".to_string(), false),
+        ],
+    ) else {
+        return false;
+    };
+    let _ = list.remove(&chosen);
+    let saved = list.save();
+    if let Err(error) = saved {
+        eprintln!("retype: {error}");
+    }
+    if action.starts_with("Accept") {
+        match config.set("no-switch", &chosen) {
+            Ok(()) => true,
+            Err(error) => {
+                dialogs.info(&format!("Cannot add the rule: {error}"));
+                false
+            }
+        }
+    } else {
+        false
     }
 }
 
@@ -3614,6 +3710,39 @@ mod tests {
                 _ => None,
             }
         }
+    }
+
+    #[test]
+    fn snippets_section_adds_and_enables() {
+        let mut config = Config::parse("snippet-off = btw => by the way\n").unwrap();
+        let mut dialogs = Scripted::new(vec![
+            Answer::Checklist(vec!["btw => by the way".into()]),
+            Answer::Checklist(vec![]),
+            Answer::Entry("omw => on my way".into()),
+        ]);
+        assert!(edit_snippets(&mut dialogs, &mut config));
+        assert_eq!(config.snippets.len(), 2);
+        assert!(config.snippets[0].enabled);
+        assert_eq!(config.snippets[1].trigger, "omw");
+    }
+
+    #[test]
+    fn suggestions_section_accepts_a_no_switch_rule() {
+        let path = std::env::temp_dir().join(format!(
+            "retype-suggestions-test-{}.txt",
+            std::process::id()
+        ));
+        std::fs::write(&path, "внж\n").unwrap();
+        let mut list = Suggestions::load_at(path.clone());
+        let mut config = Config::default();
+        let mut dialogs = Scripted::new(vec![
+            Answer::Radio("внж".into()),
+            Answer::Radio("Accept and never switch it".into()),
+        ]);
+        assert!(edit_suggestions(&mut dialogs, &mut config, &mut list));
+        assert_eq!(config.no_switch, vec!["внж".to_string()]);
+        assert!(list.is_empty());
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

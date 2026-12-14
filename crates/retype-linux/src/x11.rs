@@ -64,6 +64,8 @@ pub enum X11Event {
     IndicatorClicked,
     /// The floating indicator was dragged to a new position.
     IndicatorMoved(i16, i16),
+    /// The floating indicator's pin state changed.
+    IndicatorPinned(bool),
     /// The XKB group changed to the given index in the installed layouts.
     LayoutChanged(usize),
 }
@@ -279,6 +281,8 @@ pub struct X11Platform {
     indicator_position: (i16, i16),
     /// Pointer and window origin while the indicator is being dragged.
     indicator_drag: Option<(i16, i16, i16, i16)>,
+    /// Keep the indicator above other windows.
+    indicator_pinned: bool,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -347,6 +351,7 @@ impl X11Platform {
             indicator_flags: false,
             indicator_position: (20, 20),
             indicator_drag: None,
+            indicator_pinned: false,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -660,6 +665,15 @@ impl X11Platform {
                 None
             }
             Event::ButtonPress(event)
+                if Some(event.event) == indicator_window && event.detail == 3 =>
+            {
+                self.indicator_pinned = !self.indicator_pinned;
+                if self.indicator_pinned {
+                    self.stack_indicator_above();
+                }
+                Some(X11Event::IndicatorPinned(self.indicator_pinned))
+            }
+            Event::ButtonPress(event)
                 if Some(event.event) == indicator_window && event.detail == 1 =>
             {
                 self.indicator_drag = Some((
@@ -755,6 +769,28 @@ impl X11Platform {
                     &xproto::ConfigureWindowAux::new()
                         .x(i32::from(x))
                         .y(i32::from(y)),
+                )
+                .map_err(xerr)
+                .and_then(|cookie| cookie.check().map_err(xerr));
+        }
+    }
+
+    /// Keep the floating indicator above other windows.
+    pub fn set_indicator_pinned(&mut self, pinned: bool) {
+        self.indicator_pinned = pinned;
+        if pinned {
+            self.stack_indicator_above();
+        }
+    }
+
+    /// Raise the indicator to the top of the stacking order.
+    fn stack_indicator_above(&self) {
+        if let Some(indicator) = &self.indicator {
+            let _ = self
+                .conn
+                .configure_window(
+                    indicator.window,
+                    &xproto::ConfigureWindowAux::new().stack_mode(xproto::StackMode::ABOVE),
                 )
                 .map_err(xerr)
                 .and_then(|cookie| cookie.check().map_err(xerr));
@@ -862,6 +898,9 @@ impl X11Platform {
             text: "??".into(),
             auto_switch: true,
         });
+        if self.indicator_pinned {
+            self.stack_indicator_above();
+        }
         Ok(())
     }
 
@@ -1136,6 +1175,7 @@ impl KeyCapture for X11Platform {
                 X11Event::Hotkey(id) => return Ok(InputEvent::Hotkey(id)),
                 X11Event::IndicatorClicked => return Ok(InputEvent::IndicatorClicked),
                 X11Event::IndicatorMoved(_, _) => continue,
+                X11Event::IndicatorPinned(_) => continue,
                 X11Event::LayoutChanged(_) => continue,
             }
         }

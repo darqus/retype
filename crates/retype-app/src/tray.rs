@@ -206,7 +206,7 @@ impl ksni::Tray for RetypeTray {
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Convert clipboard".into(),
+                label: i18n::tr(self.language, Msg::ConvertClipboard).into(),
                 icon_name: "edit-paste".into(),
                 activate: Box::new(|_| {
                     let _ = crate::run_clipboard_command(&["convert".to_string()]);
@@ -215,30 +215,30 @@ impl ksni::Tray for RetypeTray {
             }
             .into(),
             StandardItem {
-                label: "Clipboard history".into(),
+                label: i18n::tr(self.language, Msg::ClipboardHistory).into(),
                 icon_name: "document-open-recent".into(),
                 activate: Box::new(|_| spawn_self(&["history", "view"])),
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "Diary".into(),
+                label: i18n::tr(self.language, Msg::Diary).into(),
                 icon_name: "accessories-dictionary".into(),
                 activate: Box::new(|_| spawn_self(&["diary", "view"])),
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "Settings".into(),
+                label: i18n::tr(self.language, Msg::Settings).into(),
                 icon_name: "preferences-system".into(),
                 activate: Box::new(|_| spawn_self(&["--settings"])),
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "About Retype".into(),
+                label: i18n::tr(self.language, Msg::About).into(),
                 icon_name: "help-about".into(),
-                activate: Box::new(|_| show_about()),
+                activate: Box::new(|tray: &mut Self| show_about(tray.language)),
                 ..Default::default()
             }
             .into(),
@@ -307,11 +307,13 @@ fn spawn_self(args: &[&str]) {
 }
 
 /// Show version and build information in a dialog.
-fn show_about() {
+fn show_about(language: UiLanguage) {
     let text = format!(
-        "Retype {}\nbuild {}\n\nKeyboard layout switcher.\nMIT licensed.",
+        "Retype {}\nbuild {}\n\n{}.\n{}.",
         env!("CARGO_PKG_VERSION"),
-        env!("RETYPE_BUILD")
+        env!("RETYPE_BUILD"),
+        i18n::tr(language, Msg::AboutDescription),
+        i18n::tr(language, Msg::License)
     );
     let _ = std::process::Command::new("zenity")
         .args(["--info", "--title=Retype", &format!("--text={text}")])

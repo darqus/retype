@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 55 · 🟡 2 · 🟠 50 · ❌ 13.
+Total: 120 requirements — ✅ 56 · 🟡 2 · 🟠 49 · ❌ 13.
 
 ## app-integration
 
@@ -187,7 +187,7 @@ Total: 120 requirements — ✅ 55 · 🟡 2 · 🟠 50 · ❌ 13.
 | Input serialization during replacement | 🟠 | Replacements wait for the triggering key's release and for a typing pause, the pre-grab queue drain is bounded with `poll()`, and direct typing is planned against the compositor's layout group. Full grab-plus-replay ownership on Wayland is deferred (`add-input-ownership`). |
 | Transaction timeout and rollback | ✅ |  |
 | Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
-| Characters not reachable from the active layout | 🟠 |  |
+| Characters not reachable from the active layout | ✅ | Direct typing when reachable; with `unreachable-paste` it pastes instead, otherwise it aborts before deleting |
 | Bounded replacement size | ✅ |  |
 | Secure input refusal | ✅ |  |
 

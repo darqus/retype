@@ -915,6 +915,7 @@ fn edit_feedback(config: &mut Config) -> bool {
             ("floating-indicator".to_string(), config.floating_indicator),
             ("per-app-layout".to_string(), config.per_app_layout),
             ("hard-exclusions".to_string(), config.hard_exclusions),
+            ("unreachable-paste".to_string(), config.unreachable_paste),
         ],
     ) else {
         return false;
@@ -924,6 +925,7 @@ fn edit_feedback(config: &mut Config) -> bool {
         "floating-indicator",
         "per-app-layout",
         "hard-exclusions",
+        "unreachable-paste",
     ] {
         let value = if selected(&items, key) {
             "true"
@@ -2600,6 +2602,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     input.set_paste_shortcut(config.paste_shortcut);
     input.set_injection_mode(config.injection);
     input.set_layout_switch(config.layout_switch);
+    input.set_unreachable_paste(config.unreachable_paste);
     let layouts: Vec<(String, String)> = input
         .layouts()
         .unwrap_or_default()

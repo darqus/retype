@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 65 · 🟡 2 · 🟠 40 · ❌ 13.
+Total: 120 requirements — ✅ 66 · 🟡 2 · 🟠 39 · ❌ 13.
 
 ## app-integration
 
@@ -80,7 +80,7 @@ Total: 120 requirements — ✅ 65 · 🟡 2 · 🟠 40 · ❌ 13.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Tray indicator | ✅ |  |
-| Indicator click behavior | 🟠 |  |
+| Indicator click behavior | ✅ | Floating indicator click cycles the layout (verified on Xvfb); the tray gesture opens the menu |
 | Application menu | ✅ | Auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit |
 | Floating indicator | ✅ |  |
 | Indicator appearance | 🟠 | Text or flag style (`indicator-flags`) and `indicator-bright`; no pinning or display-scaling options yet. |

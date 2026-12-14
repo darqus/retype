@@ -1937,7 +1937,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         return Ok(());
     };
     let commands = instance.command_listener().map(start_ipc_commands);
-    let config = load_runtime_config(config_path);
+    let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let hotkey_exclusions = exclusions.clone();
@@ -1994,6 +1994,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     platform.set_indicator_enabled(config.indicator);
     platform.set_indicator_bright(config.indicator_bright);
     platform.set_indicator_flags(config.indicator_flags);
+    platform.set_indicator_position(config.indicator_x, config.indicator_y);
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
     if config.indicator {
@@ -2190,6 +2191,14 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 let auto = agent.auto_switch();
                 handle_indicator_click(&mut platform, &mut agent, auto);
                 refresh_tray_layout(&layout_state, &platform);
+                continue;
+            }
+            X11Event::IndicatorMoved(x, y) => {
+                config.indicator_x = x;
+                config.indicator_y = y;
+                if let Err(error) = config.save(config_path) {
+                    eprintln!("retype: cannot save the indicator position: {error}");
+                }
                 continue;
             }
             X11Event::LayoutChanged(group) => {

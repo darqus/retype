@@ -62,6 +62,8 @@ pub enum X11Event {
     Key(RawKey),
     Hotkey(String),
     IndicatorClicked,
+    /// The floating indicator was dragged to a new position.
+    IndicatorMoved(i16, i16),
     /// The XKB group changed to the given index in the installed layouts.
     LayoutChanged(usize),
 }
@@ -273,6 +275,10 @@ pub struct X11Platform {
     indicator_bright: bool,
     /// Draw country flags instead of the layout text.
     indicator_flags: bool,
+    /// Where the floating indicator sits.
+    indicator_position: (i16, i16),
+    /// Pointer and window origin while the indicator is being dragged.
+    indicator_drag: Option<(i16, i16, i16, i16)>,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -339,6 +345,8 @@ impl X11Platform {
             indicator_enabled: true,
             indicator_bright: false,
             indicator_flags: false,
+            indicator_position: (20, 20),
+            indicator_drag: None,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -654,7 +662,57 @@ impl X11Platform {
             Event::ButtonPress(event)
                 if Some(event.event) == indicator_window && event.detail == 1 =>
             {
-                Some(X11Event::IndicatorClicked)
+                self.indicator_drag = Some((
+                    event.root_x,
+                    event.root_y,
+                    self.indicator_position.0,
+                    self.indicator_position.1,
+                ));
+                None
+            }
+            Event::MotionNotify(event) if Some(event.event) == indicator_window => {
+                if let Some((start_x, start_y, base_x, base_y)) = self.indicator_drag {
+                    let (x, y) = self.clamp_indicator(
+                        base_x + (event.root_x - start_x),
+                        base_y + (event.root_y - start_y),
+                    );
+                    if (x, y) != self.indicator_position {
+                        self.indicator_position = (x, y);
+                        if let Some(indicator) = &self.indicator {
+                            let moved = self.conn.configure_window(
+                                indicator.window,
+                                &xproto::ConfigureWindowAux::new()
+                                    .x(i32::from(x))
+                                    .y(i32::from(y)),
+                            );
+                            match moved.map(|cookie| cookie.check()) {
+                                Ok(Ok(())) => {}
+                                Ok(Err(error)) => {
+                                    eprintln!("retype: cannot move the indicator: {error}");
+                                }
+                                Err(error) => {
+                                    eprintln!("retype: cannot move the indicator: {error}");
+                                }
+                            }
+                        }
+                    }
+                }
+                None
+            }
+            Event::ButtonRelease(event)
+                if Some(event.event) == indicator_window && event.detail == 1 =>
+            {
+                match self.indicator_drag.take() {
+                    Some((start_x, start_y, _, _))
+                        if (event.root_x - start_x).abs() + (event.root_y - start_y).abs() >= 3 =>
+                    {
+                        Some(X11Event::IndicatorMoved(
+                            self.indicator_position.0,
+                            self.indicator_position.1,
+                        ))
+                    }
+                    _ => Some(X11Event::IndicatorClicked),
+                }
             }
             Event::XkbStateNotify(event) => {
                 let group = u8::from(event.group) as usize;
@@ -683,6 +741,36 @@ impl X11Platform {
     /// Draw country flags instead of the layout text in the floating indicator.
     pub fn set_indicator_flags(&mut self, flags: bool) {
         self.indicator_flags = flags;
+    }
+
+    /// Place the floating indicator, clamped to the visible screen.
+    pub fn set_indicator_position(&mut self, x: i16, y: i16) {
+        let (x, y) = self.clamp_indicator(x, y);
+        self.indicator_position = (x, y);
+        if let Some(indicator) = &self.indicator {
+            let _ = self
+                .conn
+                .configure_window(
+                    indicator.window,
+                    &xproto::ConfigureWindowAux::new()
+                        .x(i32::from(x))
+                        .y(i32::from(y)),
+                )
+                .map_err(xerr)
+                .and_then(|cookie| cookie.check().map_err(xerr));
+        }
+    }
+
+    /// Keep the indicator inside the screen, so a saved position from a
+    /// disconnected display does not hide it.
+    fn clamp_indicator(&self, x: i16, y: i16) -> (i16, i16) {
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let max_x = i32::from(screen.width_in_pixels).saturating_sub(80).max(0);
+        let max_y = i32::from(screen.height_in_pixels).saturating_sub(32).max(0);
+        (
+            i32::from(x).clamp(0, max_x) as i16,
+            i32::from(y).clamp(0, max_y) as i16,
+        )
     }
 
     /// Create and show the floating layout indicator.
@@ -717,6 +805,8 @@ impl X11Platform {
 
     fn create_indicator(&mut self) -> Result<()> {
         let screen = &self.conn.setup().roots[self.screen_num];
+        let (x, y) = self.clamp_indicator(self.indicator_position.0, self.indicator_position.1);
+        self.indicator_position = (x, y);
         let window = self.conn.generate_id().map_err(xerr)?;
         let gc = self.conn.generate_id().map_err(xerr)?;
         let font = self.conn.generate_id().map_err(xerr)?;
@@ -725,8 +815,8 @@ impl X11Platform {
                 x11rb::COPY_DEPTH_FROM_PARENT,
                 window,
                 self.root,
-                20,
-                20,
+                x,
+                y,
                 80,
                 32,
                 0,
@@ -735,7 +825,12 @@ impl X11Platform {
                 &xproto::CreateWindowAux::new()
                     .background_pixel(screen.white_pixel)
                     .override_redirect(1)
-                    .event_mask(xproto::EventMask::EXPOSURE | xproto::EventMask::BUTTON_PRESS),
+                    .event_mask(
+                        xproto::EventMask::EXPOSURE
+                            | xproto::EventMask::BUTTON_PRESS
+                            | xproto::EventMask::BUTTON_RELEASE
+                            | xproto::EventMask::POINTER_MOTION,
+                    ),
             )
             .map_err(xerr)?
             .check()
@@ -1040,6 +1135,7 @@ impl KeyCapture for X11Platform {
                 X11Event::Key(raw) => return Ok(InputEvent::Key(self.translate(raw))),
                 X11Event::Hotkey(id) => return Ok(InputEvent::Hotkey(id)),
                 X11Event::IndicatorClicked => return Ok(InputEvent::IndicatorClicked),
+                X11Event::IndicatorMoved(_, _) => continue,
                 X11Event::LayoutChanged(_) => continue,
             }
         }

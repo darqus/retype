@@ -489,7 +489,12 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
         };
         if changed {
             match config.save(path) {
-                Ok(saved) => println!("saved: {}", saved.display()),
+                Ok(saved) => {
+                    println!("saved: {}", saved.display());
+                    if zenity_confirm("Saved. Restart Retype to apply it now?") {
+                        retype_startup::instance::send_command("restart");
+                    }
+                }
                 Err(error) => eprintln!("retype: {error}"),
             }
         }
@@ -1526,6 +1531,10 @@ fn claim_instance() -> Result<Option<retype_startup::instance::InstanceGuard>, B
 enum IpcCommand {
     /// Switch to the layout with this id.
     SwitchLayout(String),
+    /// Stop cleanly, releasing the grab and any held key.
+    Quit,
+    /// Quit and start a fresh daemon with the same arguments.
+    Restart,
 }
 
 /// How long the daemon waits for a key before checking commands again.
@@ -1545,6 +1554,26 @@ fn run_layout_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// Start a fresh daemon with the same arguments once the old one exits.
+fn restart_self() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // The new daemon needs the instance socket, which the old one releases
+    // only when it returns: wait briefly, then exec.
+    let _ = ProcessCommand::new("sh")
+        .arg("-c")
+        .arg("sleep 0.5; exec \"$@\"")
+        .arg("sh")
+        .arg(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
 /// Resolve `next` against the installed layouts; any other request is an id.
 fn resolve_layout_request(platform: &impl LayoutController, requested: &str) -> Option<String> {
     if requested != "next" {
@@ -1560,7 +1589,13 @@ fn resolve_layout_request(platform: &impl LayoutController, requested: &str) -> 
 }
 
 fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
-    let id = line.trim().strip_prefix("switch-layout ")?.trim();
+    let line = line.trim();
+    match line {
+        "quit" => return Some(IpcCommand::Quit),
+        "restart" => return Some(IpcCommand::Restart),
+        _ => {}
+    }
+    let id = line.strip_prefix("switch-layout ")?.trim();
     (!id.is_empty()).then(|| IpcCommand::SwitchLayout(id.to_string()))
 }
 
@@ -1803,15 +1838,26 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let mut deferred: Option<Deferred> = None;
     loop {
         if let Some(commands) = &commands {
-            while let Ok(IpcCommand::SwitchLayout(requested)) = commands.try_recv() {
-                if let Some(id) = resolve_layout_request(&platform, &requested) {
-                    match platform.set_layout(&id) {
-                        Ok(()) => {}
-                        Err(error) => eprintln!("retype: could not switch layout: {error}"),
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    IpcCommand::SwitchLayout(requested) => {
+                        if let Some(id) = resolve_layout_request(&platform, &requested) {
+                            match platform.set_layout(&id) {
+                                Ok(()) => {}
+                                Err(error) => {
+                                    eprintln!("retype: could not switch layout: {error}")
+                                }
+                            }
+                        }
+                        refresh_tray_layout(&layout_state, &platform);
+                        tray::refresh();
+                    }
+                    IpcCommand::Quit => return Ok(()),
+                    IpcCommand::Restart => {
+                        restart_self();
+                        return Ok(());
                     }
                 }
-                refresh_tray_layout(&layout_state, &platform);
-                tray::refresh();
             }
         }
         let shared = auto_switch_state.load(Ordering::Relaxed);
@@ -2544,14 +2590,23 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut deferred: Option<Deferred> = None;
     loop {
         if let Some(commands) = &commands {
-            while let Ok(IpcCommand::SwitchLayout(requested)) = commands.try_recv() {
-                if let Some(id) = resolve_layout_request(&input, &requested) {
-                    if let Err(error) = input.switch_layout(&id) {
-                        eprintln!("retype: could not switch layout: {error}");
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    IpcCommand::SwitchLayout(requested) => {
+                        if let Some(id) = resolve_layout_request(&input, &requested) {
+                            if let Err(error) = input.switch_layout(&id) {
+                                eprintln!("retype: could not switch layout: {error}");
+                            }
+                        }
+                        refresh_tray_layout(&layout_state, &input);
+                        tray::refresh();
+                    }
+                    IpcCommand::Quit => return Ok(()),
+                    IpcCommand::Restart => {
+                        restart_self();
+                        return Ok(());
                     }
                 }
-                refresh_tray_layout(&layout_state, &input);
-                tray::refresh();
             }
         }
         let shared = auto_switch_state.load(Ordering::Relaxed);
@@ -3310,7 +3365,9 @@ mod tests {
             Some(IpcCommand::SwitchLayout("us".into()))
         );
         assert_eq!(parse_ipc_command("switch-layout "), None);
-        assert_eq!(parse_ipc_command("quit"), None);
+        assert_eq!(parse_ipc_command("quit"), Some(IpcCommand::Quit));
+        assert_eq!(parse_ipc_command("restart\n"), Some(IpcCommand::Restart));
+        assert_eq!(parse_ipc_command("quit now"), None);
     }
 
     #[test]

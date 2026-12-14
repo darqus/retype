@@ -124,7 +124,7 @@ Total: 120 requirements — ✅ 52 · 🟡 2 · 🟠 53 · ❌ 13.
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
 | Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend, runtime-exercised in a GNOME/XWayland session. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Layout-switch is the default; paste remains available. |
-| Single instance | 🟠 | Session lock refuses a second daemon; no IPC yet to open a window in the running instance. |
+| Single instance | 🟠 | The session socket also carries layout, quit, and restart commands; no IPC yet to open a window in the running instance. |
 | Command-line interface | ✅ |  |
 | Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |
 | Upgrade and update behavior | ❌ |  |
@@ -155,7 +155,7 @@ Total: 120 requirements — ✅ 52 · 🟡 2 · 🟠 53 · ❌ 13.
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |
 | Corrupt configuration recovery | ✅ | Unparsable file moved to `config.conf.corrupt-<timestamp>` and reported |
-| Apply and save semantics | 🟠 |  |
+| Apply and save semantics | 🟠 | Sections save atomically and offer a restart through the instance socket; tray toggles apply immediately. No global cancel. |
 | Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |

@@ -208,7 +208,13 @@ impl ksni::Tray for RetypeTray {
             StandardItem {
                 label: i18n::tr(self.language, Msg::Quit).into(),
                 icon_name: "application-exit".into(),
-                activate: Box::new(|_| std::process::exit(0)),
+                activate: Box::new(|_| {
+                    // Let the daemon exit cleanly so it releases the grab and
+                    // any held key; fall back to a hard exit.
+                    if !retype_startup::instance::send_command("quit") {
+                        std::process::exit(0);
+                    }
+                }),
                 ..Default::default()
             }
             .into(),

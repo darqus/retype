@@ -1686,6 +1686,25 @@ fn run_data_command(args: &[String]) -> ExitCode {
     }
 }
 
+/// Whether a hotkey is a text-conversion action that can have nothing to do.
+fn is_convert_hotkey(id: &str) -> bool {
+    id.starts_with("convert") || id.contains("selection")
+}
+
+/// Briefly say that a hotkey had nothing to convert, without blocking input.
+fn report_unavailable(action: &str) {
+    let text = format!("Nothing to convert for {action}");
+    let notified = ProcessCommand::new("notify-send")
+        .args(["--app-name=Retype", "--expire-time=1500", "Retype", &text])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok();
+    if !notified {
+        sound::play(sound::SoundEvent::Cancelled);
+    }
+}
+
 /// Switch the layout of the running daemon through its instance socket.
 fn run_layout_command(args: &[String]) -> ExitCode {
     let Some(target) = args.first() else {
@@ -2074,13 +2093,17 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     pending_selection = Some(tool);
                     continue;
                 }
+                let hotkey_action = agent.on_hotkey(&id);
+                if hotkey_action.is_none() && is_convert_hotkey(&id) {
+                    report_unavailable(&id);
+                }
                 if let AgentAction::Switch {
                     target_language,
                     typed,
                     converted,
                     cursor_from_end,
                     ..
-                } = agent.on_hotkey(&id)
+                } = hotkey_action
                 {
                     // The manual action covers the same text.
                     deferred = None;
@@ -2879,6 +2902,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         });
         if let Some(id) = chord {
             action = agent.on_hotkey(&id);
+            if action.is_none() && is_convert_hotkey(&id) {
+                report_unavailable(&id);
+            }
             if let Some(suggestion) = agent.take_suggestion() {
                 offer_suggestion(&suggestion);
             }
@@ -2892,6 +2918,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 refresh_tray_layout(&layout_state, &input);
             } else {
                 action = agent.on_hotkey("convert-last-word");
+                if action.is_none() {
+                    report_unavailable("convert-last-word");
+                }
             }
         } else {
             let shared = auto_switch_state.load(Ordering::Relaxed);
@@ -3559,6 +3588,15 @@ mod tests {
         assert!(!sound_file_is_valid("/does/not/exist.wav"));
         let _ = std::fs::remove_file(good);
         let _ = std::fs::remove_file(bad);
+    }
+
+    #[test]
+    fn convert_hotkeys_are_recognized() {
+        assert!(is_convert_hotkey("convert-last-word"));
+        assert!(is_convert_hotkey("convert-selection"));
+        assert!(is_convert_hotkey("transliterate-selection"));
+        assert!(!is_convert_hotkey("toggle-auto-switch"));
+        assert!(!is_convert_hotkey("undo-conversion"));
     }
 
     #[test]

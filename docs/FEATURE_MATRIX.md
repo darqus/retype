@@ -24,8 +24,8 @@ Legend:
 | Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |
 | Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |
 | Replace the OS layout shortcut | ❌ | |
-| Rules and exceptions | 🟠 | Engine and rule matching exist; no rule editor |
-| Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss with `retype suggestions`. No dialog. |
+| Rules and exceptions | 🟠 | Engine, rule matching, and a basic editor in the settings window; no per-rule preview |
+| Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss in `retype suggestions` or the settings window |
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
 | Password/secure-field protection | 🟠 | AT-SPI on Linux, UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS |
@@ -44,7 +44,7 @@ Legend:
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | 🟠 | Linux CLI: `retype clipboard convert\|translit\|case`; no hotkey or UI |
 | Autocorrect snippets | 🟠 | Core expansion, cross-layout matching, `snippet = trigger => replacement` config, and a `|` cursor marker; no management UI |
-| Typo corrections | 🟠 | Edit-distance correction in the engine, opt-in with `autocorrect = true` (off by default); tray toggle is part of the UI work |
+| Typo corrections | 🟠 | Edit-distance correction in the engine, on by default (`autocorrect = true`), tray toggle and settings entry; only unambiguous or unique-transposition candidates |
 
 ## Data and history
 

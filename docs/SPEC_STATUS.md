@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
+Total: 120 requirements — ✅ 65 · 🟡 2 · 🟠 40 · ❌ 13.
 
 ## app-integration
 
@@ -26,7 +26,7 @@ Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
 | Elevated target handling on Windows | 🟠 | Detected and explained; does not restart elevated. |
 | Permission state on macOS | 🟠 |  |
 | Permission state on Linux | 🟠 |  |
-| Exclusion list management | 🟠 | Config CLI only; no UI. |
+| Exclusion list management | ✅ | `retype config` and the settings window (Exclusions section) |
 
 ## auto-switch
 
@@ -42,7 +42,7 @@ Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
 | No repeated switching of the same token | ✅ |  |
 | Cancel and undo | 🟠 | Undo hotkey and arrow reset; no per-token cancel window. |
 | Rules and exceptions | ✅ |  |
-| Learning suggestions | 🟠 | Counts repeated undos and records a suggestion; `retype suggestions accept|dismiss` acts on it. No in-app dialog. |
+| Learning suggestions | ✅ | Counts repeated undos; accept or dismiss with `retype suggestions` or in the settings window |
 | Global enable and disable | ✅ |  |
 | Deterministic evaluation | ✅ |  |
 
@@ -60,7 +60,7 @@ Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
 | Abbreviation correction | ❌ |  |
 | Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. Autocorrect is opt-in (`autocorrect = true`). |
 | Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
-| Snippet management | 🟠 | CLI: `retype snippets list|add|remove|enable|disable`; no settings UI. |
+| Snippet management | ✅ | CLI and the settings window (Snippets section) |
 
 ## hotkeys
 
@@ -68,7 +68,7 @@ Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
 | Default binding table | 🟠 | Toggle, undo, last-word conversion, and selection conversion |
-| Hotkey customization | 🟠 | `hotkey-<action> = chord` in the config for the main actions, `none` disables; no settings UI, Pause actions are fixed. |
+| Hotkey customization | 🟠 | Chords editable in the config and the settings window; the Pause/selection actions are fixed. |
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |
 | Hotkey suppression in sensitive contexts | ✅ |  |

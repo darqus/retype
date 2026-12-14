@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 58 · 🟡 2 · 🟠 47 · ❌ 13.
+Total: 120 requirements — ✅ 59 · 🟡 2 · 🟠 46 · ❌ 13.
 
 ## app-integration
 
@@ -70,7 +70,7 @@ Total: 120 requirements — ✅ 58 · 🟡 2 · 🟠 47 · ❌ 13.
 | Default binding table | 🟠 | Toggle, undo, last-word conversion, and selection conversion |
 | Hotkey customization | 🟠 | `hotkey-<action> = chord` in the config for the main actions, `none` disables; no settings UI, Pause actions are fixed. |
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
-| Supplementary directional switching | 🟠 | Left/right Shift switching exists in the shared agent; Caps Lock and complete platform verification remain open. |
+| Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |
 | Hotkey suppression in sensitive contexts | ✅ |  |
 | Independence from automatic switching | 🟠 | Toggle/undo work; character conversion is reset while auto-switch is off. |
 | Hotkey feedback | 🟠 |  |

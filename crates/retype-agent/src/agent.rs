@@ -344,7 +344,9 @@ impl Agent {
         if let Key::Char(c) = &event.key {
             if c.is_alphabetic() {
                 self.script = self.script.merge(Script::of(*c));
-            } else if !is_token_terminator(*c) {
+            } else if !is_token_terminator(*c) && !c.is_whitespace() {
+                // A separator ends the token; it must not hide the script of
+                // its content from the boundary decision.
                 self.script = Script::Other;
             }
         }
@@ -517,6 +519,61 @@ mod tests {
             }
         );
         assert_eq!(agent.active_layout(), "ru");
+    }
+
+    #[test]
+    fn switches_every_word_of_a_multi_word_run() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        let mut switches = Vec::new();
+        for c in "ghbdtn rfr ghbdtn ".chars() {
+            if let AgentAction::Switch {
+                typed, converted, ..
+            } = agent.on_key(press(Key::Char(c)))
+            {
+                switches.push((typed, converted));
+            }
+        }
+        assert_eq!(
+            switches,
+            vec![
+                ("ghbdtn ".to_string(), "привет ".to_string()),
+                ("rfr ".to_string(), "как ".to_string()),
+                ("ghbdtn ".to_string(), "привет ".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn autocorrects_a_misspelled_word() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("en");
+        assert_eq!(
+            typed(&mut agent, "teh "),
+            AgentAction::Switch {
+                target_language: "en".into(),
+                typed: "teh ".into(),
+                converted: "the ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_space_boundary_keeps_the_typed_script() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        // The OS reports a layout that does not match what was typed.
+        agent.set_active_layout("ru");
+        assert_eq!(
+            typed(&mut agent, "ghbdtn "),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ghbdtn ".into(),
+                converted: "привет ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
     }
 
     #[test]

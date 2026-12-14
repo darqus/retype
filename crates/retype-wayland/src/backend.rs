@@ -93,6 +93,8 @@ pub struct WaylandInput {
     paste_shortcut: PasteShortcut,
     injection: InjectionMode,
     layout_switch: LayoutSwitchShortcut,
+    /// Key codes pressed through the virtual keyboard and not released yet.
+    injected: Vec<u16>,
 }
 
 impl WaylandInput {
@@ -204,6 +206,7 @@ impl WaylandInput {
             paste_shortcut: PasteShortcut::CtrlV,
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
+            injected: Vec::new(),
         })
     }
 
@@ -432,16 +435,26 @@ impl WaylandInput {
             let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
             if result == 0 {
                 grabbed = true;
-                // Drain events queued by the kernel before the grab.
+                // Drain events queued by the kernel before the grab. The
+                // device fd is blocking, so poll with a zero timeout first:
+                // a plain read would wait for the next key forever.
                 let mut buffer = [0u8; 4096];
                 loop {
+                    let mut pollfd = libc::pollfd {
+                        fd: fd.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    let ready = unsafe { libc::poll(&mut pollfd, 1, 0) };
+                    if ready <= 0 {
+                        break;
+                    }
                     let read = unsafe {
                         libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len())
                     };
-                    if read > 0 {
-                        continue;
+                    if read <= 0 {
+                        break;
                     }
-                    break;
                 }
             }
         }
@@ -735,7 +748,13 @@ impl WaylandInput {
         let event = InputEvent::new(EventType::KEY.0, code.code(), value);
         self.virtual_keyboard
             .emit(&[event])
-            .map_err(|error| PlatformError::new(format!("uinput: {error}")))
+            .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
+        match value {
+            0 => self.injected.retain(|pressed| *pressed != code.code()),
+            _ if !self.injected.contains(&code.code()) => self.injected.push(code.code()),
+            _ => {}
+        }
+        Ok(())
     }
 }
 
@@ -864,36 +883,69 @@ impl WaylandInput {
     }
 
     /// Slower chord for compositor shortcuts, which expect a human-like hold.
+    ///
+    /// Releases every key it pressed even when a step fails: a key left down
+    /// repeats forever in the focused application.
     fn layout_chord(&mut self, modifiers: &[KeyCode], key: KeyCode) -> Result<()> {
+        let mut result = Ok(());
+        let mut pressed = Vec::new();
         for modifier in modifiers {
-            self.key(*modifier, 1)?;
+            pressed.push(*modifier);
+            if let Err(error) = self.key(*modifier, 1) {
+                result = Err(error);
+                break;
+            }
             thread::sleep(Duration::from_millis(30));
         }
-        self.key(key, 1)?;
-        thread::sleep(Duration::from_millis(60));
-        self.key(key, 0)?;
-        thread::sleep(Duration::from_millis(30));
-        for modifier in modifiers.iter().rev() {
-            self.key(*modifier, 0)?;
+        if result.is_ok() {
+            if let Err(error) = self.key(key, 1) {
+                result = Err(error);
+            } else {
+                thread::sleep(Duration::from_millis(60));
+                if let Err(error) = self.key(key, 0) {
+                    result = Err(error);
+                }
+            }
+        }
+        for modifier in pressed.iter().rev() {
+            if let Err(error) = self.key(*modifier, 0) {
+                if result.is_ok() {
+                    result = Err(error);
+                }
+            }
             thread::sleep(Duration::from_millis(30));
         }
-        Ok(())
+        result
     }
 
     fn modifier_combo(&mut self, keys: &[KeyCode]) -> Result<()> {
+        let mut result = Ok(());
+        let mut pressed = Vec::new();
         for key in keys {
-            self.key(*key, 1)?;
+            pressed.push(*key);
+            if let Err(error) = self.key(*key, 1) {
+                result = Err(error);
+                break;
+            }
             thread::sleep(Duration::from_millis(30));
         }
-        for key in keys.iter().rev() {
-            self.key(*key, 0)?;
+        for key in pressed.iter().rev() {
+            if let Err(error) = self.key(*key, 0) {
+                if result.is_ok() {
+                    result = Err(error);
+                }
+            }
             thread::sleep(Duration::from_millis(30));
         }
-        Ok(())
+        result
     }
 
     fn type_direct(&mut self, text: &str) -> Result<()> {
-        for key in self.keymap.plan_text(text)? {
+        // Plan against the layout that will interpret the keys: the
+        // compositor owns it for Wayland clients, while XWayland's mirror can
+        // lag behind or stay on the group of an unrelated X11 window.
+        let group = self.current_group()?;
+        for key in self.keymap.plan_text_in(group, text)? {
             if key.shift {
                 self.key(KeyCode(KEY_LEFTSHIFT), 1)?;
             }
@@ -987,6 +1039,11 @@ impl SecureInputProvider for WaylandInput {
 
 impl Drop for WaylandInput {
     fn drop(&mut self) {
+        // A key left pressed keeps repeating in the focused application.
+        for code in std::mem::take(&mut self.injected) {
+            let event = InputEvent::new(EventType::KEY.0, code, 0);
+            let _ = self.virtual_keyboard.emit(&[event]);
+        }
         while self.grab_holds > 0 {
             self.ungrab();
         }

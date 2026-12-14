@@ -60,6 +60,16 @@ impl WaylandKeymap {
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| PlatformError::new("X11: key code below the evdev offset"))
     }
+
+    /// Plan the evdev keys needed to type `text` in an explicit layout group.
+    pub fn plan_text_in(&self, group: usize, text: &str) -> Result<Vec<EvdevKey>> {
+        self.x11
+            .plan_text_in(group, text)?
+            .into_iter()
+            .map(evdev_key)
+            .collect::<Option<Vec<_>>>()
+            .ok_or_else(|| PlatformError::new("X11: key code below the evdev offset"))
+    }
 }
 
 fn x11_keycode(evdev_keycode: u16) -> Option<u8> {

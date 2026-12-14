@@ -949,6 +949,11 @@ impl X11Platform {
     /// Plan the key events needed to type `text` in the active layout.
     pub fn plan_text(&self, text: &str) -> Result<Vec<PlannedKey>> {
         let group = read_group(&self.conn)?;
+        self.plan_text_in(group, text)
+    }
+
+    /// Plan the key events needed to type `text` in an explicit layout group.
+    pub fn plan_text_in(&self, group: usize, text: &str) -> Result<Vec<PlannedKey>> {
         let layout = self
             .layouts
             .get(group)

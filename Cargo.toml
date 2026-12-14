@@ -25,7 +25,8 @@ license = "MIT"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-panic = "abort"
+# Unwind (the default) so a panic in a worker thread does not kill the whole
+# agent and so the input backend's Drop still releases the grab and held keys.
 
 [workspace.metadata.scripts]
 # Visible in the Cargo Scripts VS Code panel via `cargo run-script <name>`.

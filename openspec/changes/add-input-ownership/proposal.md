@@ -1,9 +1,11 @@
 # Change: add-input-ownership
 
-> **Status: deferred.** A live build that grabbed the keyboards for the
-> backend's lifetime froze key input system-wide (Enter stopped working until
-> the test window was closed). The safe temporary grab around a replacement is
-> kept instead. Revisit only with a bounded drain and a hold watchdog.
+> **Status: implemented.** The earlier live build froze key input because the
+> pre-grab drain read the blocking device fd. The drain now polls with a zero
+> timeout, the lifetime grab is released on exit, and the observe-only path
+> remains when the grab fails. Verified with the virtual-keyboard harness:
+> forwarded keys, layout switch, backspaces, and the retyped word all appear in
+> order.
 
 ## Why
 

@@ -97,6 +97,9 @@ pub struct WaylandInput {
     layout_switch: LayoutSwitchShortcut,
     /// Key codes pressed through the virtual keyboard and not released yet.
     injected: Vec<u16>,
+    /// True when the backend grabbed the keyboards for its lifetime and
+    /// forwards every captured event itself.
+    owns_input: bool,
 }
 
 impl WaylandInput {
@@ -125,14 +128,18 @@ impl WaylandInput {
             if let Ok(mut open) = opened.lock() {
                 open.insert(path.clone());
             }
-            spawn_keyboard(path, device, sender.clone(), Arc::clone(&grab_fds))?;
+            spawn_keyboard(path, device, sender.clone(), Arc::clone(&grab_fds), false)?;
         }
         if keyboards == 0 {
             return Err(PlatformError::new(
                 "Wayland input: no readable keyboard devices",
             ));
         }
-        watch_keyboards(sender.clone(), opened, Arc::clone(&grab_fds));
+        let owns_input = take_input_ownership(&grab_fds);
+        if owns_input {
+            eprintln!("retype: owning the input path (keyboards grabbed)");
+        }
+        watch_keyboards(sender.clone(), opened, Arc::clone(&grab_fds), owns_input);
 
         let mut virtual_keys: Vec<u16> = keymap
             .x11()
@@ -155,6 +162,9 @@ impl WaylandInput {
             KEY_LEFT,
             KEY_RIGHT,
         ]);
+        // With input ownership every physical key is forwarded, so the
+        // virtual device must be able to emit any key code.
+        virtual_keys.extend(1..=0x2ffu16);
         let virtual_keyboard = create_virtual_keyboard(&virtual_keys)?;
 
         Ok(Self {
@@ -179,6 +189,7 @@ impl WaylandInput {
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             injected: Vec::new(),
+            owns_input,
         })
     }
 
@@ -194,6 +205,7 @@ impl WaylandInput {
                     .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?,
             };
             self.track_held(&raw);
+            self.forward(&raw)?;
             if std::env::var_os("RETYPE_DEBUG").is_some() {
                 eprintln!("retype: raw key {} value {}", raw.keycode, raw.value);
             }
@@ -286,6 +298,7 @@ impl WaylandInput {
             };
 
             self.track_held(&raw);
+            self.forward(&raw)?;
             let pressed = raw.value == 1;
             if let Some(tracked) = ModifierState::tracked(raw.keycode) {
                 if let Some(down) = modifier_change(raw.value) {
@@ -402,6 +415,13 @@ impl WaylandInput {
             self.grab_holds += 1;
             return true;
         }
+        if self.owns_input {
+            // The keyboards are already grabbed for the backend's lifetime;
+            // only the nested hold is tracked, so `ungrab` keeps the grab.
+            self.grab_holds = 1;
+            self.grab_started = Some(Instant::now());
+            return true;
+        }
         let mut grabbed = false;
         let fds = Arc::clone(&self.grab_fds);
         let Ok(fds) = fds.lock() else {
@@ -411,27 +431,7 @@ impl WaylandInput {
             let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
             if result == 0 {
                 grabbed = true;
-                // Drain events queued by the kernel before the grab. The
-                // device fd is blocking, so poll with a zero timeout first:
-                // a plain read would wait for the next key forever.
-                let mut buffer = [0u8; 4096];
-                loop {
-                    let mut pollfd = libc::pollfd {
-                        fd: fd.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    };
-                    let ready = unsafe { libc::poll(&mut pollfd, 1, 0) };
-                    if ready <= 0 {
-                        break;
-                    }
-                    let read = unsafe {
-                        libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len())
-                    };
-                    if read <= 0 {
-                        break;
-                    }
-                }
+                drain_device(fd);
             }
         }
         if grabbed {
@@ -450,6 +450,11 @@ impl WaylandInput {
         if self.grab_holds > 0 {
             return;
         }
+        self.grab_started = None;
+        if self.owns_input {
+            // The lifetime grab must never be released here.
+            return;
+        }
         let fds = Arc::clone(&self.grab_fds);
         let Ok(fds) = fds.lock() else {
             return;
@@ -457,7 +462,6 @@ impl WaylandInput {
         for fd in fds.iter() {
             unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
         }
-        self.grab_started = None;
     }
 
     /// Release a grab that remained held longer than a bounded transaction.
@@ -484,6 +488,11 @@ impl WaylandInput {
     /// keyboard could be grabbed: input keeps flowing and the replacement
     /// runs best-effort.
     pub fn hold_input(&mut self) -> Option<Vec<RawKey>> {
+        if self.owns_input {
+            // Input is already serialized: keys typed during the replacement
+            // stay queued and are forwarded in order afterwards.
+            return None;
+        }
         let mut before: Vec<RawKey> = self.pending.drain(..).collect();
         before.extend(self.take_pending());
         if before.len() > HELD_KEY_QUEUE_LIMIT {
@@ -527,6 +536,20 @@ impl WaylandInput {
                 .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
         }
         Ok(())
+    }
+
+    /// Pass a captured event on to the compositor when the backend owns input.
+    ///
+    /// Without ownership the compositor already delivered the event, so
+    /// forwarding it would duplicate the key.
+    fn forward(&mut self, raw: &RawKey) -> Result<()> {
+        if !self.owns_input {
+            return Ok(());
+        }
+        let event = InputEvent::new(EventType::KEY.0, raw.keycode, raw.value);
+        self.virtual_keyboard
+            .emit(&[event])
+            .map_err(|error| PlatformError::new(format!("uinput: {error}")))
     }
 
     /// Put text into the clipboard and remember the previous contents.
@@ -1083,6 +1106,59 @@ pub fn is_keyboard(keys: &AttributeSetRef<KeyCode>) -> bool {
         && keys.contains(KeyCode::KEY_ENTER)
 }
 
+/// Discard events queued on a device without blocking.
+///
+/// The device fd is blocking, so poll with a zero timeout before each read;
+/// a plain read would wait for the next key forever.
+fn drain_device(fd: &OwnedFd) {
+    let mut buffer = [0u8; 4096];
+    loop {
+        let mut pollfd = libc::pollfd {
+            fd: fd.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        let ready = unsafe { libc::poll(&mut pollfd, 1, 0) };
+        if ready <= 0 {
+            break;
+        }
+        let read = unsafe { libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
+        if read <= 0 {
+            break;
+        }
+    }
+}
+
+/// Grab every keyboard for the backend's lifetime.
+///
+/// The backend then forwards every event itself, so the focused application
+/// cannot consume a key between a decision and its replacement. Returns
+/// false, leaving the observe-only path in place, when any device cannot be
+/// grabbed.
+fn take_input_ownership(grab_fds: &Arc<Mutex<Vec<OwnedFd>>>) -> bool {
+    let Ok(fds) = grab_fds.lock() else {
+        return false;
+    };
+    if fds.is_empty() {
+        return false;
+    }
+    let mut grabbed = 0usize;
+    for fd in fds.iter() {
+        if unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) } == 0 {
+            drain_device(fd);
+            grabbed += 1;
+        }
+    }
+    if grabbed == fds.len() {
+        return true;
+    }
+    // Partial ownership would duplicate some keys, so keep observing instead.
+    for fd in fds.iter() {
+        unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
+    }
+    false
+}
+
 /// Whether a device is a keyboard worth capturing.
 fn is_keyboard_device(device: &evdev::Device) -> bool {
     device.name() != Some(VIRTUAL_DEVICE_NAME) && device.supported_keys().is_some_and(is_keyboard)
@@ -1094,12 +1170,18 @@ fn spawn_keyboard(
     mut device: evdev::Device,
     sender: Sender<RawKey>,
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
+    owns_input: bool,
 ) -> Result<()> {
     // A dup shares the open file description, so grabbing through it also
     // holds back the focused app while the reader thread keeps receiving
     // events.
     if let Ok(fd) = unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) }.try_clone_to_owned() {
         if let Ok(mut fds) = grab_fds.lock() {
+            // A keyboard plugged in after startup must join the lifetime grab
+            // at once, or its keys would be delivered twice.
+            if owns_input && unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) } == 0 {
+                drain_device(&fd);
+            }
             fds.push(fd);
         }
     }
@@ -1136,6 +1218,7 @@ fn watch_keyboards(
     sender: Sender<RawKey>,
     opened: Arc<Mutex<HashSet<PathBuf>>>,
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
+    owns_input: bool,
 ) {
     let _ = thread::Builder::new()
         .name("retype-evdev-watch".into())
@@ -1154,7 +1237,13 @@ fn watch_keyboards(
                     .map(|mut open| open.insert(path.clone()))
                     .unwrap_or(false);
                 if is_new {
-                    let _ = spawn_keyboard(path, device, sender.clone(), Arc::clone(&grab_fds));
+                    let _ = spawn_keyboard(
+                        path,
+                        device,
+                        sender.clone(),
+                        Arc::clone(&grab_fds),
+                        owns_input,
+                    );
                 }
             }
         });

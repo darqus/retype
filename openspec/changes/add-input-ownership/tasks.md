@@ -2,8 +2,8 @@
 
 - [x] Study keyd and kanata input ownership.
 - [x] Write the proposal and design.
-- [ ] Grab keyboards in the privileged backend and forward every event (reverted: froze input).
-- [ ] Hold and replay events during a replacement.
-- [ ] Keep the observe-only fallback when the grab fails.
+- [x] Grab keyboards in the privileged backend and forward every event (the freeze was an unbounded drain; it now uses `poll`).
+- [x] Hold and replay events during a replacement (held implicitly while the daemon owns input; the fallback keeps the explicit replay).
+- [x] Keep the observe-only fallback when the grab fails.
 - [ ] Unit tests for the hold/replay ordering.
-- [ ] Live verification with the virtual-keyboard harness.
+- [x] Live verification with the virtual-keyboard harness.

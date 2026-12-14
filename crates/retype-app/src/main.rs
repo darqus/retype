@@ -62,6 +62,7 @@ enum Command {
     Suggestions,
     InputAccess,
     Layout,
+    Data,
     Settings,
     AutostartEnable,
     AutostartDisable,
@@ -130,6 +131,7 @@ fn main() -> ExitCode {
         }
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::Layout => run_layout_command(&cli.positionals),
+        Command::Data => run_data_command(&cli.positionals),
         Command::Settings => run_settings_window(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
@@ -205,6 +207,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "suggestions" => cli.command = Command::Suggestions,
             "input-access" => cli.command = Command::InputAccess,
             "layout" => cli.command = Command::Layout,
+            "data" => cli.command = Command::Data,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
@@ -236,6 +239,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::Suggestions
                         | Command::InputAccess
                         | Command::Layout
+                        | Command::Data
                 ) =>
             {
                 cli.positionals.push(other.to_string());
@@ -308,6 +312,8 @@ USAGE:
                                   inspect, request, or revoke Wayland input
                                   access
     retype layout next|<id>       switch the running daemon's layout
+    retype data status|delete [--yes]
+                                  inspect or delete all local Retype data
     retype --version              print the version
     retype --help                 print this help
 
@@ -1005,6 +1011,7 @@ fn edit_troubleshooting(config: &mut Config, path: Option<&std::path::Path>) -> 
             ("Export settings".to_string(), false),
             ("Import settings".to_string(), false),
             ("Reset to defaults".to_string(), false),
+            ("Delete all local data".to_string(), false),
         ],
     );
     match choice.as_deref() {
@@ -1042,6 +1049,14 @@ fn edit_troubleshooting(config: &mut Config, path: Option<&std::path::Path>) -> 
                 *config = Config::default();
             }
             confirmed
+        }
+        Some("Delete all local data") => {
+            let confirmed = zenity_confirm("Delete settings, clipboard history, and diary?");
+            if confirmed && remove_user_data(&user_data_paths()) {
+                *config = Config::default();
+                zenity_info("Deleted. Settings return to defaults.");
+            }
+            false
         }
         _ => false,
     }
@@ -1598,6 +1613,71 @@ enum IpcCommand {
 
 /// How long the daemon waits for a key before checking commands again.
 const COMMAND_POLL: Duration = Duration::from_millis(200);
+
+/// Directories holding this user's Retype data.
+fn user_data_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(config) = retype_config::default_path() {
+        if let Some(dir) = config.parent() {
+            paths.push(dir.to_path_buf());
+        }
+    }
+    if let Some(dir) = retype_config::data_dir() {
+        paths.push(dir);
+    }
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
+    if let Some(cache) = cache {
+        paths.push(cache.join("retype"));
+    }
+    paths
+}
+
+/// Remove the given data directories. Returns false on a real error.
+fn remove_user_data(paths: &[PathBuf]) -> bool {
+    let mut ok = true;
+    for path in paths {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => println!("removed: {}", path.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("retype: {}: {error}", path.display());
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
+/// `retype data status|delete`
+fn run_data_command(args: &[String]) -> ExitCode {
+    let paths = user_data_paths();
+    match args.first().map(String::as_str) {
+        Some("status") => {
+            for path in &paths {
+                let state = if path.exists() { "present" } else { "absent" };
+                println!("{state}: {}", path.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Some("delete") | None => {
+            if !confirm(args, "Delete all Retype data (settings, history, diary)?") {
+                return ExitCode::SUCCESS;
+            }
+            if remove_user_data(&paths) {
+                println!("settings return to defaults on the next start");
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown data action `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 /// Switch the layout of the running daemon through its instance socket.
 fn run_layout_command(args: &[String]) -> ExitCode {
@@ -3442,6 +3522,19 @@ mod tests {
             matches!(action, AgentAction::Switch { ref converted, .. } if converted == "the "),
             "unexpected action: {action:?}"
         );
+    }
+
+    #[test]
+    fn removes_data_directories_and_ignores_missing_ones() {
+        let root = std::env::temp_dir().join(format!("retype-data-{}", std::process::id()));
+        let present = root.join("present");
+        std::fs::create_dir_all(&present).unwrap();
+        std::fs::write(present.join("config.conf"), "sound = true\n").unwrap();
+        let missing = root.join("missing");
+        assert!(remove_user_data(&[present.clone(), missing.clone()]));
+        assert!(!present.exists());
+        assert!(!missing.exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

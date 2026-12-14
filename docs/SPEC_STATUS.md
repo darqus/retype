@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 56 · 🟡 2 · 🟠 49 · ❌ 13.
+Total: 120 requirements — ✅ 57 · 🟡 2 · 🟠 48 · ❌ 13.
 
 ## app-integration
 
@@ -141,7 +141,7 @@ Total: 120 requirements — ✅ 56 · 🟡 2 · 🟠 49 · ❌ 13.
 | Local file protection | 🟠 |  |
 | Encryption at rest | 🟠 | The diary is encrypted when a password is set; the clipboard history is not. |
 | Just-in-time permission requests | 🟠 |  |
-| User data deletion | 🟠 |  |
+| User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
 | Update integrity | ❌ | No updater exists yet. |
 | Documented threat model | 🟠 |  |
 | Minimal accessibility data use | 🟠 |  |

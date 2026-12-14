@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 50 · 🟡 2 · 🟠 55 · ❌ 13.
+Total: 120 requirements — ✅ 52 · 🟡 2 · 🟠 53 · ❌ 13.
 
 ## app-integration
 
@@ -151,10 +151,10 @@ Total: 120 requirements — ✅ 50 · 🟡 2 · 🟠 55 · ❌ 13.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Settings interface | 🟠 |  |
-| Versioned configuration | 🟠 | No schema version or migration yet. |
+| Versioned configuration | ✅ | `version = N`; older files load with defaults for new keys, newer files are refused and left untouched |
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |
-| Corrupt configuration recovery | 🟠 | Errors are reported; no automatic backup and reset. |
+| Corrupt configuration recovery | ✅ | Unparsable file moved to `config.conf.corrupt-<timestamp>` and reported |
 | Apply and save semantics | 🟠 |  |
 | Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |

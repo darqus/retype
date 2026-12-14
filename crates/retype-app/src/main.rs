@@ -1599,12 +1599,16 @@ fn start_ipc_commands(
 
 /// Runtime startup must keep working when one local setting is corrupt.
 fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
-    let (config, recovery) = Config::load_recovering(path);
-    if let Some((error, backup)) = recovery {
-        eprintln!(
-            "retype: invalid configuration ({error}); using defaults, original kept at {}",
-            backup.display()
-        );
+    let (config, error, backup) = Config::load_recovering(path);
+    if let Some(error) = error {
+        match backup {
+            Some(backup) => eprintln!(
+                "retype: invalid configuration ({error}); using defaults, \
+                 original kept at {}",
+                backup.display()
+            ),
+            None => eprintln!("retype: {error}; using defaults and leaving the file untouched"),
+        }
     }
     config
 }

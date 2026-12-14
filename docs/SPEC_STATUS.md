@@ -1,6 +1,6 @@
 # Requirement status
 
-Status snapshot: 2026-12-11.
+Status snapshot: 2026-12-14.
 
 Line-by-line status for every requirement in
 `openspec/changes/add-retype-desktop-switcher/specs/`.
@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 55 · ❌ 14.
+Total: 120 requirements — ✅ 50 · 🟡 2 · 🟠 55 · ❌ 13.
 
 ## app-integration
 
@@ -123,7 +123,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 55 · ❌ 14.
 | Windows backend behavior | 🟡 |  |
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
-| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Paste stays the default; switching through the compositor shortcut is confirmed against the exact layout. |
+| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend, runtime-exercised in a GNOME/XWayland session. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Layout-switch is the default; paste remains available. |
 | Single instance | 🟠 | Session lock refuses a second daemon; no IPC yet to open a window in the running instance. |
 | Command-line interface | ✅ |  |
 | Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |
@@ -156,7 +156,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 55 · ❌ 14.
 | Atomic persistence | ✅ |  |
 | Corrupt configuration recovery | 🟠 | Errors are reported; no automatic backup and reset. |
 | Apply and save semantics | 🟠 |  |
-| Export, import, and reset | ❌ |  |
+| Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |
 | Sound events | 🟠 | One switch sound; per-event configuration missing. |
@@ -184,7 +184,7 @@ Total: 120 requirements — ✅ 49 · 🟡 2 · 🟠 55 · ❌ 14.
 | Delete-and-retype replacement | ✅ |  |
 | Preflight editability check | 🟠 | Windows uses UI Automation plus Win32 fallback; live field coverage is platform-dependent. |
 | Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
-| Input serialization during replacement | 🟠 | Replacements wait for the triggering key's release and for a typing pause, and the unconverted tail is not retyped in the target layout. Full grab-plus-replay ownership on Wayland is deferred. |
+| Input serialization during replacement | 🟠 | Replacements wait for the triggering key's release and for a typing pause, the pre-grab queue drain is bounded with `poll()`, and direct typing is planned against the compositor's layout group. Full grab-plus-replay ownership on Wayland is deferred (`add-input-ownership`). |
 | Transaction timeout and rollback | ✅ |  |
 | Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
 | Characters not reachable from the active layout | 🟠 |  |

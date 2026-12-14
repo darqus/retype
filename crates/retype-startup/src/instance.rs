@@ -51,6 +51,30 @@ impl InstanceGuard {
             _inner: imp::Guard::acquire()?,
         })
     }
+
+    /// A listener another thread can accept commands on (Unix only).
+    #[cfg(unix)]
+    pub fn command_listener(&self) -> Option<std::os::unix::net::UnixListener> {
+        self._inner.command_listener()
+    }
+}
+
+/// Path of the running instance's command socket (Unix only).
+#[cfg(unix)]
+pub fn socket_path() -> std::path::PathBuf {
+    imp::socket_path()
+}
+
+/// Send one command line to a running instance.
+///
+/// Returns false when no instance is listening.
+#[cfg(unix)]
+pub fn send_command(command: &str) -> bool {
+    use std::io::Write;
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(socket_path()) else {
+        return false;
+    };
+    writeln!(stream, "{command}").is_ok()
 }
 
 #[cfg(unix)]
@@ -72,6 +96,11 @@ mod imp {
     impl Guard {
         pub fn acquire() -> Result<Self, InstanceError> {
             acquire_at(&socket_path())
+        }
+
+        /// A second handle on the command socket, for the IPC thread.
+        pub fn command_listener(&self) -> Option<UnixListener> {
+            self._listener.try_clone().ok()
         }
     }
 

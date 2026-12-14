@@ -311,7 +311,10 @@ impl WaylandInput {
                     self.modifiers.update(raw.keycode, down);
                 }
                 if tracked == TrackedKey::CapsLock {
-                    continue;
+                    if raw.value == 2 {
+                        continue;
+                    }
+                    return Ok(Some(self.event(Key::Modifier(Modifier::CapsLock), pressed)));
                 }
                 let key = match tracked {
                     TrackedKey::Shift if raw.keycode == KEY_LEFTSHIFT => Key::ShiftLeft,

@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 59 · 🟡 2 · 🟠 46 · ❌ 13.
+Total: 120 requirements — ✅ 60 · 🟡 2 · 🟠 45 · ❌ 13.
 
 ## app-integration
 
@@ -81,7 +81,7 @@ Total: 120 requirements — ✅ 59 · 🟡 2 · 🟠 46 · ❌ 13.
 | --- | --- | --- |
 | Tray indicator | ✅ |  |
 | Indicator click behavior | 🟠 |  |
-| Application menu | 🟠 |  |
+| Application menu | ✅ | Auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit |
 | Floating indicator | ✅ |  |
 | Indicator appearance | 🟠 | Text/badge; no flags, pinning, or full brightness options. |
 | Indicator accessibility and localization | 🟠 | `ui-language = en|ru` localizes the tray; the floating indicator is not exposed to assistive technology yet. |

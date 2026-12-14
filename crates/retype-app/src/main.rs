@@ -607,6 +607,10 @@ fn edit_general(config: &mut Config) -> bool {
             ("sound".to_string(), config.sound),
             ("learn-suggestions".to_string(), config.learn_suggestions),
             ("shift-switch".to_string(), config.shift_switch),
+            (
+                "ignore-hotkeys-paused".to_string(),
+                config.ignore_hotkeys_paused,
+            ),
         ],
     ) {
         for key in [
@@ -615,6 +619,7 @@ fn edit_general(config: &mut Config) -> bool {
             "sound",
             "learn-suggestions",
             "shift-switch",
+            "ignore-hotkeys-paused",
         ] {
             let value = if selected(&items, key) {
                 "true"
@@ -1863,6 +1868,7 @@ fn configure_agent(agent: &mut Agent, config: &Config) {
         Duration::from_millis(config.short_press_ms),
     );
     agent.set_shift_switch(config.shift_switch);
+    agent.set_ignore_hotkeys_when_paused(config.ignore_hotkeys_paused);
 }
 
 /// Remember a rule suggestion and tell the user how to accept it.

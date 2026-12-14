@@ -72,7 +72,7 @@ Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |
 | Hotkey suppression in sensitive contexts | ✅ |  |
-| Independence from automatic switching | ✅ | Toggle, undo, and manual last-word conversion keep working; the token buffer is kept while auto-switch is off |
+| Independence from automatic switching | ✅ | Toggle, undo, and manual last-word conversion keep working; `ignore-hotkeys-paused` suppresses actions while off (the toggle stays) |
 | Hotkey feedback | ✅ | A non-blocking `notify-send` message (sound fallback) when a convert hotkey has nothing to convert |
 
 ## indicator-and-menu

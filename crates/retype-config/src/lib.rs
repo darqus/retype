@@ -148,6 +148,8 @@ pub struct Config {
     pub ignore_hotkeys_paused: bool,
     /// Show the tray and floating layout indicators.
     pub indicator: bool,
+    /// Keep the floating indicator at full brightness while auto-switch is off.
+    pub indicator_bright: bool,
     /// Optional floating X11 layout indicator.
     pub floating_indicator: bool,
     pub autocorrect: bool,
@@ -202,6 +204,7 @@ impl Default for Config {
             shift_switch: true,
             ignore_hotkeys_paused: false,
             indicator: true,
+            indicator_bright: false,
             floating_indicator: false,
             autocorrect: true,
             dictionary_en: None,
@@ -326,6 +329,7 @@ impl Config {
                 self.sounds.set(&key["sound-".len()..], value)?;
             }
             "indicator" => self.indicator = parse_bool(line, value)?,
+            "indicator-bright" => self.indicator_bright = parse_bool(line, value)?,
             "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
@@ -446,6 +450,7 @@ impl Config {
             "ignore-hotkeys-paused" => Some(self.ignore_hotkeys_paused.to_string()),
             key if key.starts_with("sound-") => Some(self.sounds.get(&key["sound-".len()..])),
             "indicator" => Some(self.indicator.to_string()),
+            "indicator-bright" => Some(self.indicator_bright.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
@@ -498,6 +503,7 @@ impl Config {
             out.push_str(&format!("sound-{event} = {value}\n"));
         }
         out.push_str(&format!("indicator = {}\n", self.indicator));
+        out.push_str(&format!("indicator-bright = {}\n", self.indicator_bright));
         out.push_str(&format!(
             "floating-indicator = {}\n",
             self.floating_indicator

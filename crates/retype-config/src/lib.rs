@@ -16,6 +16,9 @@ use retype_core::{MatchMode, RuleAction};
 pub mod suggestions;
 use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier, PasteShortcut};
 
+/// Current settings schema version, written as `version = N`.
+pub const SCHEMA_VERSION: u32 = 1;
+
 /// Language of the user interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UiLanguage {
@@ -223,6 +226,22 @@ impl Config {
 
     fn apply(&mut self, line: usize, key: &str, value: &str) -> Result<(), ConfigError> {
         match key {
+            "version" => {
+                let version: u32 = value.parse().map_err(|_| {
+                    ConfigError::at(line, format!("expected a number, got `{value}`"))
+                })?;
+                if version > SCHEMA_VERSION {
+                    return Err(ConfigError::at(
+                        line,
+                        format!(
+                            "settings were written by a newer Retype \
+                             (schema {version}, this build supports {SCHEMA_VERSION})"
+                        ),
+                    ));
+                }
+                // Older schemas need no conversion yet: keys that did not
+                // exist then fall back to the documented defaults.
+            }
             "auto-switch" => self.auto_switch = parse_bool(line, value)?,
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
@@ -373,6 +392,7 @@ impl Config {
             "paste-shortcut" => Some(self.paste_shortcut.as_str().to_string()),
             "injection" => Some(self.injection.as_str().to_string()),
             "layout-switch" => Some(self.layout_switch.as_str().to_string()),
+            "version" => Some(SCHEMA_VERSION.to_string()),
             _ => None,
         }
     }
@@ -380,6 +400,7 @@ impl Config {
     /// Serialize to the configuration format.
     pub fn to_text(&self) -> String {
         let mut out = String::new();
+        out.push_str(&format!("version = {SCHEMA_VERSION}\n"));
         out.push_str(&format!("auto-switch = {}\n", self.auto_switch));
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
@@ -544,21 +565,40 @@ impl Config {
 
     /// Load, keeping an unparsable file instead of silently ignoring it.
     ///
-    /// Returns the defaults and the backup path when the file was moved
-    /// aside, so the caller can tell the user where their bytes went.
-    pub fn load_recovering(path: Option<&Path>) -> (Self, Option<(ConfigError, PathBuf)>) {
+    /// Returns the defaults, the error, and - when the file was moved aside -
+    /// the backup path, so the caller can tell the user where their bytes
+    /// went. A file from a newer release is never moved: it is left for that
+    /// release to read.
+    pub fn load_recovering(path: Option<&Path>) -> (Self, Option<ConfigError>, Option<PathBuf>) {
         match Self::load(path) {
-            Ok(config) => (config, None),
+            Ok(config) => (config, None, None),
             Err(error) => {
                 let target = path.map(Path::to_path_buf).or_else(default_path);
-                let backup = target.as_deref().and_then(backup_corrupt);
-                match backup {
-                    Some(backup) => (Self::default(), Some((error, backup))),
-                    None => (Self::default(), None),
-                }
+                let newer = target
+                    .as_deref()
+                    .and_then(|path| fs::read_to_string(path).ok())
+                    .and_then(|text| declared_version(&text))
+                    .is_some_and(|version| version > SCHEMA_VERSION);
+                let backup = if newer {
+                    None
+                } else {
+                    target.as_deref().and_then(backup_corrupt)
+                };
+                (Self::default(), Some(error), backup)
             }
         }
     }
+}
+
+/// Schema version a settings text declares, if any.
+fn declared_version(text: &str) -> Option<u32> {
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if key.trim() != "version" {
+            return None;
+        }
+        value.trim().parse().ok()
+    })
 }
 
 /// Move an unreadable settings file to a timestamped sibling.
@@ -799,6 +839,34 @@ fn windows_path(appdata: Option<&OsStr>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn schema_version_round_trips() {
+        let config = Config::parse("auto-switch = false\n").unwrap();
+        let text = config.to_text();
+        assert!(text.starts_with("version = 1\n"), "{text}");
+        assert_eq!(Config::parse(&text).unwrap(), config);
+        assert_eq!(config.get("version").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn a_newer_schema_is_refused() {
+        let error = Config::parse("version = 99\nauto-switch = true\n").unwrap_err();
+        assert!(error.to_string().contains("newer Retype"), "{error}");
+    }
+
+    #[test]
+    fn a_newer_schema_file_is_left_in_place() {
+        let path =
+            std::env::temp_dir().join(format!("retype-newer-schema-{}.conf", std::process::id()));
+        fs::write(&path, "version = 99\nauto-switch = true\n").unwrap();
+        let (config, error, backup) = Config::load_recovering(Some(&path));
+        assert_eq!(config, Config::default());
+        assert!(error.is_some());
+        assert!(backup.is_none());
+        assert!(path.exists());
+        let _ = fs::remove_file(&path);
+    }
 
     #[test]
     fn data_dir_follows_the_platform_convention() {

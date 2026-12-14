@@ -1599,13 +1599,14 @@ fn start_ipc_commands(
 
 /// Runtime startup must keep working when one local setting is corrupt.
 fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
-    match Config::load(path) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("retype: invalid configuration; using defaults: {error}");
-            Config::default()
-        }
+    let (config, recovery) = Config::load_recovering(path);
+    if let Some((error, backup)) = recovery {
+        eprintln!(
+            "retype: invalid configuration ({error}); using defaults, original kept at {}",
+            backup.display()
+        );
     }
+    config
 }
 
 /// Apply the settings that shape the shared agent.
@@ -3242,15 +3243,33 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_runtime_config_falls_back_to_defaults() {
+    fn corrupt_runtime_config_falls_back_to_defaults_and_keeps_the_file() {
         let path = std::env::temp_dir().join(format!(
             "retype-corrupt-runtime-{}.conf",
             std::process::id()
         ));
         std::fs::write(&path, "auto-switch = definitely\n").unwrap();
         let config = load_runtime_config(Some(&path));
-        let _ = std::fs::remove_file(&path);
         assert_eq!(config, Config::default());
+        assert!(!path.exists());
+        let backup = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|candidate| {
+                candidate
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| {
+                        name.starts_with("retype-corrupt-runtime-") && name.contains(".corrupt-")
+                    })
+            })
+            .expect("corrupt file was kept");
+        assert_eq!(
+            std::fs::read_to_string(&backup).unwrap(),
+            "auto-switch = definitely\n"
+        );
+        let _ = std::fs::remove_file(&backup);
     }
 
     #[test]

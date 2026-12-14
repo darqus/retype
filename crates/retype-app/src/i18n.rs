@@ -15,6 +15,12 @@ pub enum Msg {
     Sound,
     Autocorrect,
     Quit,
+    ConvertClipboard,
+    ClipboardHistory,
+    Diary,
+    About,
+    AboutDescription,
+    License,
 }
 
 pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
@@ -40,6 +46,18 @@ pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
         (Ru, Msg::Autocorrect) => "Автозамена",
         (En, Msg::Quit) => "Quit Retype",
         (Ru, Msg::Quit) => "Выйти из Retype",
+        (En, Msg::ConvertClipboard) => "Convert clipboard",
+        (Ru, Msg::ConvertClipboard) => "Преобразовать буфер",
+        (En, Msg::ClipboardHistory) => "Clipboard history",
+        (Ru, Msg::ClipboardHistory) => "История буфера",
+        (En, Msg::Diary) => "Diary",
+        (Ru, Msg::Diary) => "Дневник",
+        (En, Msg::About) => "About Retype",
+        (Ru, Msg::About) => "О программе",
+        (En, Msg::AboutDescription) => "Keyboard layout switcher",
+        (Ru, Msg::AboutDescription) => "Переключатель раскладки клавиатуры",
+        (En, Msg::License) => "MIT licensed",
+        (Ru, Msg::License) => "Лицензия MIT",
     }
 }
 
@@ -56,7 +74,7 @@ pub fn auto_switch_state(language: UiLanguage, active: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    const ALL: [Msg; 10] = [
+    const ALL: [Msg; 16] = [
         Msg::Layout,
         Msg::AutoSwitch,
         Msg::AutoSwitchOn,
@@ -67,6 +85,12 @@ mod tests {
         Msg::Sound,
         Msg::Autocorrect,
         Msg::Quit,
+        Msg::ConvertClipboard,
+        Msg::ClipboardHistory,
+        Msg::Diary,
+        Msg::About,
+        Msg::AboutDescription,
+        Msg::License,
     ];
 
     #[test]

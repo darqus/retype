@@ -570,6 +570,48 @@ mod tests {
     }
 
     #[test]
+    fn early_switch_does_not_fire_on_correct_words() {
+        let english = [
+            "hello", "world", "keyboard", "layout", "switcher", "function", "because", "problem",
+            "language", "terminal", "window", "settings",
+        ];
+        let russian = [
+            "привет",
+            "раскладка",
+            "клавиатура",
+            "переключение",
+            "проблема",
+            "язык",
+            "терминал",
+            "настройки",
+        ];
+        for word in english {
+            let mut agent = Agent::new(ExclusionSet::default());
+            agent.set_active_layout("en");
+            agent.set_early_switch(true);
+            for c in word.chars() {
+                assert_eq!(
+                    agent.on_key(press(Key::Char(c))),
+                    AgentAction::None,
+                    "early switch on English {word}"
+                );
+            }
+        }
+        for word in russian {
+            let mut agent = Agent::new(ExclusionSet::default());
+            agent.set_active_layout("ru");
+            agent.set_early_switch(true);
+            for c in word.chars() {
+                assert_eq!(
+                    agent.on_key(press(Key::Char(c))),
+                    AgentAction::None,
+                    "early switch on Russian {word}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn hotkeys_can_be_ignored_while_paused() {
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_ignore_hotkeys_when_paused(true);

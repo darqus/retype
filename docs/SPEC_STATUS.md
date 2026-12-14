@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 53 · 🟡 2 · 🟠 52 · ❌ 13.
+Total: 120 requirements — ✅ 55 · 🟡 2 · 🟠 50 · ❌ 13.
 
 ## app-integration
 
@@ -170,12 +170,12 @@ Total: 120 requirements — ✅ 53 · 🟡 2 · 🟠 52 · ❌ 13.
 | Bounded clipboard history | ✅ | Default 30 entries, de-duplicated, newest first. |
 | Clipboard entry limits | ✅ | Text only; oversized entries are skipped. |
 | Clipboard privacy | 🟠 | Memory by default, optional persistence with 0600 files; skipped during secure input and replacements. No encryption. |
-| Clipboard history actions | 🟠 | CLI `retype history list\|clear\|copy\|pick\|convert`; no GUI viewer. |
+| Clipboard history actions | ✅ | CLI and the zenity `retype history view` (copy, convert, transliterate, save to diary, clear) |
 | Diary is opt-in | ✅ |  |
 | Diary record rules | 🟠 | Lines recorded on Enter per window, with exclusions and secure input respected; clipboard auto-save and hotkeys missing. |
 | Diary retention | ✅ | Optional day-based retention. |
 | Diary protection | ✅ | User-only permissions; with `RETYPE_DIARY_PASSWORD` the file is sealed with Argon2id + ChaCha20-Poly1305 and the password is never stored. |
-| Diary viewer | 🟠 | CLI `retype diary list\|search\|pick\|save\|export\|clear`; no GUI viewer. |
+| Diary viewer | ✅ | CLI and the zenity `retype diary view` (browse, search, filter by date, export, clear) |
 
 ## text-replacement
 

@@ -304,6 +304,7 @@ pub fn run_history_command(args: &[String], config_path: Option<&Path>) -> ExitC
                 None => ExitCode::SUCCESS,
             }
         }
+        Some("view") => history_view(&history),
         Some("convert") => {
             let Some(text) = entry_at(&history, args.get(1)) else {
                 return ExitCode::FAILURE;
@@ -414,6 +415,7 @@ pub fn run_diary_command(args: &[String]) -> ExitCode {
                 }
             }
         }
+        Some("view") => diary_view(),
         Some("clear") => {
             diary.clear();
             match save_diary(&diary) {
@@ -486,10 +488,286 @@ fn print_record(record: &DiaryRecord) {
     );
 }
 
+/// One line of an entry, short enough for a dialog.
+fn preview(text: &str) -> String {
+    const MAX: usize = 80;
+    let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > MAX {
+        line = line.chars().take(MAX).collect::<String>() + "…";
+    }
+    if line.is_empty() {
+        "(empty)".to_string()
+    } else {
+        line
+    }
+}
+
+/// Show read-only text in a scrollable zenity window.
+fn zenity_text_info(title: &str, text: &str) {
+    use std::io::Write;
+    let Ok(mut child) = std::process::Command::new("zenity")
+        .args([
+            "--text-info",
+            "--title",
+            title,
+            "--width=900",
+            "--height=600",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+    else {
+        println!("{title}:\n{text}");
+        return;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    let _ = child.wait();
+}
+
+/// `retype history view`: browse clipboard entries and act on them.
+fn history_view(history: &ClipboardHistory) -> ExitCode {
+    let mut current = history.clone();
+    loop {
+        let entries: Vec<String> = current.entries().map(str::to_string).collect();
+        let mut items: Vec<(String, bool)> = entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (format!("{index}: {}", preview(entry)), false))
+            .collect();
+        items.push(("Clear all entries".to_string(), false));
+        let Some(choice) = crate::zenity_radio("Clipboard history", &items) else {
+            return ExitCode::SUCCESS;
+        };
+        if choice == "Clear all entries" {
+            let mut cleared = current.clone();
+            cleared.clear();
+            match save_history(&cleared) {
+                Ok(()) => current = cleared,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            continue;
+        }
+        let Some(index) = choice
+            .split(':')
+            .next()
+            .and_then(|index| index.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let Some(entry) = entries.get(index).cloned() else {
+            continue;
+        };
+        let Some(action) = crate::zenity_radio(
+            &format!("Action for: {}", preview(&entry)),
+            &[
+                ("Copy to clipboard".to_string(), true),
+                ("Change layout".to_string(), false),
+                ("Transliterate".to_string(), false),
+                ("Save to diary".to_string(), false),
+            ],
+        ) else {
+            continue;
+        };
+        match action.as_str() {
+            "Copy to clipboard" => {
+                let _ = copy_to_clipboard(&entry);
+            }
+            "Change layout" | "Transliterate" => {
+                let tool = if action == "Change layout" {
+                    ClipboardTool::Convert
+                } else {
+                    ClipboardTool::Transliterate
+                };
+                match transform(tool, &entry, None) {
+                    Ok(converted) => {
+                        let mut updated = current.clone();
+                        updated.push(&converted);
+                        match save_history(&updated) {
+                            Ok(()) => current = updated,
+                            Err(error) => eprintln!("retype: {error}"),
+                        }
+                    }
+                    Err(error) => eprintln!("retype: {error}"),
+                }
+            }
+            "Save to diary" => {
+                let mut diary = load_diary();
+                let stored = diary.record(now_secs(), None, None, &entry);
+                if !stored {
+                    crate::zenity_info("The diary is disabled; enable it first.");
+                } else if let Err(error) = save_diary(&diary) {
+                    eprintln!("retype: {error}");
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Local time zone offset in seconds, read once from `date`.
+fn local_offset() -> i64 {
+    static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *OFFSET.get_or_init(|| {
+        let Ok(output) = std::process::Command::new("date").arg("+%z").output() else {
+            return 0;
+        };
+        let Ok(text) = String::from_utf8(output.stdout) else {
+            return 0;
+        };
+        let text = text.trim();
+        let sign = if text.starts_with('-') { -1 } else { 1 };
+        let digits = text.trim_start_matches(['+', '-']);
+        let hours: i64 = digits
+            .get(0..2)
+            .and_then(|part| part.parse().ok())
+            .unwrap_or(0);
+        let minutes: i64 = digits
+            .get(2..4)
+            .and_then(|part| part.parse().ok())
+            .unwrap_or(0);
+        sign * (hours * 3600 + minutes * 60)
+    })
+}
+
+/// `YYYY-MM-DD HH:MM` in local time.
+fn stamp(timestamp: u64) -> String {
+    let local = timestamp as i64 + local_offset();
+    let local = local.max(0) as u64;
+    let seconds = local % 86_400;
+    format!(
+        "{} {:02}:{:02}",
+        date_string(local),
+        seconds / 3600,
+        seconds % 3600 / 60
+    )
+}
+
+/// `YYYY-MM-DD` for a Unix timestamp.
+fn date_string(timestamp: u64) -> String {
+    // Howard Hinnant's civil_from_days.
+    let days = (timestamp / 86_400) as i64;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year + 1 } else { year };
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn show_records<'a>(title: &str, records: impl IntoIterator<Item = &'a DiaryRecord>) {
+    let mut text = String::new();
+    for record in records {
+        text.push_str(&format!("[{}] {}\n", stamp(record.timestamp), record.text));
+    }
+    if text.is_empty() {
+        text = "No records.".to_string();
+    }
+    zenity_text_info(title, &text);
+}
+
+/// `retype diary view`: browse, search, filter, export, and clear records.
+fn diary_view() -> ExitCode {
+    loop {
+        let mut diary = load_diary();
+        let action = crate::zenity_radio(
+            &format!("Diary: {} records", diary.len()),
+            &[
+                ("Browse all".to_string(), true),
+                ("Search".to_string(), false),
+                ("Filter by date".to_string(), false),
+                ("Export".to_string(), false),
+                ("Clear diary".to_string(), false),
+            ],
+        );
+        match action.as_deref() {
+            None => return ExitCode::SUCCESS,
+            Some("Browse all") => show_records("Diary", diary.records().iter()),
+            Some("Search") => {
+                if let Some(query) = crate::zenity_entry("Search the diary", "") {
+                    let query = query.trim().to_string();
+                    if !query.is_empty() {
+                        let matches = diary.search(&query, SearchOptions::default());
+                        show_records(&format!("Matches for {query:?}"), matches);
+                    }
+                }
+            }
+            Some("Filter by date") => {
+                let mut dates: Vec<String> = diary
+                    .records()
+                    .iter()
+                    .map(|record| {
+                        date_string((record.timestamp as i64 + local_offset()).max(0) as u64)
+                    })
+                    .collect();
+                dates.sort();
+                dates.dedup();
+                if dates.is_empty() {
+                    continue;
+                }
+                let items: Vec<(String, bool)> =
+                    dates.iter().map(|date| (date.clone(), false)).collect();
+                if let Some(date) = crate::zenity_radio("Show records from", &items) {
+                    let shown = diary.records().iter().filter(|record| {
+                        date_string((record.timestamp as i64 + local_offset()).max(0) as u64)
+                            == date
+                    });
+                    show_records(&format!("Diary {date}"), shown);
+                }
+            }
+            Some("Export") => {
+                if let Some(file) = crate::zenity_file(true, "Export the diary to") {
+                    match fs::write(&file, diary.export_text()) {
+                        Ok(()) => crate::zenity_info(&format!("Exported to {file}")),
+                        Err(error) => crate::zenity_info(&format!("Cannot write {file}: {error}")),
+                    }
+                }
+            }
+            Some("Clear diary") => {
+                let confirmed = crate::zenity_confirm("Delete every diary record?");
+                if confirmed {
+                    diary.clear();
+                    if let Err(error) = save_diary(&diary) {
+                        eprintln!("retype: {error}");
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use retype_core::history::ClipboardHistory;
+
+    #[test]
+    fn dates_are_computed_from_timestamps() {
+        assert_eq!(date_string(0), "1970-01-01");
+        assert_eq!(date_string(86_400), "1970-01-02");
+        assert_eq!(date_string(1_700_000_000), "2023-11-14");
+        // Leap day.
+        assert_eq!(date_string(951_868_800), "2000-03-01");
+    }
+
+    #[test]
+    fn previews_stay_on_one_short_line() {
+        assert_eq!(preview("one\ntwo"), "one two");
+        assert_eq!(preview("   "), "(empty)");
+        let long = "a".repeat(200);
+        let short = preview(&long);
+        assert!(short.chars().count() <= 81);
+        assert!(short.ends_with('…'));
+    }
 
     #[test]
     fn history_roundtrip_through_the_file_format() {

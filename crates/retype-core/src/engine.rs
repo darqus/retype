@@ -93,6 +93,15 @@ impl Engine {
         &self.pair
     }
 
+    /// Replace the layout pair, keeping the active layout when it is in it.
+    pub fn set_pair(&mut self, pair: LayoutPair) {
+        if pair.layout(&self.active_layout).is_none() {
+            self.active_layout = pair.a.id.clone();
+        }
+        self.pair = pair;
+        self.buffer.reset();
+    }
+
     pub fn rules(&self) -> &RuleSet {
         &self.rules
     }
@@ -112,7 +121,6 @@ impl Engine {
     pub fn set_autocorrect(&mut self, enabled: bool) {
         self.autocorrect = enabled;
     }
-
     pub fn autocorrect(&self) -> bool {
         self.autocorrect
     }
@@ -1039,6 +1047,25 @@ mod tests {
             Detector::default_ru_en(),
             "de",
         );
+        assert_eq!(engine.active_layout(), "en");
+    }
+
+    #[test]
+    fn set_pair_replaces_the_active_layout_only_when_missing() {
+        let mut engine = Engine::new(
+            default_pair(),
+            RuleSet::default(),
+            Detector::default_ru_en(),
+            "ru",
+        );
+        let mut custom = crate::layout::english_layout();
+        custom.id = "de".into();
+        custom.language = "de".into();
+        let pair = LayoutPair::new(custom, crate::layout::english_layout());
+        engine.set_pair(pair.clone());
+        assert_eq!(engine.active_layout(), "de");
+        engine.set_active_layout("en");
+        engine.set_pair(pair);
         assert_eq!(engine.active_layout(), "en");
     }
 

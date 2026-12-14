@@ -165,6 +165,9 @@ pub struct Config {
     pub dictionary_en: Option<String>,
     /// Optional custom Russian dictionary (.dic or plain word list).
     pub dictionary_ru: Option<String>,
+    /// Layout ids used as the conversion pair.
+    pub layout_a: String,
+    pub layout_b: String,
     /// Restore the last layout used in each running application.
     pub per_app_layout: bool,
     pub snippets: Vec<SnippetEntry>,
@@ -223,6 +226,8 @@ impl Default for Config {
             autocorrect: true,
             dictionary_en: None,
             dictionary_ru: None,
+            layout_a: "en".to_string(),
+            layout_b: "ru".to_string(),
             per_app_layout: false,
             snippets: Vec::new(),
             exclusions: Vec::new(),
@@ -354,6 +359,8 @@ impl Config {
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
             "dictionary-ru" => self.dictionary_ru = parse_optional_path(value),
+            "layout-a" => self.layout_a = parse_layout_id(line, value)?,
+            "layout-b" => self.layout_b = parse_layout_id(line, value)?,
             "per-app-layout" => self.per_app_layout = parse_bool(line, value)?,
             "clipboard-history" => self.clipboard_history = parse_bool(line, value)?,
             "clipboard-capacity" => self.clipboard_capacity = parse_usize(line, value)?,
@@ -480,6 +487,8 @@ impl Config {
             "autocorrect" => Some(self.autocorrect.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
             "dictionary-ru" => self.dictionary_ru.clone(),
+            "layout-a" => Some(self.layout_a.clone()),
+            "layout-b" => Some(self.layout_b.clone()),
             "per-app-layout" => Some(self.per_app_layout.to_string()),
             "clipboard-history" => Some(self.clipboard_history.to_string()),
             "clipboard-capacity" => Some(self.clipboard_capacity.to_string()),
@@ -545,6 +554,8 @@ impl Config {
         if let Some(path) = &self.dictionary_ru {
             out.push_str(&format!("dictionary-ru = {path}\n"));
         }
+        out.push_str(&format!("layout-a = {}\n", self.layout_a));
+        out.push_str(&format!("layout-b = {}\n", self.layout_b));
         out.push_str(&format!("per-app-layout = {}\n", self.per_app_layout));
         out.push_str(&format!("clipboard-history = {}\n", self.clipboard_history));
         out.push_str(&format!(
@@ -826,6 +837,14 @@ fn parse_i16(line: usize, value: &str) -> Result<i16, ConfigError> {
     value
         .parse()
         .map_err(|_| ConfigError::at(line, format!("expected a number, got `{value}`")))
+}
+
+fn parse_layout_id(line: usize, value: &str) -> Result<String, ConfigError> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err(ConfigError::at(line, "empty layout id"));
+    }
+    Ok(value.to_string())
 }
 
 fn parse_modifier(line: usize, value: &str) -> Result<Option<Modifier>, ConfigError> {

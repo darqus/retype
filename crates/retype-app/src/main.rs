@@ -28,6 +28,7 @@ use retype_agent::{
 };
 use retype_config::suggestions::Suggestions;
 use retype_config::{Config, SnippetEntry, UiLanguage};
+use retype_core::layout::LayoutPair;
 use retype_core::learning::Suggestion;
 use retype_core::prelude::{MatchMode, Rule, RuleAction, RuleSet, Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
@@ -754,6 +755,27 @@ fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool 
         ],
     ) {
         changed |= config.set("paste-shortcut", &choice).is_ok();
+    }
+    let (available_layouts, _) = retype_config::layouts::load_layouts();
+    for (key, label) in [
+        ("layout-a", "First layout of the conversion pair"),
+        ("layout-b", "Second layout of the conversion pair"),
+    ] {
+        let current = config.get(key).unwrap_or_default();
+        let items: Vec<(String, bool)> = available_layouts
+            .iter()
+            .map(|layout| {
+                (
+                    format!("{}: {}", layout.id, layout.name),
+                    layout.id == current,
+                )
+            })
+            .collect();
+        if let Some(choice) = dialogs.radio(label, &items) {
+            if let Some(id) = choice.split(':').next() {
+                changed |= config.set(key, id.trim()).is_ok();
+            }
+        }
     }
     for (key, label, fallback) in [
         (
@@ -2050,6 +2072,25 @@ fn play_feedback(target_language: &str, layout_changed: bool) {
     }
 }
 
+/// Use the configured layout pair when both layouts are available.
+fn apply_layout_pair(agent: &mut Agent, config: &Config) {
+    let (layouts, errors) = retype_config::layouts::load_layouts();
+    for error in errors {
+        eprintln!("retype: {error}");
+    }
+    let find = |id: &str| layouts.iter().find(|layout| layout.id == id).cloned();
+    let (Some(a), Some(b)) = (find(&config.layout_a), find(&config.layout_b)) else {
+        eprintln!(
+            "retype: layout pair `{}`/`{}` not found; using the built-in pair",
+            config.layout_a, config.layout_b
+        );
+        return;
+    };
+    if a.id != b.id {
+        agent.set_pair(LayoutPair::new(a, b));
+    }
+}
+
 fn configure_agent(agent: &mut Agent, config: &Config) {
     agent.set_rules(RuleSet::new(
         config
@@ -2121,6 +2162,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             .collect(),
     ));
     configure_agent(&mut agent, &config);
+    apply_layout_pair(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let sound_state = Arc::new(AtomicBool::new(config.sound));
@@ -2966,6 +3008,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             .collect(),
     ));
     configure_agent(&mut agent, &config);
+    apply_layout_pair(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let sound_state = Arc::new(AtomicBool::new(config.sound));

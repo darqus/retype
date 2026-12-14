@@ -231,6 +231,11 @@ impl Agent {
         self.shift_switch = enabled;
     }
 
+    /// Replace the conversion layout pair.
+    pub fn set_pair(&mut self, pair: LayoutPair) {
+        self.engine.set_pair(pair);
+    }
+
     /// Suppress hotkey actions while automatic switching is off.
     pub fn set_ignore_hotkeys_when_paused(&mut self, enabled: bool) {
         self.ignore_hotkeys_when_paused = enabled;

@@ -83,7 +83,7 @@ Total: 120 requirements — ✅ 62 · 🟡 2 · 🟠 43 · ❌ 13.
 | Indicator click behavior | 🟠 |  |
 | Application menu | ✅ | Auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit |
 | Floating indicator | ✅ |  |
-| Indicator appearance | 🟠 | Text/badge; `indicator-bright` keeps it bright while auto-switch is off; no flag style, pinning, or display-scaling options yet. |
+| Indicator appearance | 🟠 | Text or flag style (`indicator-flags`) and `indicator-bright`; no pinning or display-scaling options yet. |
 | Indicator accessibility and localization | 🟠 | `ui-language = en|ru` localizes the tray; the floating indicator is not exposed to assistive technology yet. |
 | Menu reflects real state | ✅ | Auto-switch state and layout label follow XKB state changes. |
 

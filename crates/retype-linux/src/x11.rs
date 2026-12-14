@@ -271,6 +271,8 @@ pub struct X11Platform {
     indicator_enabled: bool,
     /// Keep the indicator bright while automatic switching is off.
     indicator_bright: bool,
+    /// Draw country flags instead of the layout text.
+    indicator_flags: bool,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -336,6 +338,7 @@ impl X11Platform {
             held: Vec::new(),
             indicator_enabled: true,
             indicator_bright: false,
+            indicator_flags: false,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -677,6 +680,11 @@ impl X11Platform {
         self.indicator_bright = bright;
     }
 
+    /// Draw country flags instead of the layout text in the floating indicator.
+    pub fn set_indicator_flags(&mut self, flags: bool) {
+        self.indicator_flags = flags;
+    }
+
     /// Create and show the floating layout indicator.
     pub fn show_indicator(&mut self, auto_switch: bool) -> Result<()> {
         if self.indicator.is_none() {
@@ -783,10 +791,55 @@ impl X11Platform {
         self.conn
             .clear_area(false, window, 0, 0, 80, 32)
             .map_err(xerr)?;
-        self.conn
-            .image_text8(window, gc, 34, 21, text.as_bytes())
-            .map_err(xerr)?;
+        if self.indicator_flags {
+            self.draw_indicator_flag(window, gc, &text)?;
+        } else {
+            self.conn
+                .image_text8(window, gc, 34, 21, text.as_bytes())
+                .map_err(xerr)?;
+        }
         self.conn.flush().map_err(xerr)?;
+        Ok(())
+    }
+
+    /// Draw a simple country flag for the layout in the indicator window.
+    fn draw_indicator_flag(&self, window: u32, gc: u32, text: &str) -> Result<()> {
+        let fill = |color: u32, x: i16, y: i16, width: u16, height: u16| -> Result<()> {
+            self.conn
+                .change_gc(gc, &xproto::ChangeGCAux::new().foreground(color))
+                .map_err(xerr)?
+                .check()
+                .map_err(xerr)?;
+            self.conn
+                .poly_fill_rectangle(
+                    window,
+                    gc,
+                    &[xproto::Rectangle {
+                        x,
+                        y,
+                        width,
+                        height,
+                    }],
+                )
+                .map_err(xerr)?
+                .check()
+                .map_err(xerr)?;
+            Ok(())
+        };
+        match text {
+            // White, blue, red horizontal bands.
+            "RU" => {
+                fill(0x00ff_ffff, 0, 0, 80, 11)?;
+                fill(0x0000_00ff, 0, 11, 80, 10)?;
+                fill(0x00ff_0000, 0, 21, 80, 11)?;
+            }
+            // The flag of England: a red cross on white.
+            _ => {
+                fill(0x00ff_ffff, 0, 0, 80, 32)?;
+                fill(0x00ff_0000, 34, 0, 12, 32)?;
+                fill(0x00ff_0000, 0, 13, 80, 6)?;
+            }
+        }
         Ok(())
     }
 

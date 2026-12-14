@@ -80,6 +80,22 @@ struct Cli {
 }
 
 fn main() -> ExitCode {
+    // A panic must never print typed text. Keep the location, drop the
+    // payload unless text logging was explicitly requested.
+    std::panic::set_hook(Box::new(|info| {
+        let location = info
+            .location()
+            .map(|location| location.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        eprintln!("retype: internal error at {location}");
+        if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+            if let Some(payload) = info.payload().downcast_ref::<&str>() {
+                eprintln!("retype: {payload}");
+            } else if let Some(payload) = info.payload().downcast_ref::<String>() {
+                eprintln!("retype: {payload}");
+            }
+        }
+    }));
     let cli = match parse_args(std::env::args().skip(1).collect()) {
         Ok(cli) => cli,
         Err(error) => {

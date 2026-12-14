@@ -83,6 +83,57 @@ impl Layout {
     pub fn key_count(&self) -> usize {
         self.keys.len()
     }
+
+    /// Parse a layout definition.
+    ///
+    /// Format: one `key = value` per line, `#` for comments. Required are
+    /// `id`, `keys` (unshifted characters) and `shifted`; `name` and
+    /// `language` default to `id`. Each column is one physical key.
+    pub fn from_text(text: &str) -> Result<Self, String> {
+        let mut id = None;
+        let mut name = None;
+        let mut language = None;
+        let mut unshifted = None;
+        let mut shifted = None;
+        for (index, raw) in text.lines().enumerate() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                return Err(format!("line {}: expected `key = value`", index + 1));
+            };
+            let value = value.trim();
+            match key.trim() {
+                "id" => id = Some(value.to_string()),
+                "name" => name = Some(value.to_string()),
+                "language" => language = Some(value.to_string()),
+                "keys" | "unshifted" => unshifted = Some(value.to_string()),
+                "shifted" => shifted = Some(value.to_string()),
+                other => {
+                    return Err(format!("line {}: unknown key `{other}`", index + 1));
+                }
+            }
+        }
+        let id = id.ok_or("missing `id`")?;
+        let unshifted = unshifted.ok_or("missing `keys`")?;
+        let shifted = shifted.ok_or("missing `shifted`")?;
+        if unshifted.is_empty() {
+            return Err(format!("layout `{id}`: no keys"));
+        }
+        if unshifted.chars().count() != shifted.chars().count() {
+            return Err(format!(
+                "layout `{id}`: `keys` and `shifted` have different lengths"
+            ));
+        }
+        Ok(Self::from_key_strings(
+            id.clone(),
+            name.unwrap_or_else(|| id.clone()),
+            language.unwrap_or_else(|| id.clone()),
+            &unshifted,
+            &shifted,
+        ))
+    }
 }
 
 const EN_UNSHIFTED: &str = "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./";
@@ -248,6 +299,40 @@ mod tests {
 
     fn pair() -> LayoutPair {
         default_pair()
+    }
+
+    #[test]
+    fn parses_a_layout_definition() {
+        let layout = Layout::from_text(
+            "\
+# test
+id = de
+name = German
+keys = qwertz
+shifted = QWERTZ
+",
+        )
+        .unwrap();
+        assert_eq!(layout.id, "de");
+        assert_eq!(layout.name, "German");
+        assert_eq!(layout.language, "de");
+        assert_eq!(layout.key_count(), 6);
+    }
+
+    #[test]
+    fn rejects_a_broken_layout_definition() {
+        assert!(Layout::from_text("name = x\n").unwrap_err().contains("id"));
+        assert!(Layout::from_text("id = x\nkeys = ab\n")
+            .unwrap_err()
+            .contains("shifted"));
+        assert!(Layout::from_text("id = x\nkeys = ab\nshifted = ABC\n")
+            .unwrap_err()
+            .contains("different lengths"));
+        assert!(
+            Layout::from_text("id = x\nkeys = ab\nshifted = AB\nmystery = 1\n")
+                .unwrap_err()
+                .contains("unknown key")
+        );
     }
 
     #[test]

@@ -91,7 +91,7 @@ Total: 120 requirements — ✅ 66 · 🟡 2 · 🟠 39 · ❌ 13.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Data-driven layout registry | 🟠 |  |
+| Data-driven layout registry | 🟠 | Built-in en/ru plus `*.conf` files from `~/.config/retype/layouts` (`retype layouts list`); selecting a user layout as the conversion pair is not wired yet |
 | Conversion modes | ✅ |  |
 | Key-position conversion | ✅ |  |
 | Case preservation | ✅ |  |

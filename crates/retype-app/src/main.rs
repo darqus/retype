@@ -62,6 +62,7 @@ enum Command {
     Suggestions,
     InputAccess,
     Layout,
+    Layouts,
     Data,
     Settings,
     AutostartEnable,
@@ -131,6 +132,7 @@ fn main() -> ExitCode {
         }
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::Layout => run_layout_command(&cli.positionals),
+        Command::Layouts => run_layouts_command(&cli.positionals),
         Command::Data => run_data_command(&cli.positionals),
         Command::Settings => run_settings_window(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
@@ -207,6 +209,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "suggestions" => cli.command = Command::Suggestions,
             "input-access" => cli.command = Command::InputAccess,
             "layout" => cli.command = Command::Layout,
+            "layouts" => cli.command = Command::Layouts,
             "data" => cli.command = Command::Data,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
@@ -239,6 +242,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::Suggestions
                         | Command::InputAccess
                         | Command::Layout
+                        | Command::Layouts
                         | Command::Data
                 ) =>
             {
@@ -312,6 +316,7 @@ USAGE:
                                   inspect, request, or revoke Wayland input
                                   access
     retype layout next|<id>       switch the running daemon's layout
+    retype layouts list           list built-in and user layout definitions
     retype data status|delete [--yes]
                                   inspect or delete all local Retype data
     retype --version              print the version
@@ -1881,6 +1886,35 @@ fn record_selection(
     }
     diary.record(text_history::now_secs(), application, window, &text);
     true
+}
+
+/// List the built-in and user layout definitions.
+fn run_layouts_command(args: &[String]) -> ExitCode {
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            let (layouts, errors) = retype_config::layouts::load_layouts();
+            for layout in layouts {
+                println!(
+                    "{}: {} [{}] ({} keys)",
+                    layout.id,
+                    layout.name,
+                    layout.language,
+                    layout.key_count()
+                );
+            }
+            for error in errors {
+                eprintln!("retype: {error}");
+            }
+            if let Some(dir) = retype_config::layouts::layouts_dir() {
+                println!("layout files: {}", dir.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("retype: unknown layouts action `{other}`");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Switch the layout of the running daemon through its instance socket.

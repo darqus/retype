@@ -206,6 +206,44 @@ impl ksni::Tray for RetypeTray {
             .into(),
             MenuItem::Separator,
             StandardItem {
+                label: "Convert clipboard".into(),
+                icon_name: "edit-paste".into(),
+                activate: Box::new(|_| {
+                    let _ = crate::run_clipboard_command(&["convert".to_string()]);
+                }),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Clipboard history".into(),
+                icon_name: "document-open-recent".into(),
+                activate: Box::new(|_| spawn_self(&["history", "view"])),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Diary".into(),
+                icon_name: "accessories-dictionary".into(),
+                activate: Box::new(|_| spawn_self(&["diary", "view"])),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "Settings".into(),
+                icon_name: "preferences-system".into(),
+                activate: Box::new(|_| spawn_self(&["--settings"])),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
+                label: "About Retype".into(),
+                icon_name: "help-about".into(),
+                activate: Box::new(|_| show_about()),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
+            StandardItem {
                 label: i18n::tr(self.language, Msg::Quit).into(),
                 icon_name: "application-exit".into(),
                 activate: Box::new(|_| {
@@ -253,6 +291,31 @@ pub fn refresh() {
     if let Some(handle) = TRAY.get() {
         handle.update(|_| {});
     }
+}
+
+/// Start another copy of this binary with the given arguments.
+fn spawn_self(args: &[&str]) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = std::process::Command::new(exe)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
+/// Show version and build information in a dialog.
+fn show_about() {
+    let text = format!(
+        "Retype {}\nbuild {}\n\nKeyboard layout switcher.\nMIT licensed.",
+        env!("CARGO_PKG_VERSION"),
+        env!("RETYPE_BUILD")
+    );
+    let _ = std::process::Command::new("zenity")
+        .args(["--info", "--title=Retype", &format!("--text={text}")])
+        .spawn();
 }
 
 /// Menu action and icon for the current auto-switch state.

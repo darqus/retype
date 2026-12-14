@@ -1,8 +1,9 @@
-//! Short feedback sounds for layout switches.
+//! Short feedback sounds for layout switches and other events.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -10,20 +11,128 @@ pub fn set_enabled(enabled: bool) {
     ENABLED.store(enabled, Ordering::Relaxed);
 }
 
-/// Play the switch sound. Falls back to the terminal bell.
-pub fn play_switch() {
+/// Feedback events that can have their own sound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundEvent {
+    Switch,
+    Cancelled,
+    ToRu,
+    ToEn,
+    Typo,
+    Selection,
+    KeyPress,
+}
+
+impl SoundEvent {
+    pub fn from_id(id: &str) -> Option<Self> {
+        Some(match id {
+            "switch" => Self::Switch,
+            "cancelled" => Self::Cancelled,
+            "to-ru" => Self::ToRu,
+            "to-en" => Self::ToEn,
+            "typo" => Self::Typo,
+            "selection" => Self::Selection,
+            "keypress" => Self::KeyPress,
+            _ => return None,
+        })
+    }
+}
+
+/// What to play for one event.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Choice {
+    Off,
+    Click,
+    Beep,
+    File(PathBuf),
+}
+
+static CHOICES: Mutex<Vec<(SoundEvent, Choice)>> = Mutex::new(Vec::new());
+
+/// Apply a configured value: `off`, `click`, `beep`, or a WAV path.
+pub fn set_event(event: SoundEvent, value: &str) {
+    let choice = if value.is_empty() || value.eq_ignore_ascii_case("off") {
+        Choice::Off
+    } else if value.eq_ignore_ascii_case("click") {
+        Choice::Click
+    } else if value.eq_ignore_ascii_case("beep") {
+        Choice::Beep
+    } else {
+        Choice::File(PathBuf::from(value))
+    };
+    if let Ok(mut choices) = CHOICES.lock() {
+        choices.retain(|(known, _)| *known != event);
+        choices.push((event, choice));
+    }
+}
+
+fn choice(event: SoundEvent) -> Choice {
+    if let Ok(choices) = CHOICES.lock() {
+        if let Some((_, choice)) = choices.iter().find(|(known, _)| *known == event) {
+            return choice.clone();
+        }
+    }
+    match event {
+        SoundEvent::Switch => Choice::Click,
+        _ => Choice::Off,
+    }
+}
+
+/// Whether the event would make a sound right now.
+pub fn enabled_for(event: SoundEvent) -> bool {
+    ENABLED.load(Ordering::Relaxed) && choice(event) != Choice::Off
+}
+
+/// Play the configured sound for an event. Never blocks on the audio device.
+pub fn play(event: SoundEvent) {
     if !ENABLED.load(Ordering::Relaxed) {
         return;
     }
-    if let Some(click) = click_path() {
-        let path = click.to_string_lossy();
-        // PipeWire, PulseAudio, then plain ALSA; whichever exists first wins.
-        for player in ["pw-play", "paplay", "aplay"] {
-            if spawn(player, &[path.as_ref()]) {
-                return;
+    match choice(event) {
+        Choice::Off => {}
+        Choice::Beep => beep(),
+        Choice::Click => {
+            if let Some(path) = click_path() {
+                play_file(&path);
+            } else {
+                beep();
             }
         }
+        Choice::File(path) => play_file(&path),
     }
+}
+
+/// Play a value without saving it, for the settings preview.
+pub fn preview(value: &str) {
+    if value.eq_ignore_ascii_case("beep") {
+        beep();
+    } else if value.eq_ignore_ascii_case("click") {
+        match click_path() {
+            Some(path) => play_file(&path),
+            None => beep(),
+        }
+    } else {
+        play_file(&PathBuf::from(value));
+    }
+}
+
+/// Play a WAV file asynchronously; falls back to the terminal bell.
+fn play_file(path: &std::path::Path) {
+    if !path.exists() {
+        beep();
+        return;
+    }
+    let path = path.to_string_lossy();
+    // PipeWire, PulseAudio, then plain ALSA; whichever exists first wins.
+    for player in ["pw-play", "paplay", "aplay"] {
+        if spawn(player, &[path.as_ref()]) {
+            return;
+        }
+    }
+    beep();
+}
+
+fn beep() {
     print!("\x07");
     let _ = std::io::Write::flush(&mut std::io::stdout());
 }
@@ -133,5 +242,17 @@ mod tests {
             .max()
             .unwrap();
         assert!(peak > 1000);
+    }
+
+    #[test]
+    fn event_choices_follow_the_configuration() {
+        set_event(SoundEvent::Selection, "beep");
+        assert_eq!(choice(SoundEvent::Selection), Choice::Beep);
+        set_event(SoundEvent::Selection, "off");
+        assert_eq!(choice(SoundEvent::Selection), Choice::Off);
+        // The switch tick is the default until configured otherwise.
+        assert_eq!(choice(SoundEvent::Switch), Choice::Click);
+        assert!(SoundEvent::from_id("typo").is_some());
+        assert!(SoundEvent::from_id("mystery").is_none());
     }
 }

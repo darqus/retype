@@ -19,6 +19,68 @@ use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier
 /// Current settings schema version, written as `version = N`.
 pub const SCHEMA_VERSION: u32 = 1;
 
+/// Per-event sound choices.
+///
+/// Values are `off`, `click` (the bundled tick), `beep` (the system bell), or
+/// a path to a WAV file. An event that was never set uses its default.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SoundSettings {
+    events: Vec<(String, String)>,
+}
+
+impl SoundSettings {
+    /// Events the interface knows, in display order.
+    pub const EVENTS: &'static [&'static str] = &[
+        "switch",
+        "cancelled",
+        "to-ru",
+        "to-en",
+        "typo",
+        "selection",
+        "keypress",
+    ];
+
+    pub fn get(&self, event: &str) -> String {
+        self.events
+            .iter()
+            .find(|(name, _)| name == event)
+            .map(|(_, value)| value.clone())
+            .unwrap_or_else(|| default_sound(event).to_string())
+    }
+
+    /// Explicitly configured entries, in the order they were set.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.events
+            .iter()
+            .map(|(event, value)| (event.as_str(), value.as_str()))
+    }
+
+    /// Set one event; an unknown event or an empty value is an error.
+    pub fn set(&mut self, event: &str, value: &str) -> Result<(), ConfigError> {
+        if !Self::EVENTS.contains(&event) {
+            return Err(ConfigError::at(0, format!("unknown sound event `{event}`")));
+        }
+        let value = value.trim();
+        if value.is_empty() {
+            return Err(ConfigError::at(0, format!("empty sound for `{event}`")));
+        }
+        match self.events.iter_mut().find(|(name, _)| name == event) {
+            Some(entry) => entry.1 = value.to_string(),
+            None => self.events.push((event.to_string(), value.to_string())),
+        }
+        Ok(())
+    }
+}
+
+/// Default sound for an event: the switch tick, silence for the rest.
+fn default_sound(event: &str) -> &'static str {
+    if event == "switch" {
+        "click"
+    } else {
+        "off"
+    }
+}
+
 /// Language of the user interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UiLanguage {
@@ -76,6 +138,8 @@ pub struct Config {
     pub injection: InjectionMode,
     pub layout_switch: LayoutSwitchShortcut,
     pub sound: bool,
+    /// Sound choices per feedback event.
+    pub sounds: SoundSettings,
     /// Show the tray and floating layout indicators.
     pub indicator: bool,
     /// Optional floating X11 layout indicator.
@@ -127,6 +191,7 @@ impl Default for Config {
             injection: InjectionMode::LayoutSwitch,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             sound: true,
+            sounds: SoundSettings::default(),
             indicator: true,
             floating_indicator: false,
             autocorrect: true,
@@ -245,6 +310,9 @@ impl Config {
             "auto-switch" => self.auto_switch = parse_bool(line, value)?,
             "hard-exclusions" => self.hard_exclusions = parse_bool(line, value)?,
             "sound" => self.sound = parse_bool(line, value)?,
+            key if key.starts_with("sound-") => {
+                self.sounds.set(&key["sound-".len()..], value)?;
+            }
             "indicator" => self.indicator = parse_bool(line, value)?,
             "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
@@ -361,6 +429,7 @@ impl Config {
             "auto-switch" => Some(self.auto_switch.to_string()),
             "hard-exclusions" => Some(self.hard_exclusions.to_string()),
             "sound" => Some(self.sound.to_string()),
+            key if key.starts_with("sound-") => Some(self.sounds.get(&key["sound-".len()..])),
             "indicator" => Some(self.indicator.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
@@ -404,6 +473,9 @@ impl Config {
         out.push_str(&format!("auto-switch = {}\n", self.auto_switch));
         out.push_str(&format!("hard-exclusions = {}\n", self.hard_exclusions));
         out.push_str(&format!("sound = {}\n", self.sound));
+        for (event, value) in self.sounds.entries() {
+            out.push_str(&format!("sound-{event} = {value}\n"));
+        }
         out.push_str(&format!("indicator = {}\n", self.indicator));
         out.push_str(&format!(
             "floating-indicator = {}\n",
@@ -866,6 +938,23 @@ mod tests {
         assert!(backup.is_none());
         assert!(path.exists());
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn per_event_sounds_round_trip() {
+        let mut config = Config::default();
+        assert_eq!(config.get("sound-switch").as_deref(), Some("click"));
+        assert_eq!(config.get("sound-typo").as_deref(), Some("off"));
+        config.set("sound-typo", "beep").unwrap();
+        config.set("sound-selection", "/tmp/custom.wav").unwrap();
+        let text = config.to_text();
+        let parsed = Config::parse(&text).unwrap();
+        assert_eq!(parsed.get("sound-typo").as_deref(), Some("beep"));
+        assert_eq!(
+            parsed.get("sound-selection").as_deref(),
+            Some("/tmp/custom.wav")
+        );
+        assert!(Config::parse("sound-mystery = click\n").is_err());
     }
 
     #[test]

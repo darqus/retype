@@ -932,7 +932,64 @@ fn edit_feedback(config: &mut Config) -> bool {
         };
         let _ = config.set(key, value);
     }
+    edit_sound_events(config);
     true
+}
+
+/// Whether `path` looks like a readable WAV file.
+fn sound_file_is_valid(path: &str) -> bool {
+    std::fs::read(path)
+        .map(|bytes| bytes.len() > 44 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE")
+        .unwrap_or(false)
+}
+
+fn edit_sound_events(config: &mut Config) -> bool {
+    let events: Vec<(String, bool)> = retype_config::SoundSettings::EVENTS
+        .iter()
+        .map(|event| {
+            let value = config.sounds.get(event);
+            (format!("{event} = {value}"), value != "off")
+        })
+        .collect();
+    let Some(selected) = zenity_checklist("Sounds per event (checked = enabled)", &events) else {
+        return false;
+    };
+    let mut changed = false;
+    for event in retype_config::SoundSettings::EVENTS {
+        let key = format!("sound-{event}");
+        if !selected
+            .iter()
+            .any(|item| item.starts_with(&format!("{event} = ")))
+        {
+            changed |= config.set(&key, "off").is_ok();
+            continue;
+        }
+        let current = config.sounds.get(event);
+        let Some(value) = zenity_entry(
+            &format!("Sound for `{event}`: click, beep, off, or a WAV path"),
+            &current,
+        ) else {
+            continue;
+        };
+        let value = value.trim();
+        if value.is_empty() {
+            continue;
+        }
+        let named = ["click", "beep", "off"]
+            .iter()
+            .any(|name| value.eq_ignore_ascii_case(name));
+        if !named && !sound_file_is_valid(value) {
+            zenity_info(&format!(
+                "{value} is not a readable WAV file; keeping {current}"
+            ));
+            continue;
+        }
+        if zenity_confirm("Preview it now?") {
+            sound::preview(value);
+        }
+        changed |= config.set(&key, value).is_ok();
+    }
+    changed
 }
 
 fn edit_troubleshooting(config: &mut Config, path: Option<&std::path::Path>) -> bool {
@@ -1649,6 +1706,30 @@ fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
 }
 
 /// Apply the settings that shape the shared agent.
+/// Push the configured per-event sound choices into the sound module.
+fn configure_sounds(config: &Config) {
+    sound::set_enabled(config.sound);
+    for id in retype_config::SoundSettings::EVENTS {
+        if let Some(event) = sound::SoundEvent::from_id(id) {
+            sound::set_event(event, &config.sounds.get(id));
+        }
+    }
+}
+
+/// Play the feedback sounds for a completed replacement.
+fn play_feedback(target_language: &str, layout_changed: bool) {
+    if !layout_changed {
+        sound::play(sound::SoundEvent::Typo);
+        return;
+    }
+    sound::play(sound::SoundEvent::Switch);
+    match target_language {
+        "ru" => sound::play(sound::SoundEvent::ToRu),
+        "en" => sound::play(sound::SoundEvent::ToEn),
+        _ => {}
+    }
+}
+
 fn configure_agent(agent: &mut Agent, config: &Config) {
     agent.set_rules(RuleSet::new(
         config
@@ -1694,7 +1775,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     };
     let commands = instance.command_listener().map(start_ipc_commands);
     let config = load_runtime_config(config_path);
-    sound::set_enabled(config.sound);
+    configure_sounds(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let hotkey_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(
@@ -1722,7 +1803,6 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let sound_state = Arc::new(AtomicBool::new(config.sound));
     let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
-    crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
 
     let session = SessionInfo::detect();
@@ -1891,6 +1971,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 None => continue,
             }
         };
+        if sound::enabled_for(sound::SoundEvent::KeyPress) {
+            sound::play(sound::SoundEvent::KeyPress);
+        }
         let raw = match event {
             X11Event::Key(raw) => raw,
             X11Event::Hotkey(id) => {
@@ -2326,8 +2409,9 @@ fn convert_selected_text(
         .ok()
         .and_then(|layout| layout.language);
     if let Some(converted) = converted_selection(tool, selection, from) {
-        if let Err(error) = platform.replace_selection(&converted, secure.is_terminal()) {
-            eprintln!("retype: cannot replace selection: {error}");
+        match platform.replace_selection(&converted, secure.is_terminal()) {
+            Ok(()) => sound::play(sound::SoundEvent::Selection),
+            Err(error) => eprintln!("retype: cannot replace selection: {error}"),
         }
     }
 }
@@ -2366,8 +2450,9 @@ fn convert_selected_text_wayland(
         } else {
             config.paste_shortcut
         });
-        if let Err(error) = input.replace_selection(&converted) {
-            eprintln!("retype: cannot replace selection: {error}");
+        match input.replace_selection(&converted) {
+            Ok(()) => sound::play(sound::SoundEvent::Selection),
+            Err(error) => eprintln!("retype: cannot replace selection: {error}"),
         }
     }
 }
@@ -2482,7 +2567,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     };
     let commands = instance.command_listener().map(start_ipc_commands);
     let config = load_runtime_config(config_path);
-    sound::set_enabled(config.sound);
+    configure_sounds(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(
@@ -2510,7 +2595,6 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
     let sound_state = Arc::new(AtomicBool::new(config.sound));
     let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
-    crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     let mut input = WaylandInput::open()?;
     input.set_paste_shortcut(config.paste_shortcut);
@@ -2638,6 +2722,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 None => continue,
             }
         };
+        if sound::enabled_for(sound::SoundEvent::KeyPress) {
+            sound::play(sound::SoundEvent::KeyPress);
+        }
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {
             last_context_check = Instant::now();
@@ -3148,9 +3235,9 @@ fn apply_switch_wayland(
     }
     let layout_after = input.active_layout().map(|layout| layout.id).ok();
     let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);
-    if outcome == ReplacementOutcome::Replaced && layout_changed {
-        sound::play_switch();
-    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
+    if outcome == ReplacementOutcome::Replaced {
+        play_feedback(&target_language, layout_changed);
+    } else if !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     outcome == ReplacementOutcome::Replaced
@@ -3206,9 +3293,9 @@ fn apply_switch(
     }
     let layout_after = platform.active_layout().map(|layout| layout.id).ok();
     let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);
-    if outcome == ReplacementOutcome::Replaced && layout_changed {
-        sound::play_switch();
-    } else if outcome != ReplacementOutcome::Replaced && !debug_enabled() {
+    if outcome == ReplacementOutcome::Replaced {
+        play_feedback(&target_language, layout_changed);
+    } else if !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     let injected = platform.take_injected();
@@ -3352,6 +3439,22 @@ mod tests {
             matches!(action, AgentAction::Switch { ref converted, .. } if converted == "the "),
             "unexpected action: {action:?}"
         );
+    }
+
+    #[test]
+    fn validates_sound_files() {
+        let dir = std::env::temp_dir();
+        let good = dir.join(format!("retype-sound-{}.wav", std::process::id()));
+        let bad = dir.join(format!("retype-sound-bad-{}.wav", std::process::id()));
+        let mut wav = b"RIFF\x24\x00\x00\x00WAVE".to_vec();
+        wav.extend(std::iter::repeat_n(0u8, 64));
+        std::fs::write(&good, wav).unwrap();
+        std::fs::write(&bad, b"not a wav").unwrap();
+        assert!(sound_file_is_valid(good.to_str().unwrap()));
+        assert!(!sound_file_is_valid(bad.to_str().unwrap()));
+        assert!(!sound_file_is_valid("/does/not/exist.wav"));
+        let _ = std::fs::remove_file(good);
+        let _ = std::fs::remove_file(bad);
     }
 
     #[test]

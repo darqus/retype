@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 52 · 🟡 2 · 🟠 53 · ❌ 13.
+Total: 120 requirements — ✅ 53 · 🟡 2 · 🟠 52 · ❌ 13.
 
 ## app-integration
 
@@ -159,7 +159,7 @@ Total: 120 requirements — ✅ 52 · 🟡 2 · 🟠 53 · ❌ 13.
 | Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |
-| Sound events | 🟠 | One switch sound; per-event configuration missing. |
+| Sound events | ✅ | `sound-<event> = off|click|beep|/path.wav` per event; master toggle keeps the choices |
 | Non-blocking sound playback | ✅ |  |
 
 ## text-history

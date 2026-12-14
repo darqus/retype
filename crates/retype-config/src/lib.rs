@@ -250,6 +250,7 @@ pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
         ("transliterate-selection", "ctrl-alt-super-t"),
         ("case-selection", "ctrl-alt-super-c"),
         ("number-selection", "ctrl-alt-super-n"),
+        ("save-selection", "ctrl-super-alt-c"),
     ]
     .into_iter()
     .map(|(action, chord)| (action.to_string(), chord.parse().ok()))

@@ -1842,9 +1842,13 @@ fn is_convert_hotkey(id: &str) -> bool {
 
 /// Briefly say that a hotkey had nothing to convert, without blocking input.
 fn report_unavailable(action: &str) {
-    let text = format!("Nothing to convert for {action}");
+    notify_user(&format!("Nothing to convert for {action}"));
+}
+
+/// Brief, non-blocking message to the user.
+fn notify_user(message: &str) {
     let notified = ProcessCommand::new("notify-send")
-        .args(["--app-name=Retype", "--expire-time=1500", "Retype", &text])
+        .args(["--app-name=Retype", "--expire-time=1500", "Retype", message])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -1852,6 +1856,25 @@ fn report_unavailable(action: &str) {
     if !notified {
         sound::play(sound::SoundEvent::Cancelled);
     }
+}
+
+/// Record selected text in the diary.
+///
+/// Returns false when there is nothing to save or the diary is disabled.
+fn record_selection(
+    diary: &mut retype_core::diary::Diary,
+    selection: Option<String>,
+    application: Option<&str>,
+    window: Option<&str>,
+) -> bool {
+    let Some(text) = selection.filter(|text| !text.trim().is_empty()) else {
+        return false;
+    };
+    if !diary.enabled() {
+        return false;
+    }
+    diary.record(text_history::now_secs(), application, window, &text);
+    true
 }
 
 /// Switch the layout of the running daemon through its instance socket.
@@ -2242,6 +2265,24 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             X11Event::Hotkey(id) => {
                 if debug_enabled() {
                     eprintln!("retype: hotkey {id}");
+                }
+                if id == "save-selection" {
+                    let app = platform.foreground().ok();
+                    let selection = platform.read_primary_selection().unwrap_or(None);
+                    let saved = record_selection(
+                        &mut diary,
+                        selection,
+                        app.as_ref().and_then(|app| app.process_name.as_deref()),
+                        app.as_ref().and_then(|app| app.window_title.as_deref()),
+                    );
+                    if saved {
+                        if let Err(error) = text_history::save_diary(&diary) {
+                            eprintln!("retype: {error}");
+                        }
+                    } else {
+                        notify_user("Nothing to save: select text and enable the diary");
+                    }
+                    continue;
                 }
                 if let Some(tool) = selection_tool(&id) {
                     pending_selection = Some(tool);
@@ -3070,6 +3111,24 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 .then(|| id.clone())
         });
         if let Some(id) = chord {
+            if id == "save-selection" {
+                let app = input.foreground().ok();
+                let selection = input.read_primary_selection().unwrap_or(None);
+                let saved = record_selection(
+                    &mut diary,
+                    selection,
+                    app.as_ref().and_then(|app| app.process_name.as_deref()),
+                    app.as_ref().and_then(|app| app.window_title.as_deref()),
+                );
+                if saved {
+                    if let Err(error) = text_history::save_diary(&diary) {
+                        eprintln!("retype: {error}");
+                    }
+                } else {
+                    notify_user("Nothing to save: select text and enable the diary");
+                }
+                continue;
+            }
             action = agent.on_hotkey(&id);
             if action.is_none() && is_convert_hotkey(&id) {
                 report_unavailable(&id);
@@ -3931,6 +3990,33 @@ mod tests {
         assert!(!present.exists());
         assert!(!missing.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn selection_is_saved_only_with_an_enabled_diary() {
+        let mut diary = retype_core::diary::Diary::default();
+        assert!(!record_selection(
+            &mut diary,
+            Some("hello world".into()),
+            None,
+            None
+        ));
+        diary.set_enabled(true);
+        assert!(!record_selection(
+            &mut diary,
+            Some("   ".into()),
+            None,
+            None
+        ));
+        assert!(!record_selection(&mut diary, None, None, None));
+        assert!(record_selection(
+            &mut diary,
+            Some("hello world".into()),
+            Some("app"),
+            Some("win")
+        ));
+        assert_eq!(diary.records().len(), 1);
+        assert_eq!(diary.records()[0].application.as_deref(), Some("app"));
     }
 
     #[test]

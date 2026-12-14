@@ -606,9 +606,16 @@ fn edit_general(config: &mut Config) -> bool {
             ("autocorrect".to_string(), config.autocorrect),
             ("sound".to_string(), config.sound),
             ("learn-suggestions".to_string(), config.learn_suggestions),
+            ("shift-switch".to_string(), config.shift_switch),
         ],
     ) {
-        for key in ["auto-switch", "autocorrect", "sound", "learn-suggestions"] {
+        for key in [
+            "auto-switch",
+            "autocorrect",
+            "sound",
+            "learn-suggestions",
+            "shift-switch",
+        ] {
             let value = if selected(&items, key) {
                 "true"
             } else {
@@ -1836,6 +1843,7 @@ fn configure_agent(agent: &mut Agent, config: &Config) {
         config.short_press_switch,
         Duration::from_millis(config.short_press_ms),
     );
+    agent.set_shift_switch(config.shift_switch);
 }
 
 /// Remember a rule suggestion and tell the user how to accept it.

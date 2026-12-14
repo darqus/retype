@@ -87,6 +87,8 @@ pub struct Agent {
     short_press_start: Option<Instant>,
     shift_used_for_text: bool,
     shift_held: bool,
+    /// Map left/right Shift tapped alone to the two layouts.
+    shift_switch: bool,
 }
 
 impl Agent {
@@ -110,6 +112,7 @@ impl Agent {
             short_press_start: None,
             shift_used_for_text: false,
             shift_held: false,
+            shift_switch: true,
         }
     }
 
@@ -220,6 +223,11 @@ impl Agent {
         self.short_press_start = None;
     }
 
+    /// Enable or disable left/right Shift switching the layout when tapped.
+    pub fn set_shift_switch(&mut self, enabled: bool) {
+        self.shift_switch = enabled;
+    }
+
     /// Configure the repeated-undo learning.
     pub fn set_learning(&mut self, enabled: bool, threshold: usize) {
         self.learning.set_enabled(enabled);
@@ -245,7 +253,7 @@ impl Agent {
                 }
                 let used = std::mem::take(&mut self.shift_used_for_text);
                 self.shift_held = false;
-                if !used {
+                if !used && self.shift_switch {
                     let target = self.engine.pair().b.id.clone();
                     if self.engine.active_layout() != target {
                         return AgentAction::SwitchLayout {
@@ -260,7 +268,7 @@ impl Agent {
                 }
                 let used = std::mem::take(&mut self.shift_used_for_text);
                 self.shift_held = false;
-                if !used {
+                if !used && self.shift_switch {
                     let target = self.engine.pair().a.id.clone();
                     if self.engine.active_layout() != target {
                         return AgentAction::SwitchLayout {
@@ -541,6 +549,15 @@ mod tests {
                 ("ghbdtn ".to_string(), "привет ".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn shift_switch_can_be_disabled() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_active_layout("en");
+        agent.set_shift_switch(false);
+        assert_eq!(agent.on_key(press(Key::ShiftLeft)), AgentAction::None);
+        assert_eq!(agent.on_key(release(Key::ShiftLeft)), AgentAction::None);
     }
 
     #[test]

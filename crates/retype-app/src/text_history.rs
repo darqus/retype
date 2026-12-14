@@ -232,6 +232,34 @@ pub fn spawn_clipboard_capture(
         });
 }
 
+/// Poll the clipboard and send every new text to the caller.
+///
+/// Used for the diary's optional auto-save. Skips capture while secure input
+/// is active or while a replacement owns the clipboard.
+pub fn spawn_clipboard_events(
+    sender: std::sync::mpsc::Sender<String>,
+    secure: SharedSecureInput,
+    pause_until: Arc<AtomicU64>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("retype-clipboard-events".into())
+        .spawn(move || {
+            let mut capture = ClipboardCapture::default();
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let paused = secure.get() || now_ms() < pause_until.load(Ordering::Relaxed);
+                let text = SystemClipboard::open()
+                    .ok()
+                    .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
+                if let Some(entry) = capture.observe(text.as_deref(), paused) {
+                    if sender.send(entry).is_err() {
+                        return;
+                    }
+                }
+            }
+        });
+}
+
 /// Write atomically with user-only permissions.
 fn write_private(path: Option<PathBuf>, text: &str) -> Result<(), String> {
     let Some(path) = path else {

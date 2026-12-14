@@ -172,7 +172,7 @@ Total: 120 requirements — ✅ 65 · 🟡 2 · 🟠 40 · ❌ 13.
 | Clipboard privacy | 🟠 | Memory by default, optional persistence with 0600 files; skipped during secure input and replacements. No encryption. |
 | Clipboard history actions | ✅ | CLI and the zenity `retype history view` (copy, convert, transliterate, save to diary, clear) |
 | Diary is opt-in | ✅ |  |
-| Diary record rules | 🟠 | Lines recorded on Enter per window, with exclusions and secure input respected; `Ctrl+Super+Alt+C` saves the selection; clipboard auto-save missing. |
+| Diary record rules | 🟠 | Lines recorded on Enter per window, with exclusions and secure input respected; `Ctrl+Super+Alt+C` saves the selection and `diary-clipboard` auto-saves copies. |
 | Diary retention | ✅ | Optional day-based retention. |
 | Diary protection | ✅ | User-only permissions; with `RETYPE_DIARY_PASSWORD` the file is sealed with Argon2id + ChaCha20-Poly1305 and the password is never stored. |
 | Diary viewer | ✅ | CLI and the zenity `retype diary view` (browse, search, filter by date, export, clear) |

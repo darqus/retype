@@ -541,6 +541,35 @@ impl Config {
             Err(error) => Err(ConfigError::io(format!("{}: {error}", path.display()))),
         }
     }
+
+    /// Load, keeping an unparsable file instead of silently ignoring it.
+    ///
+    /// Returns the defaults and the backup path when the file was moved
+    /// aside, so the caller can tell the user where their bytes went.
+    pub fn load_recovering(path: Option<&Path>) -> (Self, Option<(ConfigError, PathBuf)>) {
+        match Self::load(path) {
+            Ok(config) => (config, None),
+            Err(error) => {
+                let target = path.map(Path::to_path_buf).or_else(default_path);
+                let backup = target.as_deref().and_then(backup_corrupt);
+                match backup {
+                    Some(backup) => (Self::default(), Some((error, backup))),
+                    None => (Self::default(), None),
+                }
+            }
+        }
+    }
+}
+
+/// Move an unreadable settings file to a timestamped sibling.
+fn backup_corrupt(path: &Path) -> Option<PathBuf> {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_secs();
+    let backup = path.with_extension(format!("conf.corrupt-{stamp}"));
+    fs::rename(path, &backup).ok()?;
+    Some(backup)
 }
 
 fn entry(line: usize, value: &str, kind: ExclusionKind) -> Result<ExclusionEntry, ConfigError> {

@@ -132,7 +132,14 @@ impl WaylandInput {
             if let Ok(mut open) = opened.lock() {
                 open.insert(path.clone());
             }
-            spawn_keyboard(path, device, sender.clone(), Arc::clone(&grab_fds), false)?;
+            spawn_keyboard(
+                path,
+                device,
+                sender.clone(),
+                Arc::clone(&grab_fds),
+                Arc::clone(&opened),
+                false,
+            )?;
         }
         if keyboards == 0 {
             return Err(PlatformError::new(
@@ -1196,11 +1203,15 @@ fn is_keyboard_device(device: &evdev::Device) -> bool {
 }
 
 /// Start reading one keyboard into the shared event channel.
+///
+/// The path is removed from `opened` when the reader stops, so the hotplug
+/// watcher reopens a device whose thread died while it is still present.
 fn spawn_keyboard(
     path: PathBuf,
     mut device: evdev::Device,
     sender: Sender<RawKey>,
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
+    opened: Arc<Mutex<HashSet<PathBuf>>>,
     owns_input: bool,
 ) -> Result<()> {
     // A dup shares the open file description, so grabbing through it also
@@ -1216,23 +1227,34 @@ fn spawn_keyboard(
             fds.push(fd);
         }
     }
+    let thread_path = path.clone();
     thread::Builder::new()
         .name(format!("retype-evdev-{}", path.display()))
-        .spawn(move || loop {
-            let Ok(events) = device.fetch_events() else {
-                return;
-            };
-            for event in events {
-                if event.event_type() != EventType::KEY {
-                    continue;
-                }
-                let key = RawKey {
-                    keycode: event.code(),
-                    value: event.value(),
+        .spawn(move || {
+            loop {
+                let Ok(events) = device.fetch_events() else {
+                    break;
                 };
-                if sender.send(key).is_err() {
-                    return;
+                for event in events {
+                    if event.event_type() != EventType::KEY {
+                        continue;
+                    }
+                    let key = RawKey {
+                        keycode: event.code(),
+                        value: event.value(),
+                    };
+                    if sender.send(key).is_err() {
+                        // Dropping the path lets the watcher reopen the device
+                        // if it is still there.
+                        if let Ok(mut open) = opened.lock() {
+                            open.remove(&thread_path);
+                        }
+                        return;
+                    }
                 }
+            }
+            if let Ok(mut open) = opened.lock() {
+                open.remove(&thread_path);
             }
         })
         .map_err(|error| PlatformError::new(error.to_string()))?;
@@ -1273,6 +1295,7 @@ fn watch_keyboards(
                         device,
                         sender.clone(),
                         Arc::clone(&grab_fds),
+                        Arc::clone(&opened),
                         owns_input,
                     );
                 }

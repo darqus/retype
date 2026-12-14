@@ -109,7 +109,7 @@ Total: 120 requirements — ✅ 67 · 🟡 2 · 🟠 38 · ❌ 13.
 | Bounded memory | ✅ |  |
 | Idle resource usage | 🟠 | Measured: 0.00% CPU and ~21 MB RSS while idle in an Xvfb session; a 10 s sample, no battery check. |
 | Input ordering and no loss | 🟠 | Slow-typing regression in the X11 testbed passes at 120/300/600 ms; the Wayland path still relies on an idle check, not input ownership. |
-| Watchdog and self-recovery | 🟠 |  |
+| Watchdog and self-recovery | 🟠 | Replacement-grab watchdog; a dead keyboard reader frees its device so the hotplug watcher reopens it. No supervisor for the whole daemon |
 | Crash isolation | 🟠 |  |
 | Startup time | 🟠 | Ready in 96–107 ms (release, Xvfb); tray and settings-window timings are not measured. |
 | Soak and stress verification | 🟠 | A 60 s synthetic soak passed with stable memory; the 24 h soak and burst input are still open. |

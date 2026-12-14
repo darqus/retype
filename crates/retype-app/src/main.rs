@@ -2707,6 +2707,29 @@ mod tests {
     }
 
     #[test]
+    fn the_daemon_detector_autocorrects_a_typo() {
+        let detector = dictionaries::detector_for(None, None);
+        let mut agent =
+            Agent::new_with_detector(retype_agent::exclusion::ExclusionSet::default(), detector);
+        agent.set_active_layout("en");
+        let mut action = AgentAction::None;
+        for c in "teh ".chars() {
+            action = agent.on_key(retype_platform::KeyEvent {
+                key: retype_platform::Key::Char(c),
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: false,
+                meta: false,
+            });
+        }
+        assert!(
+            matches!(action, AgentAction::Switch { ref converted, .. } if converted == "the "),
+            "unexpected action: {action:?}"
+        );
+    }
+
+    #[test]
     fn deferred_coalesces_conversions() {
         let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
         for c in "rfr ".chars() {

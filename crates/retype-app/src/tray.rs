@@ -81,7 +81,11 @@ impl ksni::Tray for RetypeTray {
     }
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
-        vec![render_badge("RT", self.auto_switch())]
+        // Show the active layout, which is what the badge is for; until the
+        // first layout read, fall back to the product initials.
+        let layout = self.layout_label();
+        let label = if layout == "?" { "RT" } else { &layout };
+        vec![render_badge(label, self.auto_switch())]
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {

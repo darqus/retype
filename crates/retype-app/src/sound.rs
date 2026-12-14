@@ -1,5 +1,6 @@
 //! Short feedback sounds for layout switches.
 
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,15 +15,93 @@ pub fn play_switch() {
     if !ENABLED.load(Ordering::Relaxed) {
         return;
     }
-    if spawn("canberra-gtk-play", &["-i", "complete"]) {
-        return;
-    }
-    const SOUND: &str = "/usr/share/sounds/freedesktop/stereo/complete.oga";
-    if std::path::Path::new(SOUND).exists() && spawn("pw-play", &[SOUND]) {
-        return;
+    if let Some(click) = click_path() {
+        let path = click.to_string_lossy();
+        // PipeWire, PulseAudio, then plain ALSA; whichever exists first wins.
+        for player in ["pw-play", "paplay", "aplay"] {
+            if spawn(player, &[path.as_ref()]) {
+                return;
+            }
+        }
     }
     print!("\x07");
     let _ = std::io::Write::flush(&mut std::io::stdout());
+}
+
+/// Bumped whenever the waveform changes, so an old cached file is not reused.
+const CLICK_VERSION: u32 = 3;
+
+/// Path of the generated key-click sound, created on first use.
+fn click_path() -> Option<PathBuf> {
+    let dir = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+        .unwrap_or_else(std::env::temp_dir)
+        .join("retype");
+    let path = dir.join(format!("switch-{CLICK_VERSION}.wav"));
+    if !path.exists() {
+        std::fs::create_dir_all(&dir).ok()?;
+        let wav = click_wav();
+        // Write next to the target and rename, so a concurrent reader never
+        // sees a half-written file.
+        let temp = dir.join(format!("switch-{}.wav", std::process::id()));
+        std::fs::write(&temp, wav).ok()?;
+        std::fs::rename(&temp, &path).ok()?;
+    }
+    Some(path)
+}
+
+/// A short, soft key click as 16-bit mono PCM: high-passed noise shaped by a
+/// fast attack and a very short decay, like a light key press or paper rustle.
+fn click_wav() -> Vec<u8> {
+    const RATE: u32 = 44_100;
+    const MS: u32 = 22;
+    let count = RATE as usize * MS as usize / 1000;
+    let mut samples = Vec::with_capacity(count);
+    let mut seed: u32 = 0x1234_5678;
+    let mut low = 0.0f32;
+    for index in 0..count {
+        let t = index as f32 / RATE as f32;
+        // xorshift noise, cheap and deterministic.
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        let noise = (seed as f32 / u32::MAX as f32) * 2.0 - 1.0;
+        // Keep the high frequencies: a low-passed noise sounds like a drum,
+        // the remainder is the dry "tk" of a key.
+        low += (noise - low) * 0.08;
+        let high = noise - low;
+        let attack = (t / 0.0006).min(1.0);
+        let envelope = attack * (-t * 320.0).exp();
+        // A second, quieter grain gives the rustle some texture.
+        let grain = if t > 0.006 {
+            let u = t - 0.006;
+            (u / 0.0006).min(1.0) * (-u * 500.0).exp() * 0.35
+        } else {
+            0.0
+        };
+        let sample = (high * (envelope + grain) * 0.22).clamp(-1.0, 1.0);
+        samples.push((sample * i16::MAX as f32) as i16);
+    }
+
+    let data_len = samples.len() as u32 * 2;
+    let mut wav = Vec::with_capacity(44 + data_len as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_len).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // fmt chunk size
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&(RATE * 2).to_le_bytes()); // byte rate
+    wav.extend_from_slice(&2u16.to_le_bytes()); // block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_len.to_le_bytes());
+    for sample in samples {
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+    wav
 }
 
 fn spawn(command: &str, args: &[&str]) -> bool {
@@ -32,4 +111,27 @@ fn spawn(command: &str, args: &[&str]) -> bool {
         .stderr(Stdio::null())
         .spawn()
         .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn click_wav_is_a_valid_short_pcm_file() {
+        let wav = click_wav();
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(&wav[36..40], b"data");
+        let data_len = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+        assert_eq!(wav.len(), 44 + data_len);
+        assert!(data_len > 0 && data_len < 44_100 * 2 / 10);
+        // It must be audible, not silence.
+        let peak = wav[44..]
+            .chunks_exact(2)
+            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs())
+            .max()
+            .unwrap();
+        assert!(peak > 1000);
+    }
 }

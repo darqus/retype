@@ -201,6 +201,7 @@ impl LanguageModel {
 
         let mut same_length = Vec::new();
         let mut other = Vec::new();
+        let mut transposed = Vec::new();
 
         for index in 0..chars.len() {
             for &letter in &self.alphabet {
@@ -223,6 +224,7 @@ impl LanguageModel {
             candidate.swap(index, index + 1);
             let candidate: String = candidate.into_iter().collect();
             if self.has_word_lower(&candidate) {
+                transposed.push(candidate.clone());
                 same_length.push(candidate);
             }
         }
@@ -243,6 +245,14 @@ impl LanguageModel {
                     other.push(candidate);
                 }
             }
+        }
+
+        // Two swapped adjacent letters are almost always the intended word,
+        // and large dictionaries make every typo look ambiguous otherwise.
+        transposed.sort_unstable();
+        transposed.dedup();
+        if transposed.len() == 1 {
+            return transposed.pop();
         }
 
         same_length.sort_unstable();
@@ -513,6 +523,13 @@ back
         let mut model = russian_model().clone();
         model.extend_words(["звуки".to_string(), "звук".to_string()]);
         assert_eq!(model.nearest_word("звукт").as_deref(), Some("звуки"));
+    }
+
+    #[test]
+    fn nearest_word_prefers_a_unique_transposition() {
+        let mut model = english_model().clone();
+        model.extend_words(["the".to_string(), "ten".to_string(), "tea".to_string()]);
+        assert_eq!(model.nearest_word("teh").as_deref(), Some("the"));
     }
 
     #[test]

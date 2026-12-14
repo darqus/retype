@@ -174,6 +174,15 @@ impl Engine {
         }
     }
 
+    /// Feed one user character without letting the engine decide.
+    ///
+    /// Keeps the token buffer available for manual conversion while
+    /// automatic switching is disabled.
+    pub fn observe_char(&mut self, c: char) {
+        self.last_switch = None;
+        let _ = self.buffer.push(c);
+    }
+
     /// Feed a Backspace. Returns whether the buffer changed.
     pub fn on_backspace(&mut self) -> bool {
         self.last_switch = None;

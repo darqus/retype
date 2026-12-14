@@ -330,7 +330,12 @@ impl Agent {
         }
         if !self.auto_switch {
             self.script = Script::Unknown;
-            self.engine.reset();
+            // Keep the token so the manual conversion hotkey still works.
+            match event.key {
+                Key::Char(c) => self.engine.observe_char(c),
+                Key::Space => self.engine.observe_char(' '),
+                _ => {}
+            }
             return AgentAction::None;
         }
 
@@ -548,6 +553,25 @@ mod tests {
                 ("rfr ".to_string(), "как ".to_string()),
                 ("ghbdtn ".to_string(), "привет ".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn manual_conversion_works_with_auto_switch_off() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_auto_switch(false);
+        for c in "ghbdtn".chars() {
+            assert_eq!(agent.on_key(press(Key::Char(c))), AgentAction::None);
+        }
+        assert_eq!(
+            agent.on_hotkey("convert-last-word"),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ghbdtn".into(),
+                converted: "привет".into(),
+                early: false,
+                cursor_from_end: None,
+            }
         );
     }
 

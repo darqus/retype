@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 60 · 🟡 2 · 🟠 45 · ❌ 13.
+Total: 120 requirements — ✅ 61 · 🟡 2 · 🟠 44 · ❌ 13.
 
 ## app-integration
 
@@ -72,7 +72,7 @@ Total: 120 requirements — ✅ 60 · 🟡 2 · 🟠 45 · ❌ 13.
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |
 | Hotkey suppression in sensitive contexts | ✅ |  |
-| Independence from automatic switching | 🟠 | Toggle/undo work; character conversion is reset while auto-switch is off. |
+| Independence from automatic switching | ✅ | Toggle, undo, and manual last-word conversion keep working; the token buffer is kept while auto-switch is off |
 | Hotkey feedback | 🟠 |  |
 
 ## indicator-and-menu

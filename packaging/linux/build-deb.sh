@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Build a .deb package for this architecture.
+#
+# RETYPE_BINARY  use an existing binary instead of building one
+# RETYPE_VERSION override the version taken from Cargo.toml
+# RETYPE_ARCH    override the Debian architecture
+# RETYPE_OUT     output directory (default: target/deb)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+VERSION="${RETYPE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)}"
+ARCH="${RETYPE_ARCH:-$(dpkg --print-architecture)}"
+OUT="${RETYPE_OUT:-$ROOT/target/deb}"
+STAGE="$OUT/retype_${VERSION}_${ARCH}"
+
+if [ -n "${RETYPE_BINARY:-}" ]; then
+    binary="$RETYPE_BINARY"
+else
+    cargo build --release -p retype-app --manifest-path "$ROOT/Cargo.toml"
+    binary="$ROOT/target/release/retype"
+fi
+
+rm -rf "$STAGE"
+install -Dm755 "$binary" "$STAGE/usr/bin/retype"
+install -Dm644 "$ROOT/packaging/linux/retype.desktop" \
+    "$STAGE/usr/share/applications/retype.desktop"
+install -Dm644 "$ROOT/packaging/linux/retype.svg" \
+    "$STAGE/usr/share/icons/hicolor/scalable/apps/retype.svg"
+
+mkdir -p "$STAGE/DEBIAN"
+cat >"$STAGE/DEBIAN/control" <<EOF
+Package: retype
+Version: $VERSION
+Section: utils
+Priority: optional
+Architecture: $ARCH
+Maintainer: Retype maintainers <retype@example.invalid>
+Depends: libc6, libgcc-s1
+Description: keyboard layout switcher
+ Fixes words typed in the wrong layout and switches the keyboard layout.
+ Works on X11, and on Wayland through explicit evdev/uinput input access.
+EOF
+
+dpkg-deb --build --root-owner-group "$STAGE" "$OUT/retype_${VERSION}_${ARCH}.deb"
+echo "built: $OUT/retype_${VERSION}_${ARCH}.deb"

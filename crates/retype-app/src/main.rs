@@ -23,18 +23,19 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use retype_agent::{
-    Agent, AgentAction, ExclusionSet, KeySignature, LayoutMemory, ReplacementConfig,
+    Agent, AgentAction, ExclusionKind, ExclusionSet, KeySignature, LayoutMemory, ReplacementConfig,
     ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
 };
 use retype_config::suggestions::Suggestions;
 use retype_config::{Config, SnippetEntry, UiLanguage};
 use retype_core::learning::Suggestion;
-use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
+use retype_core::prelude::{MatchMode, Rule, RuleAction, RuleSet, Snippet, SnippetSet};
 use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
     AppContextProvider, Clipboard as _, InjectionMode, Key, LayoutController, LayoutInfo,
-    PasteShortcut, Result as PlatformResult, SecureInputProvider, TextInjector,
+    LayoutSwitchShortcut, PasteShortcut, Result as PlatformResult, SecureInputProvider,
+    TextInjector,
 };
 use retype_wayland::WaylandInput;
 
@@ -432,6 +433,19 @@ fn zenity_output(args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// Settings sections offered by the settings window.
+const SETTINGS_SECTIONS: &[&str] = &[
+    "General",
+    "Layouts and input",
+    "Rules",
+    "Exclusions",
+    "Hotkeys",
+    "Clipboard and diary",
+    "Sounds and indicator",
+    "Troubleshooting",
+    "Close",
+];
+
 fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
     if ProcessCommand::new("zenity")
         .arg("--version")
@@ -451,117 +465,521 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let Some(features) = zenity_output(&[
-        "--list",
-        "--checklist",
-        "--title=Retype Settings",
-        "--text=Enable Retype features",
-        "--separator=|",
-        "--print-column=2",
-        "--column=Enabled",
-        "--column=Feature",
-        if config.auto_switch { "TRUE" } else { "FALSE" },
-        "auto-switch",
-        if config.sound { "TRUE" } else { "FALSE" },
-        "sound",
-        if config.indicator { "TRUE" } else { "FALSE" },
-        "indicator",
-        if config.floating_indicator {
-            "TRUE"
-        } else {
-            "FALSE"
-        },
-        "floating-indicator",
-        if config.autocorrect { "TRUE" } else { "FALSE" },
-        "autocorrect",
-        if config.per_app_layout {
-            "TRUE"
-        } else {
-            "FALSE"
-        },
-        "per-app-layout",
-        if config.clipboard_history {
-            "TRUE"
-        } else {
-            "FALSE"
-        },
-        "clipboard-history",
-        if config.diary { "TRUE" } else { "FALSE" },
-        "diary",
-    ]) else {
-        return ExitCode::SUCCESS;
-    };
-    if features.trim().is_empty() {
-        return ExitCode::SUCCESS;
+    loop {
+        let sections: Vec<(String, bool)> = SETTINGS_SECTIONS
+            .iter()
+            .map(|section| ((*section).to_string(), *section == "General"))
+            .collect();
+        let Some(section) = zenity_radio(
+            "Retype settings\nChanges are saved per section; restart Retype to apply backend settings.",
+            &sections,
+        ) else {
+            return ExitCode::SUCCESS;
+        };
+        let changed = match section.as_str() {
+            "General" => edit_general(&mut config),
+            "Layouts and input" => edit_layouts(&mut config),
+            "Rules" => edit_rules(&mut config),
+            "Exclusions" => edit_exclusions(&mut config),
+            "Hotkeys" => edit_hotkeys(&mut config),
+            "Clipboard and diary" => edit_history(&mut config),
+            "Sounds and indicator" => edit_feedback(&mut config),
+            "Troubleshooting" => edit_troubleshooting(&mut config, path),
+            _ => return ExitCode::SUCCESS,
+        };
+        if changed {
+            match config.save(path) {
+                Ok(saved) => println!("saved: {}", saved.display()),
+                Err(error) => eprintln!("retype: {error}"),
+            }
+        }
     }
-    config.auto_switch = features.split('|').any(|v| v == "auto-switch");
-    config.sound = features.split('|').any(|v| v == "sound");
-    config.indicator = features.split('|').any(|v| v == "indicator");
-    config.floating_indicator = features.split('|').any(|v| v == "floating-indicator");
-    config.autocorrect = features.split('|').any(|v| v == "autocorrect");
-    config.per_app_layout = features.split('|').any(|v| v == "per-app-layout");
-    config.clipboard_history = features.split('|').any(|v| v == "clipboard-history");
-    config.diary = features.split('|').any(|v| v == "diary");
+}
 
+fn zenity_args(args: &[String]) -> Option<String> {
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    zenity_output(&borrowed)
+}
+
+fn zenity_checklist(text: &str, items: &[(String, bool)]) -> Option<Vec<String>> {
+    let mut args = vec![
+        "--list".to_string(),
+        "--checklist".to_string(),
+        "--title=Retype Settings".to_string(),
+        format!("--text={text}"),
+        "--separator=|".to_string(),
+        "--print-column=2".to_string(),
+        "--column=Enabled".to_string(),
+        "--column=Item".to_string(),
+    ];
+    for (item, enabled) in items {
+        args.push(if *enabled { "TRUE" } else { "FALSE" }.to_string());
+        args.push(item.clone());
+    }
+    zenity_args(&args).map(|output| {
+        output
+            .split('|')
+            .map(str::trim)
+            .filter(|item| !item.is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+}
+
+fn zenity_radio(text: &str, items: &[(String, bool)]) -> Option<String> {
+    let mut args = vec![
+        "--list".to_string(),
+        "--radiolist".to_string(),
+        "--title=Retype Settings".to_string(),
+        format!("--text={text}"),
+        "--print-column=2".to_string(),
+        "--column=Selected".to_string(),
+        "--column=Item".to_string(),
+    ];
+    for (item, selected) in items {
+        args.push(if *selected { "TRUE" } else { "FALSE" }.to_string());
+        args.push(item.clone());
+    }
+    zenity_args(&args)
+}
+
+fn zenity_entry(text: &str, value: &str) -> Option<String> {
+    zenity_args(&[
+        "--entry".to_string(),
+        "--title=Retype Settings".to_string(),
+        format!("--text={text}"),
+        format!("--entry-text={value}"),
+    ])
+}
+
+fn zenity_info(text: &str) {
+    let _ = ProcessCommand::new("zenity")
+        .args([
+            "--info",
+            "--title=Retype Settings",
+            &format!("--text={text}"),
+        ])
+        .status();
+}
+
+fn zenity_confirm(text: &str) -> bool {
+    ProcessCommand::new("zenity")
+        .args([
+            "--question",
+            "--title=Retype Settings",
+            &format!("--text={text}"),
+        ])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn zenity_file(save: bool, text: &str) -> Option<String> {
+    let mut args = vec!["--file-selection".to_string(), format!("--title={text}")];
+    if save {
+        args.push("--save".to_string());
+        args.push("--confirm-overwrite".to_string());
+    }
+    zenity_args(&args)
+}
+
+fn selected(items: &[String], key: &str) -> bool {
+    items.iter().any(|item| item == key)
+}
+
+fn edit_general(config: &mut Config) -> bool {
+    let mut changed = false;
+    if let Some(items) = zenity_checklist(
+        "Core behavior",
+        &[
+            ("auto-switch".to_string(), config.auto_switch),
+            ("autocorrect".to_string(), config.autocorrect),
+            ("sound".to_string(), config.sound),
+            ("learn-suggestions".to_string(), config.learn_suggestions),
+        ],
+    ) {
+        for key in ["auto-switch", "autocorrect", "sound", "learn-suggestions"] {
+            let value = if selected(&items, key) {
+                "true"
+            } else {
+                "false"
+            };
+            let _ = config.set(key, value);
+        }
+        changed = true;
+    }
     let english = config.ui_language == UiLanguage::En;
-    if let Some(language) = zenity_output(&[
-        "--list",
-        "--radiolist",
-        "--title=Retype Settings",
-        "--text=Interface language",
-        "--print-column=2",
-        "--column=Selected",
-        "--column=Language",
-        if english { "TRUE" } else { "FALSE" },
-        "English",
-        if english { "FALSE" } else { "TRUE" },
-        "Русский",
-    ]) {
+    if let Some(language) = zenity_radio(
+        "Interface language",
+        &[
+            ("English".to_string(), english),
+            ("Русский".to_string(), !english),
+        ],
+    ) {
         config.ui_language = if language == "Русский" {
             UiLanguage::Ru
         } else {
             UiLanguage::En
         };
+        changed = true;
     }
+    changed
+}
 
-    let english_path = zenity_output(&[
-        "--entry",
-        "--title=Retype Settings",
-        "--text=English dictionary (.dic or plain text)",
-        "--entry-text",
-        config
-            .dictionary_en
-            .as_deref()
-            .unwrap_or("/usr/share/hunspell/en_US.dic"),
-    ]);
-    if let Some(path) = english_path {
-        config.dictionary_en = (!path.trim().is_empty() && !path.eq_ignore_ascii_case("none"))
-            .then(|| path.trim().to_string());
+fn edit_layouts(config: &mut Config) -> bool {
+    let mut changed = false;
+    if let Some(choice) = zenity_radio(
+        "How a switched word is rewritten",
+        &[
+            (
+                "layout-switch".to_string(),
+                config.injection == InjectionMode::LayoutSwitch,
+            ),
+            (
+                "paste".to_string(),
+                config.injection == InjectionMode::Paste,
+            ),
+        ],
+    ) {
+        changed |= config.set("injection", &choice).is_ok();
     }
-    let russian_path = zenity_output(&[
-        "--entry",
-        "--title=Retype Settings",
-        "--text=Russian dictionary (.dic or plain text)",
-        "--entry-text",
-        config
-            .dictionary_ru
-            .as_deref()
-            .unwrap_or("/usr/share/hunspell/ru_RU.dic"),
-    ]);
-    if let Some(path) = russian_path {
-        config.dictionary_ru = (!path.trim().is_empty() && !path.eq_ignore_ascii_case("none"))
-            .then(|| path.trim().to_string());
+    if let Some(choice) = zenity_radio(
+        "Layout switch shortcut",
+        &[
+            (
+                "super-space".to_string(),
+                config.layout_switch == LayoutSwitchShortcut::SuperSpace,
+            ),
+            (
+                "alt-shift".to_string(),
+                config.layout_switch == LayoutSwitchShortcut::AltShift,
+            ),
+            (
+                "ctrl-alt-k".to_string(),
+                config.layout_switch == LayoutSwitchShortcut::CtrlAltK,
+            ),
+        ],
+    ) {
+        changed |= config.set("layout-switch", &choice).is_ok();
     }
-
-    match config.save(path) {
-        Ok(saved) => {
-            println!("saved: {}", saved.display());
-            ExitCode::SUCCESS
+    if let Some(choice) = zenity_radio(
+        "Paste shortcut (used by paste injection)",
+        &[
+            (
+                "ctrl-v".to_string(),
+                config.paste_shortcut == PasteShortcut::CtrlV,
+            ),
+            (
+                "ctrl-shift-v".to_string(),
+                config.paste_shortcut == PasteShortcut::CtrlShiftV,
+            ),
+            (
+                "shift-insert".to_string(),
+                config.paste_shortcut == PasteShortcut::ShiftInsert,
+            ),
+        ],
+    ) {
+        changed |= config.set("paste-shortcut", &choice).is_ok();
+    }
+    for (key, label, fallback) in [
+        (
+            "dictionary-en",
+            "English dictionary (.dic or plain text)",
+            "/usr/share/hunspell/en_US.dic",
+        ),
+        (
+            "dictionary-ru",
+            "Russian dictionary (.dic or plain text)",
+            "/usr/share/hunspell/ru_RU.dic",
+        ),
+    ] {
+        let current = config.get(key).unwrap_or_else(|| fallback.to_string());
+        if let Some(value) = zenity_entry(label, &current) {
+            let value = value.trim();
+            let value = if value.is_empty() || value.eq_ignore_ascii_case("none") {
+                "none"
+            } else {
+                value
+            };
+            changed |= config.set(key, value).is_ok();
         }
+    }
+    changed
+}
+
+fn rule_line(rule: &retype_config::RuleEntry) -> String {
+    let mode = match rule.mode {
+        MatchMode::Exact => "exact",
+        MatchMode::Prefix => "prefix",
+        MatchMode::Contains => "contains",
+    };
+    let action = match rule.action {
+        RuleAction::Convert => "convert",
+        RuleAction::DoNotConvert => "deny",
+    };
+    let case = if rule.case_sensitive {
+        "sensitive"
+    } else {
+        "insensitive"
+    };
+    let state = if rule.enabled { "" } else { " (disabled)" };
+    format!(
+        "{} => {action}, {mode}, {case}, priority={}{state}",
+        rule.pattern, rule.priority
+    )
+}
+
+fn edit_rules(config: &mut Config) -> bool {
+    let mut changed = false;
+    if !config.rules.is_empty() {
+        let items: Vec<(String, bool)> = config
+            .rules
+            .iter()
+            .map(|rule| (rule_line(rule), false))
+            .collect();
+        if let Some(remove) = zenity_checklist("Select rules to remove", &items) {
+            for line in remove {
+                if let Some(index) = config.rules.iter().position(|rule| rule_line(rule) == line) {
+                    config.rules.remove(index);
+                    changed = true;
+                }
+            }
+        }
+    }
+    if let Some(line) = zenity_entry(
+        "Add a rule: pattern => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
+        "",
+    ) {
+        if !line.trim().is_empty() {
+            match config.set("rule", line.trim()) {
+                Ok(()) => changed = true,
+                Err(error) => zenity_info(&format!("Invalid rule: {error}")),
+            }
+        }
+    }
+    changed
+}
+
+fn edit_exclusions(config: &mut Config) -> bool {
+    let mut changed = false;
+    if !config.exclusions.is_empty() {
+        let items: Vec<(String, bool)> = config
+            .exclusions
+            .iter()
+            .map(|exclusion| {
+                let kind = match exclusion.kind {
+                    ExclusionKind::Executable => "exe",
+                    ExclusionKind::Title => "title",
+                    ExclusionKind::Folder => "folder",
+                };
+                (format!("{kind}:{}", exclusion.pattern), false)
+            })
+            .collect();
+        if let Some(remove) = zenity_checklist("Select exclusions to remove", &items) {
+            for line in remove {
+                let (kind, pattern) = line.split_once(':').unwrap_or(("exe", &line));
+                let kind = match kind {
+                    "title" => ExclusionKind::Title,
+                    "folder" => ExclusionKind::Folder,
+                    _ => ExclusionKind::Executable,
+                };
+                config
+                    .exclusions
+                    .retain(|entry| !(entry.kind == kind && entry.pattern == pattern));
+                changed = true;
+            }
+        }
+    }
+    if let Some(line) = zenity_entry(
+        "Add an exclusion as exe:PATTERN, title:TEXT, or folder:PATH",
+        "",
+    ) {
+        let line = line.trim();
+        if !line.is_empty() {
+            let (key, value) = if let Some(value) = line.strip_prefix("title:") {
+                ("exclude-title", value)
+            } else if let Some(value) = line.strip_prefix("folder:") {
+                ("exclude-folder", value)
+            } else {
+                ("exclude-exe", line.strip_prefix("exe:").unwrap_or(line))
+            };
+            match config.set(key, value.trim()) {
+                Ok(()) => changed = true,
+                Err(error) => zenity_info(&format!("Invalid exclusion: {error}")),
+            }
+        }
+    }
+    changed
+}
+
+fn edit_hotkeys(config: &mut Config) -> bool {
+    let items: Vec<(String, bool)> = config
+        .hotkeys
+        .iter()
+        .map(|(action, chord)| {
+            let chord = chord.map_or_else(|| "none".to_string(), |chord| chord.to_string());
+            (format!("{action} = {chord}"), false)
+        })
+        .collect();
+    let Some(choice) = zenity_radio("Pick an action to rebind", &items) else {
+        return false;
+    };
+    let action = choice.split(" = ").next().unwrap_or_default().to_string();
+    let current = config
+        .hotkeys
+        .iter()
+        .find(|(id, _)| *id == action)
+        .map(|(_, chord)| chord.map_or_else(|| "none".to_string(), |chord| chord.to_string()))
+        .unwrap_or_else(|| "none".to_string());
+    let Some(value) = zenity_entry(
+        &format!("New chord for `{action}` (for example ctrl-alt-super-k, or none)"),
+        &current,
+    ) else {
+        return false;
+    };
+    match config.set(&format!("hotkey-{action}"), value.trim()) {
+        Ok(()) => true,
         Err(error) => {
-            eprintln!("retype: {error}");
-            ExitCode::FAILURE
+            zenity_info(&format!("Invalid chord: {error}"));
+            false
         }
+    }
+}
+
+fn edit_history(config: &mut Config) -> bool {
+    let mut changed = false;
+    if let Some(items) = zenity_checklist(
+        "Text history",
+        &[
+            ("clipboard-history".to_string(), config.clipboard_history),
+            ("clipboard-persist".to_string(), config.clipboard_persist),
+            ("diary".to_string(), config.diary),
+        ],
+    ) {
+        for key in ["clipboard-history", "clipboard-persist", "diary"] {
+            let value = if selected(&items, key) {
+                "true"
+            } else {
+                "false"
+            };
+            let _ = config.set(key, value);
+        }
+        changed = true;
+    }
+    for (key, label, value) in [
+        (
+            "clipboard-capacity",
+            "Clipboard history size",
+            config.clipboard_capacity.to_string(),
+        ),
+        (
+            "clipboard-max-entry",
+            "Largest clipboard entry in bytes",
+            config.clipboard_max_entry.to_string(),
+        ),
+        (
+            "diary-min-words",
+            "Diary: words per line",
+            config.diary_min_words.to_string(),
+        ),
+        (
+            "diary-retention-days",
+            "Diary: retention days (0 keeps everything)",
+            config.diary_retention_days.to_string(),
+        ),
+        (
+            "learn-threshold",
+            "Undos before a rule suggestion",
+            config.learn_threshold.to_string(),
+        ),
+    ] {
+        if let Some(edited) = zenity_entry(label, &value) {
+            match config.set(key, edited.trim()) {
+                Ok(()) => changed = true,
+                Err(error) => zenity_info(&format!("{key}: {error}")),
+            }
+        }
+    }
+    changed
+}
+
+fn edit_feedback(config: &mut Config) -> bool {
+    let Some(items) = zenity_checklist(
+        "Feedback and indicator",
+        &[
+            ("indicator".to_string(), config.indicator),
+            ("floating-indicator".to_string(), config.floating_indicator),
+            ("per-app-layout".to_string(), config.per_app_layout),
+            ("hard-exclusions".to_string(), config.hard_exclusions),
+        ],
+    ) else {
+        return false;
+    };
+    for key in [
+        "indicator",
+        "floating-indicator",
+        "per-app-layout",
+        "hard-exclusions",
+    ] {
+        let value = if selected(&items, key) {
+            "true"
+        } else {
+            "false"
+        };
+        let _ = config.set(key, value);
+    }
+    true
+}
+
+fn edit_troubleshooting(config: &mut Config, path: Option<&std::path::Path>) -> bool {
+    let location = path
+        .map(|path| path.display().to_string())
+        .or_else(|| retype_config::default_path().map(|path| path.display().to_string()))
+        .unwrap_or_else(|| "unknown".into());
+    let choice = zenity_radio(
+        &format!("Retype {VERSION} (build {BUILD})\nSettings file: {location}"),
+        &[
+            ("Export settings".to_string(), false),
+            ("Import settings".to_string(), false),
+            ("Reset to defaults".to_string(), false),
+        ],
+    );
+    match choice.as_deref() {
+        Some("Export settings") => {
+            if let Some(file) = zenity_file(true, "Export settings to") {
+                match std::fs::write(&file, config.to_text()) {
+                    Ok(()) => zenity_info(&format!("Exported to {file}")),
+                    Err(error) => zenity_info(&format!("Cannot write {file}: {error}")),
+                }
+            }
+            false
+        }
+        Some("Import settings") => {
+            let Some(file) = zenity_file(false, "Import settings from") else {
+                return false;
+            };
+            let result = std::fs::read_to_string(&file)
+                .map_err(|error| error.to_string())
+                .and_then(|text| Config::parse(&text).map_err(|error| error.to_string()));
+            match result {
+                Ok(imported) => {
+                    *config = imported;
+                    zenity_info("Imported. Review the sections or close to keep it.");
+                    true
+                }
+                Err(error) => {
+                    zenity_info(&format!("Invalid settings file: {error}"));
+                    false
+                }
+            }
+        }
+        Some("Reset to defaults") => {
+            let confirmed = zenity_confirm("Reset every setting to its default?");
+            if confirmed {
+                *config = Config::default();
+            }
+            confirmed
+        }
+        _ => false,
     }
 }
 

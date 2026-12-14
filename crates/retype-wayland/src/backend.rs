@@ -4,9 +4,11 @@
 //! and emits through a virtual keyboard. That is why it requires explicit
 //! device access and why it can see everything, including passwords.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -70,7 +72,7 @@ pub struct WaylandInput {
     /// Physical keys pressed and not released yet.
     held: Vec<u16>,
     /// Duplicated keyboard fds, used to grab input during a replacement.
-    grab_fds: Vec<OwnedFd>,
+    grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
     /// Nesting depth of the keyboard grab.
     grab_holds: usize,
     grab_started: Option<Instant>,
@@ -113,54 +115,24 @@ impl WaylandInput {
         let (sender, receiver) = mpsc::channel();
 
         let mut keyboards = 0usize;
-        let mut grab_fds = Vec::new();
+        let grab_fds = Arc::new(Mutex::new(Vec::new()));
+        let opened = Arc::new(Mutex::new(HashSet::new()));
         for (path, device) in evdev::enumerate() {
-            if device.name() == Some(VIRTUAL_DEVICE_NAME) {
-                continue;
-            }
-            let Some(keys) = device.supported_keys() else {
-                continue;
-            };
-            if !is_keyboard(keys) {
+            if !is_keyboard_device(&device) {
                 continue;
             }
             keyboards += 1;
-            // A dup shares the open file description, so grabbing through it
-            // also holds back the focused app while the reader thread keeps
-            // receiving events.
-            if let Ok(fd) =
-                unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) }.try_clone_to_owned()
-            {
-                grab_fds.push(fd);
+            if let Ok(mut open) = opened.lock() {
+                open.insert(path.clone());
             }
-            let sender = sender.clone();
-            let mut device = device;
-            thread::Builder::new()
-                .name(format!("retype-evdev-{}", path.display()))
-                .spawn(move || loop {
-                    let Ok(events) = device.fetch_events() else {
-                        return;
-                    };
-                    for event in events {
-                        if event.event_type() != EventType::KEY {
-                            continue;
-                        }
-                        let key = RawKey {
-                            keycode: event.code(),
-                            value: event.value(),
-                        };
-                        if sender.send(key).is_err() {
-                            return;
-                        }
-                    }
-                })
-                .map_err(|error| PlatformError::new(error.to_string()))?;
+            spawn_keyboard(path, device, sender.clone(), Arc::clone(&grab_fds))?;
         }
         if keyboards == 0 {
             return Err(PlatformError::new(
                 "Wayland input: no readable keyboard devices",
             ));
         }
+        watch_keyboards(sender.clone(), opened, Arc::clone(&grab_fds));
 
         let mut virtual_keys: Vec<u16> = keymap
             .x11()
@@ -431,7 +403,11 @@ impl WaylandInput {
             return true;
         }
         let mut grabbed = false;
-        for fd in &self.grab_fds {
+        let fds = Arc::clone(&self.grab_fds);
+        let Ok(fds) = fds.lock() else {
+            return false;
+        };
+        for fd in fds.iter() {
             let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
             if result == 0 {
                 grabbed = true;
@@ -474,7 +450,11 @@ impl WaylandInput {
         if self.grab_holds > 0 {
             return;
         }
-        for fd in &self.grab_fds {
+        let fds = Arc::clone(&self.grab_fds);
+        let Ok(fds) = fds.lock() else {
+            return;
+        };
+        for fd in fds.iter() {
             unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
         }
         self.grab_started = None;
@@ -1101,6 +1081,83 @@ pub fn is_keyboard(keys: &AttributeSetRef<KeyCode>) -> bool {
         && keys.contains(KeyCode::KEY_Z)
         && keys.contains(KeyCode::KEY_SPACE)
         && keys.contains(KeyCode::KEY_ENTER)
+}
+
+/// Whether a device is a keyboard worth capturing.
+fn is_keyboard_device(device: &evdev::Device) -> bool {
+    device.name() != Some(VIRTUAL_DEVICE_NAME) && device.supported_keys().is_some_and(is_keyboard)
+}
+
+/// Start reading one keyboard into the shared event channel.
+fn spawn_keyboard(
+    path: PathBuf,
+    mut device: evdev::Device,
+    sender: Sender<RawKey>,
+    grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
+) -> Result<()> {
+    // A dup shares the open file description, so grabbing through it also
+    // holds back the focused app while the reader thread keeps receiving
+    // events.
+    if let Ok(fd) = unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) }.try_clone_to_owned() {
+        if let Ok(mut fds) = grab_fds.lock() {
+            fds.push(fd);
+        }
+    }
+    thread::Builder::new()
+        .name(format!("retype-evdev-{}", path.display()))
+        .spawn(move || loop {
+            let Ok(events) = device.fetch_events() else {
+                return;
+            };
+            for event in events {
+                if event.event_type() != EventType::KEY {
+                    continue;
+                }
+                let key = RawKey {
+                    keycode: event.code(),
+                    value: event.value(),
+                };
+                if sender.send(key).is_err() {
+                    return;
+                }
+            }
+        })
+        .map_err(|error| PlatformError::new(error.to_string()))?;
+    Ok(())
+}
+
+/// How often to look for keyboards plugged in after startup.
+const HOTPLUG_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Pick up keyboards that appear later, so a new device does not need a
+/// daemon restart. Paths of vanished devices are forgotten so a device that
+/// comes back at the same path is reopened.
+fn watch_keyboards(
+    sender: Sender<RawKey>,
+    opened: Arc<Mutex<HashSet<PathBuf>>>,
+    grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
+) {
+    let _ = thread::Builder::new()
+        .name("retype-evdev-watch".into())
+        .spawn(move || loop {
+            thread::sleep(HOTPLUG_INTERVAL);
+            let present: HashSet<PathBuf> = evdev::enumerate().map(|(path, _)| path).collect();
+            if let Ok(mut open) = opened.lock() {
+                open.retain(|path| present.contains(path));
+            }
+            for (path, device) in evdev::enumerate() {
+                if !is_keyboard_device(&device) {
+                    continue;
+                }
+                let is_new = opened
+                    .lock()
+                    .map(|mut open| open.insert(path.clone()))
+                    .unwrap_or(false);
+                if is_new {
+                    let _ = spawn_keyboard(path, device, sender.clone(), Arc::clone(&grab_fds));
+                }
+            }
+        });
 }
 
 fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {

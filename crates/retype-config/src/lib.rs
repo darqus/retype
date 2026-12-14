@@ -152,6 +152,9 @@ pub struct Config {
     pub indicator_bright: bool,
     /// Draw country flags instead of the layout text in the floating indicator.
     pub indicator_flags: bool,
+    /// Floating indicator position.
+    pub indicator_x: i16,
+    pub indicator_y: i16,
     /// Optional floating X11 layout indicator.
     pub floating_indicator: bool,
     pub autocorrect: bool,
@@ -208,6 +211,8 @@ impl Default for Config {
             indicator: true,
             indicator_bright: false,
             indicator_flags: false,
+            indicator_x: 20,
+            indicator_y: 20,
             floating_indicator: false,
             autocorrect: true,
             dictionary_en: None,
@@ -334,6 +339,8 @@ impl Config {
             "indicator" => self.indicator = parse_bool(line, value)?,
             "indicator-bright" => self.indicator_bright = parse_bool(line, value)?,
             "indicator-flags" => self.indicator_flags = parse_bool(line, value)?,
+            "indicator-x" => self.indicator_x = parse_i16(line, value)?,
+            "indicator-y" => self.indicator_y = parse_i16(line, value)?,
             "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
@@ -456,6 +463,8 @@ impl Config {
             "indicator" => Some(self.indicator.to_string()),
             "indicator-bright" => Some(self.indicator_bright.to_string()),
             "indicator-flags" => Some(self.indicator_flags.to_string()),
+            "indicator-x" => Some(self.indicator_x.to_string()),
+            "indicator-y" => Some(self.indicator_y.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
@@ -510,6 +519,8 @@ impl Config {
         out.push_str(&format!("indicator = {}\n", self.indicator));
         out.push_str(&format!("indicator-bright = {}\n", self.indicator_bright));
         out.push_str(&format!("indicator-flags = {}\n", self.indicator_flags));
+        out.push_str(&format!("indicator-x = {}\n", self.indicator_x));
+        out.push_str(&format!("indicator-y = {}\n", self.indicator_y));
         out.push_str(&format!(
             "floating-indicator = {}\n",
             self.floating_indicator
@@ -792,6 +803,12 @@ fn parse_usize(line: usize, value: &str) -> Result<usize, ConfigError> {
 }
 
 fn parse_u32(line: usize, value: &str) -> Result<u32, ConfigError> {
+    value
+        .parse()
+        .map_err(|_| ConfigError::at(line, format!("expected a number, got `{value}`")))
+}
+
+fn parse_i16(line: usize, value: &str) -> Result<i16, ConfigError> {
     value
         .parse()
         .map_err(|_| ConfigError::at(line, format!("expected a number, got `{value}`")))

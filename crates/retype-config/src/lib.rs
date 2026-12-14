@@ -150,6 +150,8 @@ pub struct Config {
     pub indicator: bool,
     /// Keep the floating indicator at full brightness while auto-switch is off.
     pub indicator_bright: bool,
+    /// Draw country flags instead of the layout text in the floating indicator.
+    pub indicator_flags: bool,
     /// Optional floating X11 layout indicator.
     pub floating_indicator: bool,
     pub autocorrect: bool,
@@ -205,6 +207,7 @@ impl Default for Config {
             ignore_hotkeys_paused: false,
             indicator: true,
             indicator_bright: false,
+            indicator_flags: false,
             floating_indicator: false,
             autocorrect: true,
             dictionary_en: None,
@@ -330,6 +333,7 @@ impl Config {
             }
             "indicator" => self.indicator = parse_bool(line, value)?,
             "indicator-bright" => self.indicator_bright = parse_bool(line, value)?,
+            "indicator-flags" => self.indicator_flags = parse_bool(line, value)?,
             "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
@@ -451,6 +455,7 @@ impl Config {
             key if key.starts_with("sound-") => Some(self.sounds.get(&key["sound-".len()..])),
             "indicator" => Some(self.indicator.to_string()),
             "indicator-bright" => Some(self.indicator_bright.to_string()),
+            "indicator-flags" => Some(self.indicator_flags.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
@@ -504,6 +509,7 @@ impl Config {
         }
         out.push_str(&format!("indicator = {}\n", self.indicator));
         out.push_str(&format!("indicator-bright = {}\n", self.indicator_bright));
+        out.push_str(&format!("indicator-flags = {}\n", self.indicator_flags));
         out.push_str(&format!(
             "floating-indicator = {}\n",
             self.floating_indicator

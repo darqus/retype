@@ -1995,6 +1995,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     platform.set_indicator_bright(config.indicator_bright);
     platform.set_indicator_flags(config.indicator_flags);
     platform.set_indicator_position(config.indicator_x, config.indicator_y);
+    platform.set_indicator_pinned(config.indicator_pinned);
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
     if config.indicator {
@@ -2198,6 +2199,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 config.indicator_y = y;
                 if let Err(error) = config.save(config_path) {
                     eprintln!("retype: cannot save the indicator position: {error}");
+                }
+                continue;
+            }
+            X11Event::IndicatorPinned(pinned) => {
+                config.indicator_pinned = pinned;
+                if let Err(error) = config.save(config_path) {
+                    eprintln!("retype: cannot save the indicator pin state: {error}");
                 }
                 continue;
             }

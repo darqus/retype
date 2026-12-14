@@ -155,6 +155,8 @@ pub struct Config {
     /// Floating indicator position.
     pub indicator_x: i16,
     pub indicator_y: i16,
+    /// Keep the floating indicator above other windows.
+    pub indicator_pinned: bool,
     /// Optional floating X11 layout indicator.
     pub floating_indicator: bool,
     pub autocorrect: bool,
@@ -213,6 +215,7 @@ impl Default for Config {
             indicator_flags: false,
             indicator_x: 20,
             indicator_y: 20,
+            indicator_pinned: false,
             floating_indicator: false,
             autocorrect: true,
             dictionary_en: None,
@@ -341,6 +344,7 @@ impl Config {
             "indicator-flags" => self.indicator_flags = parse_bool(line, value)?,
             "indicator-x" => self.indicator_x = parse_i16(line, value)?,
             "indicator-y" => self.indicator_y = parse_i16(line, value)?,
+            "indicator-pinned" => self.indicator_pinned = parse_bool(line, value)?,
             "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
@@ -465,6 +469,7 @@ impl Config {
             "indicator-flags" => Some(self.indicator_flags.to_string()),
             "indicator-x" => Some(self.indicator_x.to_string()),
             "indicator-y" => Some(self.indicator_y.to_string()),
+            "indicator-pinned" => Some(self.indicator_pinned.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
@@ -521,6 +526,7 @@ impl Config {
         out.push_str(&format!("indicator-flags = {}\n", self.indicator_flags));
         out.push_str(&format!("indicator-x = {}\n", self.indicator_x));
         out.push_str(&format!("indicator-y = {}\n", self.indicator_y));
+        out.push_str(&format!("indicator-pinned = {}\n", self.indicator_pinned));
         out.push_str(&format!(
             "floating-indicator = {}\n",
             self.floating_indicator

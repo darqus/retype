@@ -33,6 +33,8 @@ struct RetypeTray {
     sound: Arc<AtomicBool>,
     autocorrect: Arc<AtomicBool>,
     layout: Arc<Mutex<String>>,
+    /// Installed layouts as `(id, label)`, used by the layout menu.
+    layouts: Vec<(String, String)>,
     language: UiLanguage,
 }
 
@@ -62,6 +64,20 @@ impl RetypeTray {
             .lock()
             .map(|layout| layout.clone())
             .unwrap_or_else(|_| "?".into())
+    }
+
+    /// The layout to switch to when the indicator is clicked.
+    fn other_layout(&self) -> Option<String> {
+        let current = self.layout_label();
+        self.layouts
+            .iter()
+            .find(|(_, label)| *label != current)
+            .map(|(id, _)| id.clone())
+    }
+
+    /// Ask the running daemon to switch layouts through its instance socket.
+    fn request_layout(&self, id: &str) {
+        retype_startup::instance::send_command(&format!("switch-layout {id}"));
     }
 }
 
@@ -103,7 +119,9 @@ impl ksni::Tray for RetypeTray {
     }
 
     fn activate(&mut self, _x: i32, _y: i32) {
-        self.toggle();
+        if let Some(id) = self.other_layout() {
+            self.request_layout(&id);
+        }
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
@@ -119,10 +137,23 @@ impl ksni::Tray for RetypeTray {
                 ..Default::default()
             }
             .into(),
-            StandardItem {
-                label: format!("{}: {layout}", i18n::tr(self.language, Msg::Layout)),
-                enabled: false,
+            SubMenu {
+                label: i18n::tr(self.language, Msg::Layout).into(),
                 icon_name: "input-keyboard".into(),
+                submenu: self
+                    .layouts
+                    .iter()
+                    .map(|(id, label)| {
+                        let id = id.clone();
+                        CheckmarkItem {
+                            label: label.clone(),
+                            checked: *label == layout,
+                            activate: Box::new(move |tray: &mut Self| tray.request_layout(&id)),
+                            ..Default::default()
+                        }
+                        .into()
+                    })
+                    .collect(),
                 ..Default::default()
             }
             .into(),
@@ -195,6 +226,7 @@ pub fn spawn(
     sound: Arc<AtomicBool>,
     autocorrect: Arc<AtomicBool>,
     layout: Arc<Mutex<String>>,
+    layouts: Vec<(String, String)>,
     language: UiLanguage,
 ) -> Result<(), String> {
     let tray = RetypeTray {
@@ -202,6 +234,7 @@ pub fn spawn(
         sound,
         autocorrect,
         layout,
+        layouts,
         language,
     };
     let handle = tray.spawn().map_err(|error| error.to_string())?;
@@ -394,6 +427,19 @@ fn glyph(character: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_the_layout_that_is_not_active() {
+        let tray = RetypeTray {
+            auto_switch: Arc::new(AtomicBool::new(true)),
+            sound: Arc::new(AtomicBool::new(true)),
+            autocorrect: Arc::new(AtomicBool::new(true)),
+            layout: Arc::new(Mutex::new("EN".into())),
+            layouts: vec![("0".into(), "EN".into()), ("1".into(), "RU".into())],
+            language: UiLanguage::En,
+        };
+        assert_eq!(tray.other_layout(), Some("1".into()));
+    }
 
     #[test]
     fn badge_is_argb32() {

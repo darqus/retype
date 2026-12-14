@@ -60,6 +60,7 @@ enum Command {
     Snippets,
     Suggestions,
     InputAccess,
+    Layout,
     Settings,
     AutostartEnable,
     AutostartDisable,
@@ -127,6 +128,7 @@ fn main() -> ExitCode {
             run_suggestions_command(&cli.positionals, cli.config_path.as_deref())
         }
         Command::InputAccess => run_input_access_command(&cli.positionals),
+        Command::Layout => run_layout_command(&cli.positionals),
         Command::Settings => run_settings_window(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
@@ -201,6 +203,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "snippets" => cli.command = Command::Snippets,
             "suggestions" => cli.command = Command::Suggestions,
             "input-access" => cli.command = Command::InputAccess,
+            "layout" => cli.command = Command::Layout,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
@@ -231,6 +234,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::Snippets
                         | Command::Suggestions
                         | Command::InputAccess
+                        | Command::Layout
                 ) =>
             {
                 cli.positionals.push(other.to_string());
@@ -302,6 +306,7 @@ USAGE:
     retype input-access revoke [--yes]
                                   inspect, request, or revoke Wayland input
                                   access
+    retype layout next|<id>       switch the running daemon's layout
     retype --version              print the version
     retype --help                 print this help
 
@@ -1098,6 +1103,82 @@ fn claim_instance() -> Result<Option<retype_startup::instance::InstanceGuard>, B
     }
 }
 
+/// A command sent to the running daemon over its instance socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum IpcCommand {
+    /// Switch to the layout with this id.
+    SwitchLayout(String),
+}
+
+/// How long the daemon waits for a key before checking commands again.
+const COMMAND_POLL: Duration = Duration::from_millis(200);
+
+/// Switch the layout of the running daemon through its instance socket.
+fn run_layout_command(args: &[String]) -> ExitCode {
+    let Some(target) = args.first() else {
+        eprintln!("retype: layout needs `next` or a layout id");
+        return ExitCode::FAILURE;
+    };
+    if retype_startup::instance::send_command(&format!("switch-layout {target}")) {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("retype: no running instance accepted the layout switch");
+        ExitCode::FAILURE
+    }
+}
+
+/// Resolve `next` against the installed layouts; any other request is an id.
+fn resolve_layout_request(platform: &impl LayoutController, requested: &str) -> Option<String> {
+    if requested != "next" {
+        return Some(requested.to_string());
+    }
+    let active = platform.active_layout().ok()?;
+    platform
+        .layouts()
+        .ok()?
+        .into_iter()
+        .find(|layout| layout.id != active.id)
+        .map(|layout| layout.id)
+}
+
+fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
+    let id = line.trim().strip_prefix("switch-layout ")?.trim();
+    (!id.is_empty()).then(|| IpcCommand::SwitchLayout(id.to_string()))
+}
+
+/// Accept command connections on the instance socket.
+#[cfg(unix)]
+fn start_ipc_commands(
+    listener: std::os::unix::net::UnixListener,
+) -> std::sync::mpsc::Receiver<IpcCommand> {
+    use std::io::{BufRead, BufReader};
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("retype-ipc".into())
+        .spawn(move || {
+            // The instance socket is non-blocking for the acquire check.
+            let _ = listener.set_nonblocking(false);
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                // A client that connects and never writes must not wedge the
+                // thread that also serves the settings and quit commands.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                let mut line = String::new();
+                if BufReader::new(&mut stream).read_line(&mut line).is_ok() {
+                    if let Some(command) = parse_ipc_command(&line) {
+                        if sender.send(command).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+    receiver
+}
+
 /// Runtime startup must keep working when one local setting is corrupt.
 fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
     match Config::load(path) {
@@ -1150,9 +1231,10 @@ fn offer_suggestion(suggestion: &Suggestion) {
 }
 
 fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
-    let Some(_instance) = claim_instance()? else {
+    let Some(instance) = claim_instance()? else {
         return Ok(());
     };
+    let commands = instance.command_listener().map(start_ipc_commands);
     let config = load_runtime_config(config_path);
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -1184,17 +1266,6 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
     crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
-    if config.indicator {
-        if let Err(error) = tray::spawn(
-            Arc::clone(&auto_switch_state),
-            Arc::clone(&sound_state),
-            Arc::clone(&autocorrect_state),
-            Arc::clone(&layout_state),
-            config.ui_language,
-        ) {
-            eprintln!("retype: tray unavailable: {error}");
-        }
-    }
 
     let session = SessionInfo::detect();
     eprintln!("retype {VERSION} (build {BUILD}): {}", session.summary());
@@ -1222,6 +1293,27 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     platform.set_indicator_enabled(config.indicator);
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
+    if config.indicator {
+        let layouts: Vec<(String, String)> = platform
+            .layouts()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|layout| {
+                let label = layout.language.unwrap_or(layout.name).to_uppercase();
+                (layout.id, label)
+            })
+            .collect();
+        if let Err(error) = tray::spawn(
+            Arc::clone(&auto_switch_state),
+            Arc::clone(&sound_state),
+            Arc::clone(&autocorrect_state),
+            Arc::clone(&layout_state),
+            layouts,
+            config.ui_language,
+        ) {
+            eprintln!("retype: tray unavailable: {error}");
+        }
+    }
     for (id, chord) in &config.hotkeys {
         let Some(chord) = chord else {
             continue;
@@ -1287,6 +1379,18 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     // replacement never races the next keystroke.
     let mut deferred: Option<Deferred> = None;
     loop {
+        if let Some(commands) = &commands {
+            while let Ok(IpcCommand::SwitchLayout(requested)) = commands.try_recv() {
+                if let Some(id) = resolve_layout_request(&platform, &requested) {
+                    match platform.set_layout(&id) {
+                        Ok(()) => {}
+                        Err(error) => eprintln!("retype: could not switch layout: {error}"),
+                    }
+                }
+                refresh_tray_layout(&layout_state, &platform);
+                tray::refresh();
+            }
+        }
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
@@ -1313,9 +1417,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 }
             }
         } else {
-            match queued.pop_front() {
+            match next_x11_event_timeout(&mut platform, &mut queued, COMMAND_POLL)? {
                 Some(event) => event,
-                None => platform.next_event()?,
+                None => continue,
             }
         };
         let raw = match event {
@@ -1904,9 +2008,10 @@ fn debug_enabled() -> bool {
 }
 
 fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
-    let Some(_instance) = claim_instance()? else {
+    let Some(instance) = claim_instance()? else {
         return Ok(());
     };
+    let commands = instance.command_listener().map(start_ipc_commands);
     let config = load_runtime_config(config_path);
     sound::set_enabled(config.sound);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -1938,21 +2043,31 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
     crate::sound::set_enabled(config.sound);
     let layout_state = Arc::new(Mutex::new(String::from("?")));
+    let mut input = WaylandInput::open()?;
+    input.set_paste_shortcut(config.paste_shortcut);
+    input.set_injection_mode(config.injection);
+    input.set_layout_switch(config.layout_switch);
+    let layouts: Vec<(String, String)> = input
+        .layouts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|layout| {
+            let label = layout.language.unwrap_or(layout.name).to_uppercase();
+            (layout.id, label)
+        })
+        .collect();
     if config.indicator {
         if let Err(error) = tray::spawn(
             Arc::clone(&auto_switch_state),
             Arc::clone(&sound_state),
             Arc::clone(&autocorrect_state),
             Arc::clone(&layout_state),
+            layouts,
             config.ui_language,
         ) {
             eprintln!("retype: tray unavailable: {error}");
         }
     }
-    let mut input = WaylandInput::open()?;
-    input.set_paste_shortcut(config.paste_shortcut);
-    input.set_injection_mode(config.injection);
-    input.set_layout_switch(config.layout_switch);
     let secure = secure_input::start_monitor();
     let field_text = field_text::FieldText::start(secure.focused_slot());
 
@@ -2005,6 +2120,17 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
     loop {
+        if let Some(commands) = &commands {
+            while let Ok(IpcCommand::SwitchLayout(requested)) = commands.try_recv() {
+                if let Some(id) = resolve_layout_request(&input, &requested) {
+                    if let Err(error) = input.switch_layout(&id) {
+                        eprintln!("retype: could not switch layout: {error}");
+                    }
+                }
+                refresh_tray_layout(&layout_state, &input);
+                tray::refresh();
+            }
+        }
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
@@ -2029,7 +2155,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 }
             }
         } else {
-            input.next_key()?
+            match input.next_key_timeout(COMMAND_POLL)? {
+                Some(event) => event,
+                None => continue,
+            }
         };
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {
@@ -2727,6 +2856,20 @@ mod tests {
             matches!(action, AgentAction::Switch { ref converted, .. } if converted == "the "),
             "unexpected action: {action:?}"
         );
+    }
+
+    #[test]
+    fn parses_ipc_commands() {
+        assert_eq!(
+            parse_ipc_command("switch-layout 1\n"),
+            Some(IpcCommand::SwitchLayout("1".into()))
+        );
+        assert_eq!(
+            parse_ipc_command("  switch-layout us  "),
+            Some(IpcCommand::SwitchLayout("us".into()))
+        );
+        assert_eq!(parse_ipc_command("switch-layout "), None);
+        assert_eq!(parse_ipc_command("quit"), None);
     }
 
     #[test]

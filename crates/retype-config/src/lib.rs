@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use retype_agent::{ExclusionEntry, ExclusionKind};
 use retype_core::{MatchMode, RuleAction};
 
+pub mod layouts;
 pub mod suggestions;
 use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier, PasteShortcut};
 

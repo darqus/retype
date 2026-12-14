@@ -25,6 +25,7 @@ use x11rb::protocol::xproto::{self, Atom, AtomEnum, ConnectionExt as _, Keycode,
 use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as _;
 
 /// XKB device spec for the core keyboard.
 const XKB_CORE_KEYBOARD: xkb::DeviceSpec = 0x0100;
@@ -811,6 +812,9 @@ impl X11Platform {
 
     /// Create and show the floating layout indicator.
     pub fn show_indicator(&mut self, auto_switch: bool) -> Result<()> {
+        if !self.indicator_enabled {
+            return Ok(());
+        }
         if self.indicator.is_none() {
             self.create_indicator()?;
         }
@@ -904,6 +908,54 @@ impl X11Platform {
         Ok(())
     }
 
+    /// Publish the indicator state as its window name, so window lists and
+    /// assistive tooling can read the layout and the auto-switch state.
+    fn set_indicator_name(&self, window: u32, text: &str, auto_switch: bool) -> Result<()> {
+        let state = if auto_switch {
+            "auto-switch on"
+        } else {
+            "auto-switch off"
+        };
+        let name = format!("Retype: {text} ({state})");
+        let utf8 = self
+            .conn
+            .intern_atom(false, b"UTF8_STRING")
+            .map_err(xerr)?
+            .reply()
+            .map_err(xerr)?
+            .atom;
+        let net_name = self
+            .conn
+            .intern_atom(false, b"_NET_WM_NAME")
+            .map_err(xerr)?
+            .reply()
+            .map_err(xerr)?
+            .atom;
+        self.conn
+            .change_property8(
+                xproto::PropMode::REPLACE,
+                window,
+                xproto::AtomEnum::WM_NAME,
+                xproto::AtomEnum::STRING,
+                name.as_bytes(),
+            )
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        self.conn
+            .change_property8(
+                xproto::PropMode::REPLACE,
+                window,
+                net_name,
+                utf8,
+                name.as_bytes(),
+            )
+            .map_err(xerr)?
+            .check()
+            .map_err(xerr)?;
+        Ok(())
+    }
+
     fn draw_indicator(&mut self) -> Result<()> {
         let Some(indicator) = &self.indicator else {
             return Ok(());
@@ -925,6 +977,7 @@ impl X11Platform {
         self.conn
             .clear_area(false, window, 0, 0, 80, 32)
             .map_err(xerr)?;
+        let _ = self.set_indicator_name(window, &text, indicator.auto_switch);
         if self.indicator_flags {
             self.draw_indicator_flag(window, gc, &text)?;
         } else {

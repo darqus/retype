@@ -89,6 +89,8 @@ pub struct Agent {
     shift_held: bool,
     /// Map left/right Shift tapped alone to the two layouts.
     shift_switch: bool,
+    /// Suppress hotkey actions while automatic switching is off.
+    ignore_hotkeys_when_paused: bool,
 }
 
 impl Agent {
@@ -113,6 +115,7 @@ impl Agent {
             shift_used_for_text: false,
             shift_held: false,
             shift_switch: true,
+            ignore_hotkeys_when_paused: false,
         }
     }
 
@@ -226,6 +229,11 @@ impl Agent {
     /// Enable or disable left/right Shift switching the layout when tapped.
     pub fn set_shift_switch(&mut self, enabled: bool) {
         self.shift_switch = enabled;
+    }
+
+    /// Suppress hotkey actions while automatic switching is off.
+    pub fn set_ignore_hotkeys_when_paused(&mut self, enabled: bool) {
+        self.ignore_hotkeys_when_paused = enabled;
     }
 
     /// Configure the repeated-undo learning.
@@ -430,6 +438,11 @@ impl Agent {
 
     /// Process a registered global hotkey by id.
     pub fn on_hotkey(&mut self, id: &str) -> AgentAction {
+        // The toggle must keep working, otherwise the user could not turn
+        // automatic switching back on.
+        if self.ignore_hotkeys_when_paused && !self.auto_switch && id != "toggle-auto-switch" {
+            return AgentAction::None;
+        }
         match id {
             "toggle-auto-switch" => {
                 self.toggle_auto_switch();
@@ -554,6 +567,20 @@ mod tests {
                 ("ghbdtn ".to_string(), "привет ".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn hotkeys_can_be_ignored_while_paused() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_ignore_hotkeys_when_paused(true);
+        agent.set_auto_switch(false);
+        for c in "ghbdtn".chars() {
+            let _ = agent.on_key(press(Key::Char(c)));
+        }
+        assert_eq!(agent.on_hotkey("convert-last-word"), AgentAction::None);
+        // The toggle must stay available to turn switching back on.
+        assert_eq!(agent.on_hotkey("toggle-auto-switch"), AgentAction::None);
+        assert!(agent.auto_switch());
     }
 
     #[test]

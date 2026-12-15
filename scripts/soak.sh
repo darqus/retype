@@ -81,6 +81,7 @@ rss_max=0
 typed_spaces=0
 start=$(date +%s)
 index=0
+last_sample=0
 while :; do
     now=$(date +%s)
     [ $((now - start)) -ge "$seconds" ] && break
@@ -104,6 +105,11 @@ while :; do
     if [ -n "$rss" ]; then
         if [ "$rss_min" -eq 0 ] || [ "$rss" -lt "$rss_min" ]; then rss_min=$rss; fi
         if [ "$rss" -gt "$rss_max" ]; then rss_max=$rss; fi
+        # Keep a time series for long runs, so growth is visible afterwards.
+        if [ $((now - start)) -ge $((last_sample + 60)) ]; then
+            last_sample=$((now - start))
+            echo "$last_sample $rss" >>"$work/rss.log"
+        fi
     fi
 done
 

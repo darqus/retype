@@ -116,7 +116,9 @@ impl GlobalShortcuts {
             ),
         )?;
 
-        // Activations arrive as signals; a thread forwards the ids.
+        // Activations arrive as signals; a thread forwards the ids. The
+        // thread lives as long as the process (it cannot be interrupted while
+        // blocked on the bus), which is fine for the daemon.
         let (activation_sender, activations) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let thread_connection = connection.clone();

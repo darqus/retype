@@ -595,6 +595,9 @@ impl X11Platform {
 
         let staged = text.to_string();
         let previous = self.clipboard_previous.clone();
+        // The target reads the clipboard when it handles the paste, which we
+        // cannot observe; 1.5 s is the heuristic. The restore itself only acts
+        // when the clipboard still holds exactly the staged text.
         let _ = thread::Builder::new()
             .name("retype-clipboard-restore".into())
             .spawn(move || {

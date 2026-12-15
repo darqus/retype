@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 80 · 🟡 2 · 🟠 26 · ❌ 12.
+Total: 120 requirements — ✅ 81 · 🟡 2 · 🟠 25 · ❌ 12.
 
 ## app-integration
 
@@ -144,7 +144,7 @@ Total: 120 requirements — ✅ 80 · 🟡 2 · 🟠 26 · ❌ 12.
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
 | Update integrity | ❌ | No updater exists yet. |
 | Documented threat model | ✅ | docs/THREAT_MODEL.md lists assets, protected and unprotected threats, and the permission boundary. |
-| Minimal accessibility data use | 🟠 |  |
+| Minimal accessibility data use | ✅ | Reads only the focused object's text before the caret, bounded to the typed token plus slack, plus the read-only state; caches nothing |
 
 ## settings-and-sounds
 

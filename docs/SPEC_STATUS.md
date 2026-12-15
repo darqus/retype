@@ -107,11 +107,11 @@ Total: 120 requirements — ✅ 68 · 🟡 2 · 🟠 37 · ❌ 13.
 | --- | --- | --- |
 | Keyboard hook latency | 🟠 | Core benchmark only; no OS hook measurement. |
 | Bounded memory | ✅ |  |
-| Idle resource usage | 🟠 | Measured: 0.00% CPU and ~21 MB RSS while idle in an Xvfb session; a 10 s sample, no battery check. |
+| Idle resource usage | 🟠 | Measured: 0.20% CPU and ~21 MB RSS while idle in an Xvfb session (10 s sample) after backing off the command poll; no battery check. |
 | Input ordering and no loss | ✅ | Owned evdev input forwards every event exactly once in order with a bounded held queue; the slow-typing regression passes at 120/300/600 ms. |
 | Watchdog and self-recovery | 🟠 | Replacement-grab watchdog; a dead keyboard reader frees its device so the hotplug watcher reopens it. No supervisor for the whole daemon |
 | Crash isolation | 🟠 | Release builds unwind, so a worker panic no longer aborts the agent, and the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set. No supervisor. |
-| Startup time | 🟠 | Ready in 96–107 ms (release, Xvfb); tray and settings-window timings are not measured. |
+| Startup time | 🟠 | Ready in 124 ms (release, Xvfb, loaded machine); tray and settings-window timings are not measured. |
 | Soak and stress verification | 🟠 | A 60 s synthetic soak passed with stable memory; the 24 h soak and burst input are still open. |
 | Cross-platform verification | 🟠 |  |
 

@@ -2638,12 +2638,17 @@ fn next_x11_event_timeout(
         return Ok(Some(event));
     }
     let deadline = Instant::now() + timeout;
+    // Back off while nothing happens: the poll is a syscall, and an idle
+    // daemon does not need 200 of them per second. The first checks stay
+    // fast so typing is not delayed.
+    let mut pause = Duration::from_millis(2);
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Ok(None);
         }
-        thread::sleep(remaining.min(Duration::from_millis(5)));
+        thread::sleep(remaining.min(pause));
+        pause = (pause * 2).min(Duration::from_millis(20));
         if let Some(event) = platform.poll_event()? {
             return Ok(Some(event));
         }

@@ -128,7 +128,7 @@ Total: 120 requirements — ✅ 99 · 🟡 13 · 🟠 8 · ❌ 0.
 | Command-line interface | ✅ |  |
 | Clean shutdown | ✅ | SIGINT/SIGTERM end the loop so Drop releases the grab, held keys, and the instance socket (verified on Xvfb) |
 | Upgrade and update behavior | ✅ | `retype update check` (opt-in network), `update verify`, the settings section, a tray item, and a background check at startup only when enabled; a newer signed version is reported and installation stays an explicit package-manager action |
-| Packaging per platform | 🟠 | `packaging/linux/build-deb.sh` builds an unsigned `.deb`; installer scripts for each platform; no signed packages |
+| Packaging per platform | 🟠 | `packaging/linux/build-deb.sh` builds an unsigned `.deb`, `packaging/macos/make-app.sh` an ad-hoc signed app, and `packaging/windows/retype.iss` an Inno Setup installer; no signed packages
 
 ## privacy-security
 

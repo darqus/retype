@@ -12,7 +12,6 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 evdev = "0.13"
 libc = "0.2"
 wl-clipboard-rs = "0.9"
-retype-agent = { path = "../retype-agent" }
 retype-core = { path = "../retype-core" }
 retype-linux = { path = "../retype-linux" }
 retype-platform = { path = "../retype-platform" }

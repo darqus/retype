@@ -37,15 +37,11 @@ pub fn run() -> Result<(), String> {
 }
 
 unsafe fn run_inner() -> Result<(), String> {
-    let delegate_class = objc_allocateClassPair(
-        class("NSObject"),
-        b"RetypeDelegate\0".as_ptr() as *const c_char,
-        0,
-    );
+    let delegate_class = objc_allocateClassPair(class("NSObject"), c"RetypeDelegate".as_ptr(), 0);
     if delegate_class.is_null() {
         return Err("cannot create the menu bar delegate".into());
     }
-    let types = b"v@:@\0".as_ptr() as *const c_char;
+    let types = c"v@:@".as_ptr();
     class_addMethod(
         delegate_class,
         selector("toggle:"),

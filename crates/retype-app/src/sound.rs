@@ -253,8 +253,10 @@ mod tests {
         assert!(data_len > 0 && data_len < 44_100 * 2 / 10);
         // It must be audible, not silence.
         let peak = wav[44..]
-            .chunks_exact(2)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]).unsigned_abs())
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| i16::from_le_bytes(*pair).unsigned_abs())
             .max()
             .unwrap();
         assert!(peak > 1000);

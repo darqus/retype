@@ -135,10 +135,7 @@ impl RuleSet {
                 u8::from(rule.case_sensitive),
                 rule.action.rank(),
             );
-            if best
-                .as_ref()
-                .map_or(true, |(_, best_rank)| rank > *best_rank)
-            {
+            if best.as_ref().is_none_or(|(_, best_rank)| rank > *best_rank) {
                 best = Some((rule.action, rank));
             }
         }

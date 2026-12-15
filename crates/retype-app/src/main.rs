@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use retype_agent::SelectionTool;
 use retype_agent::{
     Agent, AgentAction, ExclusionKind, ExclusionSet, KeySignature, LayoutMemory, ReplacementConfig,
     ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
@@ -43,8 +44,6 @@ use retype_wayland::WaylandInput;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BUILD: &str = env!("RETYPE_BUILD");
-/// Upper bound for manual selection conversion.
-const MAX_SELECTION_CHARS: usize = 4096;
 
 enum Command {
     Run,
@@ -3000,7 +2999,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     }
                     continue;
                 }
-                if let Some(tool) = selection_tool(&id) {
+                if let Some(tool) = SelectionTool::from_hotkey(&id) {
                     pending_selection = Some(tool);
                     continue;
                 }
@@ -3378,7 +3377,7 @@ fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error
         let Some(id) = portal.next_activation_timeout(power.poll_interval()) else {
             continue;
         };
-        if selection_tool(&id).is_some() {
+        if SelectionTool::from_hotkey(&id).is_some() {
             notify_user("Selection conversion needs input access");
             continue;
         }
@@ -3534,25 +3533,6 @@ fn flush_x11_deferred(
     );
 }
 
-/// Tool applied to the selected text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SelectionTool {
-    Convert,
-    Transliterate,
-    Case,
-    Number,
-}
-
-fn selection_tool(id: &str) -> Option<SelectionTool> {
-    match id {
-        "convert-selection" => Some(SelectionTool::Convert),
-        "transliterate-selection" => Some(SelectionTool::Transliterate),
-        "case-selection" => Some(SelectionTool::Case),
-        "number-selection" => Some(SelectionTool::Number),
-        _ => None,
-    }
-}
-
 /// Apply a tool to the selection, or return `None` to do nothing.
 fn converted_selection(
     tool: SelectionTool,
@@ -3560,29 +3540,8 @@ fn converted_selection(
     from: Option<String>,
 ) -> Option<String> {
     let selection = selection?;
-    if selection.chars().count() > MAX_SELECTION_CHARS {
-        eprintln!("retype: selection is too long (limit {MAX_SELECTION_CHARS} characters)");
-        return None;
-    }
-    let from = from.as_deref().unwrap_or_default();
-    let converted = match tool {
-        SelectionTool::Convert => retype_agent::text::force_convert(from, &selection),
-        SelectionTool::Transliterate => {
-            let direction = if selection
-                .chars()
-                .any(|c| ('\u{0400}'..='\u{04ff}').contains(&c))
-            {
-                "ru"
-            } else {
-                "en"
-            };
-            retype_agent::text::transliterate(direction, &selection)
-        }
-        SelectionTool::Case => Ok(retype_agent::text::invert_case(&selection)),
-        SelectionTool::Number => retype_agent::text::number_to_words(selection.trim()),
-    };
-    match converted {
-        Ok(converted) => (converted != selection).then_some(converted),
+    match tool.apply(&selection, from.as_deref()) {
+        Ok(converted) => converted,
         Err(error) => {
             eprintln!("retype: {error}");
             None
@@ -4077,7 +4036,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 }
                 continue;
             }
-            if let Some(tool) = selection_tool(&id) {
+            if let Some(tool) = SelectionTool::from_hotkey(&id) {
                 // Wait for the chord's modifiers so the paste is clean.
                 input.wait_modifiers_released()?;
                 convert_selected_text_wayland(

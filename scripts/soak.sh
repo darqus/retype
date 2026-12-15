@@ -7,6 +7,8 @@
 #
 # usage: scripts/soak.sh [seconds] [daemon binary]
 set -u
+# Keep the test off the user's session and accessibility buses.
+unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
 seconds=${1:-60}
 daemon=${2:-target/release/retype}
 work=${TMPDIR:-/tmp}/opencode/soak

@@ -7,6 +7,8 @@
 #
 # usage: scripts/stress.sh [runs] [daemon binary] [testbed binary]
 set -u
+# Keep the test off the user's session and accessibility buses.
+unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
 runs=${1:-10}
 daemon=${2:-target/release/retype}
 testbed=${3:-target/debug/retype-testbed}

@@ -141,6 +141,8 @@ impl WaylandInput {
 
         let keymap = WaylandKeymap::connect()?;
         let group = keymap.group()?;
+        // Unbounded on purpose: dropping a key would be worse than a short
+        // memory spike. The replacement path has its own bounded queue.
         let (sender, receiver) = mpsc::channel();
 
         let mut keyboards = 0usize;

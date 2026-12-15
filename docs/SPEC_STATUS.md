@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 97 · 🟡 4 · 🟠 19 · ❌ 0.
+Total: 120 requirements — ✅ 97 · 🟡 5 · 🟠 18 · ❌ 0.
 
 ## app-integration
 
@@ -140,7 +140,7 @@ Total: 120 requirements — ✅ 97 · 🟡 4 · 🟠 19 · ❌ 0.
 | Sensitive input protection | 🟠 | AT-SPI on Linux plus logind LockedHint for the lock screen; UI Automation and `ES_PASSWORD` on Windows; secure input on macOS. Lock state not runtime-tested |
 | Local file protection | 🟠 | Unix: directories 0700 and files 0600 for config, data, and the sound cache (Windows ACLs unverified) |
 | Encryption at rest | ✅ | Diary and clipboard history are sealed with Argon2id + ChaCha20-Poly1305 when their password environment variable is set. |
-| Just-in-time permission requests | 🟠 | Linux: `retype wayland` offers to install the input-access rule when it is missing; the macOS prompt flow is not implemented here |
+| Just-in-time permission requests | 🟡 | Linux: `retype wayland` offers to install the input-access rule when it is missing. macOS: explains each permission, opens the Accessibility pane, and prompts for Input Monitoring and event posting before claiming anything works; not runtime-tested |
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
 | Update integrity | 🟠 | Ed25519-signed manifests and the package SHA-256 are verified; the public key is configured, not embedded |
 | Documented threat model | ✅ | docs/THREAT_MODEL.md lists assets, protected and unprotected threats, and the permission boundary. |

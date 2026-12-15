@@ -9,6 +9,7 @@ use crate::StartupLocation;
 
 const FILE_NAME: &str = "retype.desktop";
 
+/// Default autostart entry, under `$XDG_CONFIG_HOME` or `~/.config`.
 pub fn default_path() -> Option<PathBuf> {
     config_home(
         std::env::var_os("XDG_CONFIG_HOME").as_deref(),
@@ -24,14 +25,17 @@ fn config_home(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<
     home.map(|home| PathBuf::from(home).join(".config"))
 }
 
+/// Where autostart is registered on this platform.
 pub fn location() -> Option<StartupLocation> {
     default_path().map(StartupLocation::Path)
 }
 
+/// Whether the autostart entry exists.
 pub fn is_enabled() -> bool {
     default_path().is_some_and(|path| path.exists())
 }
 
+/// Create the autostart entry for the running executable.
 pub fn enable() -> io::Result<StartupLocation> {
     let path = default_path()
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no config directory"))?;
@@ -40,6 +44,7 @@ pub fn enable() -> io::Result<StartupLocation> {
     Ok(StartupLocation::Path(path))
 }
 
+/// Remove the autostart entry, returning whether one existed.
 pub fn disable() -> io::Result<bool> {
     match default_path() {
         Some(path) => disable_at(&path),

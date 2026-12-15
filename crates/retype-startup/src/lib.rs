@@ -14,9 +14,13 @@ pub mod instance;
 /// Where autostart is registered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StartupLocation {
+    /// A file, such as an XDG desktop entry or a LaunchAgent plist.
     Path(PathBuf),
+    /// The per-user `Run` registry key.
     Registry {
+        /// Registry key under `HKEY_CURRENT_USER`.
         key: &'static str,
+        /// Value name inside the key.
         value: &'static str,
     },
 }

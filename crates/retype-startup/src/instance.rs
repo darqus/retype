@@ -11,6 +11,7 @@ use std::fmt;
 pub enum InstanceError {
     /// Another agent already owns the session.
     AlreadyRunning,
+    /// The guard could not be created or removed.
     Io(std::io::Error),
 }
 

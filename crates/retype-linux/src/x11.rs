@@ -55,15 +55,20 @@ const XK_F1: Keysym = 0xffbe;
 /// A raw key event from XInput2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RawKey {
+    /// X11 keycode.
     pub keycode: Keycode,
+    /// Whether the key went down.
     pub pressed: bool,
 }
 
 /// An event from the X11 input loop.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum X11Event {
+    /// A raw key press or release.
     Key(RawKey),
+    /// A grabbed hotkey fired, with its action id.
     Hotkey(String),
+    /// The floating indicator was clicked.
     IndicatorClicked,
     /// The floating indicator was dragged to a new position.
     IndicatorMoved(i16, i16),
@@ -1276,7 +1281,9 @@ impl X11Platform {
 /// A key Retype would send to produce one character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlannedKey {
+    /// X11 keycode to press.
     pub keycode: Keycode,
+    /// Whether Shift is needed for the character.
     pub shift: bool,
 }
 

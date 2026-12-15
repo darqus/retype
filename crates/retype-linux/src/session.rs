@@ -9,16 +9,22 @@ use std::env;
 /// The display server Retype is running under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DisplayServer {
+    /// A native X11 session.
     X11,
+    /// A Wayland session, possibly with XWayland.
     Wayland,
+    /// Neither was detected.
     Unknown,
 }
 
 /// What we know about the current graphical session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionInfo {
+    /// Detected display server.
     pub display_server: DisplayServer,
+    /// `$WAYLAND_DISPLAY`, when set.
     pub wayland_display: Option<String>,
+    /// `$DISPLAY`, when set.
     pub x11_display: Option<String>,
     /// True when an X server is available as a compatibility layer inside a
     /// Wayland session (XWayland).
@@ -26,6 +32,7 @@ pub struct SessionInfo {
 }
 
 impl SessionInfo {
+    /// Inspect the environment of the current session.
     pub fn detect() -> Self {
         Self::from_values(
             env::var("WAYLAND_DISPLAY").ok().as_deref(),
@@ -71,6 +78,7 @@ impl SessionInfo {
         self.x11_display.is_some()
     }
 
+    /// One-line description for logs and diagnostics.
     pub fn summary(&self) -> String {
         match self.display_server {
             DisplayServer::X11 => "X11 session".to_string(),

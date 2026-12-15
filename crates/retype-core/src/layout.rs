@@ -388,6 +388,39 @@ shifted = QWERTZ
     }
 
     #[test]
+    fn known_punto_examples_round_trip() {
+        let pair = pair();
+        for (typed, expected) in [
+            ("ghbdtn", "привет"),
+            ("Ghbdtn", "Привет"),
+            ("GHBDTN", "ПРИВЕТ"),
+            ("rfr ltkf", "как дела"),
+            ("ntcn", "тест"),
+            ("руддщ", "hello"),
+            ("Зщке", "Port"),
+        ] {
+            let source = if typed.chars().any(|c| c.is_ascii()) {
+                "en"
+            } else {
+                "ru"
+            };
+            let target = if source == "en" { "ru" } else { "en" };
+            assert_eq!(
+                pair.convert_from(typed, source, ConversionMode::Text)
+                    .unwrap(),
+                expected,
+                "{typed:?}"
+            );
+            assert_eq!(
+                pair.convert_from(expected, target, ConversionMode::Text)
+                    .unwrap(),
+                typed,
+                "{expected:?}"
+            );
+        }
+    }
+
+    #[test]
     fn text_mode_preserves_prose_punctuation() {
         let pair = pair();
         assert_eq!(

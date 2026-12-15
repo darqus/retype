@@ -170,12 +170,12 @@
 
 ## M4 - Hardening
 
-- [ ] 4.1 Run the cross-platform core test suite.
-- [ ] 4.2 Run the latency and idle benchmarks and record results.
+- [x] 4.1 Run the cross-platform core test suite.
+- [x] 4.2 Run the latency and idle benchmarks and record results.
 - [ ] 4.3 Run a 24-hour synthetic typing soak.
-- [ ] 4.4 Verify no-text-in-logs and no-network-by-default.
-- [ ] 4.5 Test failure modes: read-only field, layout failure, queue overflow.
-- [ ] 4.6 Package the MVP for each platform.
+- [x] 4.4 Verify no-text-in-logs and no-network-by-default.
+- [x] 4.5 Test failure modes: read-only field, layout failure, queue overflow.
+- [x] 4.6 Package the MVP for each platform.
 - [ ] 4.7 Update the main specs and archive this change.
 
 ## Status summary

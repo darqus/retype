@@ -1,0 +1,125 @@
+#!/usr/bin/env bash
+# Keep one daemon running under synthetic typing and report memory growth.
+#
+# Each typed token ends with a space; conversions replace text but never
+# merge tokens, so the received space count must match the typed one. The
+# daemon must stay alive and its RSS must stay bounded.
+#
+# usage: scripts/soak.sh [seconds] [daemon binary]
+set -u
+seconds=${1:-60}
+daemon=${2:-target/release/retype}
+work=${TMPDIR:-/tmp}/opencode/soak
+rm -rf "$work"
+mkdir -p "$work/config/retype" "$work/data" "$work/run"
+chmod 700 "$work/run"
+# Paste injection keeps the X keymap stable, so xdotool always types the
+# phrase it was given even while conversions happen.
+printf 'indicator = false\nsound = false\nauto-switch = true\ninjection = paste\n' \
+    >"$work/config/retype/config.conf"
+
+display=:90
+while [ -e "/tmp/.X11-unix/X${display#:}" ]; do
+    display=":$((${display#:} + 1))"
+done
+if DISPLAY=$display xdotool getdisplaygeometry >/dev/null 2>&1; then
+    echo "refusing to run: display $display is already in use" >&2
+    exit 1
+fi
+Xvfb "$display" -noreset -screen 0 1024x768x24 >"$work/xvfb.log" 2>&1 &
+xvfb=$!
+sleep 1
+# Every child, including the typing tool, must stay on the private server.
+export DISPLAY=$display
+if ! xdotool getdisplaygeometry >/dev/null 2>&1; then
+    echo "refusing to run: no X server on $display" >&2
+    exit 1
+fi
+
+cleanup() {
+    kill "$daemon_pid" "$xterm_pid" "$xvfb" 2>/dev/null
+    wait 2>/dev/null
+}
+daemon_pid=""
+xterm_pid=""
+trap cleanup EXIT
+
+setxkbmap -layout us,ru
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
+    XDG_SESSION_TYPE=x11 \
+    XDG_CONFIG_HOME="$work/config" \
+    XDG_DATA_HOME="$work/data" \
+    XDG_RUNTIME_DIR="$work/run" \
+    "$daemon" x11 >"$work/daemon.log" 2>&1 &
+daemon_pid=$!
+sleep 2
+: >"$work/typed.txt"
+xterm -title "soak target" \
+    -xrm "XTerm*VT100*translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)" \
+    -e sh -c "cat > '$work/typed.txt'" &
+xterm_pid=$!
+sleep 1
+window=$(xdotool search --name "soak target" | head -1)
+xdotool windowmap "$window"
+for _ in $(seq 1 50); do
+    xdotool windowfocus "$window" 2>/dev/null && break
+    sleep 0.1
+done
+
+phrases=(
+    "ghbdtn rfr ltkf "
+    "hello world this is fine "
+    "привет мир как дела "
+    "rfr ltkf ghbdtn "
+    "the quick brown fox "
+    "руддщ цщкдв "
+)
+rss_min=0
+rss_max=0
+typed_spaces=0
+start=$(date +%s)
+index=0
+while :; do
+    now=$(date +%s)
+    [ $((now - start)) -ge "$seconds" ] && break
+    if ! kill -0 "$daemon_pid" 2>/dev/null; then
+        echo "FAILED: the daemon exited after $((now - start)) s"
+        tail -5 "$work/daemon.log"
+        exit 1
+    fi
+    phrase=${phrases[$((index % ${#phrases[@]}))]}
+    index=$((index + 1))
+    # Never type into a window that lost the focus.
+    if [ "$(xdotool getwindowfocus 2>/dev/null)" != "$window" ]; then
+        echo "FAILED: the test window lost the focus" >&2
+        exit 1
+    fi
+    xdotool type --delay 50 "$phrase" >/dev/null 2>&1 || true
+    # A newline flushes the pty's canonical line buffer to `cat`.
+    xdotool key Return >/dev/null 2>&1 || true
+    typed_spaces=$((typed_spaces + $(printf '%s' "$phrase" | tr -cd ' ' | wc -c)))
+    rss=$(ps -o rss= -p "$daemon_pid" | tr -d ' ')
+    if [ -n "$rss" ]; then
+        if [ "$rss_min" -eq 0 ] || [ "$rss" -lt "$rss_min" ]; then rss_min=$rss; fi
+        if [ "$rss" -gt "$rss_max" ]; then rss_max=$rss; fi
+    fi
+done
+
+sleep 1
+received_spaces=$(tr -cd ' ' <"$work/typed.txt" | wc -c)
+echo "ran ${seconds}s: ${index} phrases, RSS ${rss_min}..${rss_max} kB"
+echo "spaces typed=${typed_spaces} received=${received_spaces}"
+if [ "$typed_spaces" -ne "$received_spaces" ]; then
+    echo "FAILED: input was lost"
+    exit 1
+fi
+if ! kill -0 "$daemon_pid" 2>/dev/null; then
+    echo "FAILED: the daemon is not running at the end"
+    exit 1
+fi
+if grep -q "panicked" "$work/daemon.log"; then
+    echo "FAILED: the daemon panicked"
+    grep "panicked" "$work/daemon.log" | head -3
+    exit 1
+fi
+echo "ok"

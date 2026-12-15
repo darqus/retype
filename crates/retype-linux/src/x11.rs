@@ -95,6 +95,8 @@ struct ModifierState {
     ctrl: bool,
     alt: bool,
     meta: bool,
+    /// Caps Lock is on; it inverts Shift for letters.
+    caps_lock: bool,
 }
 
 /// Maps the canonical core layout slots to X11 keycodes.
@@ -255,10 +257,22 @@ impl X11Keymap {
         None
     }
 
-    fn char_for(&self, keycode: Keycode, layout: &Layout, shift: bool) -> Option<char> {
+    fn char_for(
+        &self,
+        keycode: Keycode,
+        layout: &Layout,
+        shift: bool,
+        caps_lock: bool,
+    ) -> Option<char> {
         let slot = *self.keycode_to_slot.get(&keycode)?;
         let key = layout.keys.get(slot)?;
-        Some(if shift { key.shifted } else { key.unshifted })
+        // Caps Lock inverts Shift for letters, like the X server does.
+        let shifted = if key.unshifted.is_alphabetic() {
+            shift ^ caps_lock
+        } else {
+            shift
+        };
+        Some(if shifted { key.shifted } else { key.unshifted })
     }
 }
 
@@ -342,6 +356,7 @@ impl X11Platform {
         let keymap = X11Keymap::new(&conn)?;
         let (layouts, layout_infos) = group_layouts(&conn)?;
         let group = read_group(&conn)?;
+        let caps_lock = read_xkb_modifiers(&conn)?.contains(xproto::ModMask::LOCK);
         if group >= layouts.len() {
             return Err(PlatformError::new(format!(
                 "X11: active group {group} is outside the known layout list"
@@ -362,7 +377,10 @@ impl X11Platform {
             layouts,
             layout_infos,
             group,
-            modifiers: ModifierState::default(),
+            modifiers: ModifierState {
+                caps_lock,
+                ..ModifierState::default()
+            },
             atoms,
             injected: Vec::new(),
             held: Vec::new(),
@@ -758,6 +776,7 @@ impl X11Platform {
             Event::XkbStateNotify(event) => {
                 let group = u8::from(event.group) as usize;
                 self.group = group;
+                self.modifiers.caps_lock = event.mods.contains(xproto::ModMask::LOCK);
                 Some(X11Event::LayoutChanged(group))
             }
             _ => None,
@@ -1235,7 +1254,12 @@ impl X11Platform {
             special.clone()
         } else if let Some(layout) = self.layouts.get(self.group) {
             self.keymap
-                .char_for(raw.keycode, layout, self.modifiers.shift)
+                .char_for(
+                    raw.keycode,
+                    layout,
+                    self.modifiers.shift,
+                    self.modifiers.caps_lock,
+                )
                 .map(Key::Char)
                 .unwrap_or(Key::Other)
         } else {
@@ -1347,6 +1371,7 @@ impl X11Platform {
             .layouts
             .get(group)
             .ok_or_else(|| PlatformError::new(format!("X11: unknown layout group {group}")))?;
+        let caps_lock = self.modifiers.caps_lock;
         text.chars()
             .map(|c| {
                 let (keycode, shift) = self.keymap.lookup(layout, c).ok_or_else(|| {
@@ -1355,6 +1380,12 @@ impl X11Platform {
                         layout.name
                     ))
                 })?;
+                // Caps Lock inverts Shift for letters, like the X server does.
+                let shift = if c.is_alphabetic() {
+                    shift ^ caps_lock
+                } else {
+                    shift
+                };
                 Ok(PlannedKey { keycode, shift })
             })
             .collect()
@@ -1517,6 +1548,15 @@ fn normalize_modifiers(mask: xproto::KeyButMask) -> u16 {
     u16::from(mask) & !(u16::from(xproto::KeyButMask::LOCK) | u16::from(xproto::KeyButMask::MOD2))
 }
 
+fn read_xkb_modifiers(conn: &RustConnection) -> Result<xproto::ModMask> {
+    let reply = conn
+        .xkb_get_state(XKB_CORE_KEYBOARD)
+        .map_err(xerr)?
+        .reply()
+        .map_err(xerr)?;
+    Ok(reply.locked_mods)
+}
+
 fn read_group(conn: &RustConnection) -> Result<usize> {
     let reply = conn
         .xkb_get_state(XKB_CORE_KEYBOARD)
@@ -1670,6 +1710,29 @@ mod tests {
         assert!(platform.keymap.shift != 0);
         assert!(platform.keymap.backspace != 0);
         assert!(platform.keymap.slot_keycodes.iter().all(Option::is_some));
+
+        // Caps Lock inverts Shift for letters, in capture and in planning.
+        let layout = platform.layouts[0].clone();
+        let (a_code, _) = platform.keymap.lookup(&layout, 'a').unwrap();
+        assert_eq!(
+            platform.keymap.char_for(a_code, &layout, false, false),
+            Some('a')
+        );
+        assert_eq!(
+            platform.keymap.char_for(a_code, &layout, false, true),
+            Some('A')
+        );
+        assert_eq!(
+            platform.keymap.char_for(a_code, &layout, true, true),
+            Some('a')
+        );
+        let mut platform = platform;
+        platform.modifiers.caps_lock = true;
+        let planned = platform.plan_text_in(0, "A").unwrap();
+        assert!(!planned[0].shift, "caps lock should invert shift");
+        platform.modifiers.caps_lock = false;
+        let planned = platform.plan_text_in(0, "A").unwrap();
+        assert!(planned[0].shift);
     }
 
     #[test]

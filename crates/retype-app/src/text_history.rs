@@ -31,34 +31,74 @@ pub fn history_password() -> Option<String> {
     std::env::var("RETYPE_HISTORY_PASSWORD").ok()
 }
 
+/// Set when a stored file could not be read: saving would destroy it.
+static HISTORY_UNREADABLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+static DIARY_UNREADABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Remember that a file must not be overwritten, and say why once.
+fn mark_unreadable(flag: &std::sync::atomic::AtomicBool, what: &str, error: &str) {
+    flag.store(true, std::sync::atomic::Ordering::Relaxed);
+    eprintln!(
+        "retype: cannot read the {what} ({error}); it will not be overwritten. \
+         Restart after fixing it."
+    );
+}
+
+/// Refuse to save over a file that could not be read.
+fn ensure_readable(flag: &std::sync::atomic::AtomicBool, what: &str) -> Result<(), String> {
+    if flag.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(format!(
+            "the stored {what} could not be read; not overwriting it"
+        ));
+    }
+    Ok(())
+}
+
 pub fn load_history(config: &Config) -> ClipboardHistory {
     let empty = || ClipboardHistory::new(config.clipboard_capacity, config.clipboard_max_entry);
     let Some(path) = history_path() else {
         return empty();
     };
-    let Ok(text) = fs::read_to_string(path) else {
-        return empty();
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return empty(),
+        Err(error) => {
+            mark_unreadable(&HISTORY_UNREADABLE, "clipboard history", &error.to_string());
+            return empty();
+        }
     };
     let text = if crate::secure_text::is_encrypted(&text, crate::secure_text::HISTORY_MAGIC) {
         let Some(password) = history_password() else {
-            eprintln!("retype: history is encrypted; set RETYPE_HISTORY_PASSWORD");
+            mark_unreadable(
+                &HISTORY_UNREADABLE,
+                "clipboard history",
+                "it is encrypted and RETYPE_HISTORY_PASSWORD is not set",
+            );
             return empty();
         };
         match crate::secure_text::decrypt(&password, crate::secure_text::HISTORY_MAGIC, &text) {
             Ok(text) => text,
             Err(error) => {
-                eprintln!("retype: {error}");
+                mark_unreadable(&HISTORY_UNREADABLE, "clipboard history", &error);
                 return empty();
             }
         }
     } else {
         text
     };
-    ClipboardHistory::from_text(&text, config.clipboard_capacity, config.clipboard_max_entry)
-        .unwrap_or_else(|_| empty())
+    match ClipboardHistory::from_text(&text, config.clipboard_capacity, config.clipboard_max_entry)
+    {
+        Ok(history) => history,
+        Err(error) => {
+            mark_unreadable(&HISTORY_UNREADABLE, "clipboard history", &error);
+            empty()
+        }
+    }
 }
 
 pub fn save_history(history: &ClipboardHistory) -> Result<(), String> {
+    ensure_readable(&HISTORY_UNREADABLE, "clipboard history")?;
     let text = history.to_text();
     let text = match history_password() {
         Some(password) => {
@@ -75,28 +115,47 @@ pub fn diary_password() -> Option<String> {
 }
 
 pub fn load_diary() -> Diary {
-    let Some(text) = diary_path().and_then(|path| fs::read_to_string(path).ok()) else {
+    let Some(path) = diary_path() else {
         return Diary::default();
+    };
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Diary::default(),
+        Err(error) => {
+            mark_unreadable(&DIARY_UNREADABLE, "diary", &error.to_string());
+            return Diary::default();
+        }
     };
     let text = if crate::secure_text::is_encrypted(&text, crate::secure_text::DIARY_MAGIC) {
         let Some(password) = diary_password() else {
-            eprintln!("retype: diary is encrypted; set RETYPE_DIARY_PASSWORD");
+            mark_unreadable(
+                &DIARY_UNREADABLE,
+                "diary",
+                "it is encrypted and RETYPE_DIARY_PASSWORD is not set",
+            );
             return Diary::default();
         };
         match crate::secure_text::decrypt(&password, crate::secure_text::DIARY_MAGIC, &text) {
             Ok(text) => text,
             Err(error) => {
-                eprintln!("retype: {error}");
+                mark_unreadable(&DIARY_UNREADABLE, "diary", &error);
                 return Diary::default();
             }
         }
     } else {
         text
     };
-    Diary::from_text(&text).unwrap_or_default()
+    match Diary::from_text(&text) {
+        Ok(diary) => diary,
+        Err(error) => {
+            mark_unreadable(&DIARY_UNREADABLE, "diary", &error);
+            Diary::default()
+        }
+    }
 }
 
 pub fn save_diary(diary: &Diary) -> Result<(), String> {
+    ensure_readable(&DIARY_UNREADABLE, "diary")?;
     let text = diary.to_text();
     let text = match diary_password() {
         Some(password) => {
@@ -830,6 +889,14 @@ mod tests {
             assert_eq!(file_mode, 0o600);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unreadable_files_are_not_overwritten() {
+        let flag = std::sync::atomic::AtomicBool::new(false);
+        assert!(ensure_readable(&flag, "diary").is_ok());
+        flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(ensure_readable(&flag, "diary").is_err());
     }
 
     #[test]

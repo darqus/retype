@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 96 · 🟡 3 · 🟠 21 · ❌ 0.
+Total: 120 requirements — ✅ 96 · 🟡 4 · 🟠 20 · ❌ 0.
 
 ## app-integration
 
@@ -182,11 +182,11 @@ Total: 120 requirements — ✅ 96 · 🟡 3 · 🟠 21 · ❌ 0.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Delete-and-retype replacement | ✅ |  |
-| Preflight editability check | 🟠 | Linux skips an AT-SPI object that reports read-only and checks the text before the caret; Windows uses UI Automation plus Win32 fallback. Live field coverage is platform-dependent |
+| Preflight editability check | 🟡 | Linux skips an AT-SPI object that reports read-only and checks the text before the caret; Windows uses UI Automation plus a Win32 fallback; macOS checks the focused AX text control's settable value. Live field coverage is platform-dependent |
 | Injected-event guard | 🟡 | Linux (X11 tracks injected keycodes, Wayland excludes the virtual device) and Windows; the macOS tap now drops events tagged with `kCGEventSourceUserData`, but macOS is not runtime-tested |
 | Input serialization during replacement | ✅ | The Wayland backend owns input, holds keys pressed during a replacement in a bounded queue, and replays them in order afterwards (overflow abandons the replay and lets the OS deliver); X11 events queue in the server. Replacements also wait for the triggering key's release and a typing pause |
 | Transaction timeout and rollback | ✅ |  |
-| Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
+| Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break) and in the Wayland daemon (Shift+Pause or a configured chord); the Windows/macOS shells have no selection tool yet. |
 | Characters not reachable from the active layout | ✅ | Direct typing when reachable; with `unreachable-paste` it pastes instead, otherwise it aborts before deleting |
 | Bounded replacement size | ✅ |  |
 | Secure input refusal | ✅ |  |

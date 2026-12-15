@@ -134,9 +134,17 @@ unsafe extern "C" {
     ) -> AXError;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     fn AXIsProcessTrusted() -> Boolean;
+    fn AXUIElementIsAttributeSettable(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        settable: *mut Boolean,
+    ) -> AXError;
     static kAXFocusedApplicationAttribute: CFStringRef;
     static kAXFocusedWindowAttribute: CFStringRef;
+    static kAXFocusedUIElementAttribute: CFStringRef;
     static kAXTitleAttribute: CFStringRef;
+    static kAXRoleAttribute: CFStringRef;
+    static kAXValueAttribute: CFStringRef;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -220,6 +228,64 @@ impl MacosPlatform {
     /// Whether the process may post synthetic events.
     pub fn post_event_access(&self) -> bool {
         unsafe { CGPreflightPostEventAccess() }
+    }
+
+    /// Whether the focused element accepts text, when the system knows.
+    ///
+    /// `None` means the element is not a known text control, so the caller
+    /// proceeds conservatively with the normal transaction rules.
+    pub fn focused_is_editable(&self) -> Option<bool> {
+        unsafe {
+            let system = AXUIElementCreateSystemWide();
+            if system.is_null() {
+                return None;
+            }
+            let mut element_value: CFTypeRef = std::ptr::null();
+            let error = AXUIElementCopyAttributeValue(
+                system,
+                kAXFocusedUIElementAttribute,
+                &mut element_value,
+            );
+            CFRelease(system);
+            if error != 0
+                || element_value.is_null()
+                || CFGetTypeID(element_value) != AXUIElementGetTypeID()
+            {
+                if !element_value.is_null() {
+                    CFRelease(element_value);
+                }
+                return None;
+            }
+            let element = element_value as AXUIElementRef;
+
+            let mut role_value: CFTypeRef = std::ptr::null();
+            let role_error =
+                AXUIElementCopyAttributeValue(element, kAXRoleAttribute, &mut role_value);
+            let role = if role_error == 0
+                && !role_value.is_null()
+                && CFGetTypeID(role_value) == CFStringGetTypeID()
+            {
+                cf_string_to_string(role_value as CFStringRef)
+            } else {
+                None
+            };
+            if !role_value.is_null() {
+                CFRelease(role_value);
+            }
+
+            let mut settable: Boolean = 0;
+            let error = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &mut settable);
+            CFRelease(element_value);
+            if error != 0 {
+                return None;
+            }
+            match role.as_deref() {
+                Some("AXTextField" | "AXTextArea" | "AXComboBox" | "AXSearchField") => {
+                    Some(settable != 0)
+                }
+                _ => None,
+            }
+        }
     }
 }
 

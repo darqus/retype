@@ -142,13 +142,15 @@ mod app {
                         ..
                     } = agent.on_hotkey(&id)
                     {
-                        apply(
-                            &mut platform,
-                            &target_language,
-                            &typed,
-                            &converted,
-                            cursor_from_end,
-                        )?;
+                        if editable(&platform) {
+                            apply(
+                                &mut platform,
+                                &target_language,
+                                &typed,
+                                &converted,
+                                cursor_from_end,
+                            )?;
+                        }
                     }
                     continue;
                 }
@@ -178,13 +180,17 @@ mod app {
                     converted,
                     cursor_from_end,
                     ..
-                } => apply(
-                    &mut platform,
-                    &target_language,
-                    &typed,
-                    &converted,
-                    cursor_from_end,
-                )?,
+                } => {
+                    if editable(&platform) {
+                        apply(
+                            &mut platform,
+                            &target_language,
+                            &typed,
+                            &converted,
+                            cursor_from_end,
+                        )?;
+                    }
+                }
                 AgentAction::SwitchLayout { target_language } => {
                     if let Some(layout) = platform
                         .layouts()?
@@ -197,6 +203,15 @@ mod app {
                 _ => {}
             }
         }
+    }
+
+    /// Whether the focused element accepts text; unknown elements pass.
+    fn editable(platform: &MacosPlatform) -> bool {
+        let editable = platform.focused_is_editable();
+        if editable == Some(false) {
+            eprintln!("retype: the focused element is not editable; skipping replacement");
+        }
+        editable.unwrap_or(true)
     }
 
     fn apply(

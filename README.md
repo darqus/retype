@@ -51,6 +51,7 @@ The workspace is configured for the VS Code **Cargo Scripts** panel through
 - `build`, `check`, `test`, `fmt`, `fmt-check`, `lint`, `lint-strict`
 - `run`, `run-x11`, `settings`, `diagnose`
 - `ui`, `ui-manual`, `sandbox`, `live-x11`
+- `stress`, `soak`, `atspi-check`, `portal-check`
 
 Run the same commands from a terminal with `cargo run-script <name>`. Install
 the runner once with:

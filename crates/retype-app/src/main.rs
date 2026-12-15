@@ -2513,8 +2513,8 @@ fn grab_hotkeys(platform: &mut retype_linux::X11Platform, config: &Config) {
 
 /// Apply a freshly loaded configuration to the running agent.
 ///
-/// Backend-owned settings (exclusions, dictionaries, indicator
-/// placement) still need a restart.
+/// Backend-owned settings (exclusions, dictionaries, tray visibility)
+/// still need a restart.
 fn apply_reloaded_config(
     agent: &mut Agent,
     config: &Config,
@@ -2808,6 +2808,19 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                             &sound_state,
                         );
                         grab_hotkeys(&mut platform, &config);
+                        let show_indicator = config.indicator && config.floating_indicator;
+                        platform.set_indicator_enabled(show_indicator);
+                        platform.set_indicator_bright(config.indicator_bright);
+                        platform.set_indicator_flags(config.indicator_flags);
+                        platform.set_indicator_position(config.indicator_x, config.indicator_y);
+                        platform.set_indicator_pinned(config.indicator_pinned);
+                        if show_indicator {
+                            if let Err(error) =
+                                platform.show_indicator(auto_switch_state.load(Ordering::Relaxed))
+                            {
+                                eprintln!("retype: indicator unavailable: {error}");
+                            }
+                        }
                         if debug_enabled() {
                             eprintln!(
                                 "retype: settings reloaded (auto-switch {}, autocorrect {}, sound {})",

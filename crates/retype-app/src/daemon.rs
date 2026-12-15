@@ -1339,7 +1339,11 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         } else {
             agent.on_key(event)
         };
-        if diary.enabled()
+        if secure.get() {
+            // Never keep what was typed into a password field or the lock
+            // screen, not even partially.
+            diary_capture.reset();
+        } else if diary.enabled()
             && (!agent.is_excluded() || config.diary_in_excluded)
             && feed_diary(&key, &action, &mut diary_capture, &mut diary)
         {
@@ -2116,7 +2120,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             }
         }
         if excluded {
-            if config.diary_in_excluded
+            if secure.get() {
+                diary_capture.reset();
+            } else if config.diary_in_excluded
                 && diary.enabled()
                 && feed_diary(
                     &event.key,
@@ -2268,7 +2274,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             };
         }
 
-        if diary.enabled()
+        if secure.get() {
+            // Never keep what was typed into a password field or the lock
+            // screen, not even partially.
+            diary_capture.reset();
+        } else if diary.enabled()
             && (!agent.is_excluded() || config.diary_in_excluded)
             && feed_diary(&key, &action, &mut diary_capture, &mut diary)
         {

@@ -462,6 +462,7 @@ impl Agent {
                 self.apply_script_layout();
                 agent_action(self.engine.convert_last())
             }
+            "expand-snippet" => agent_action(self.engine.expand_current()),
             "undo-conversion" => {
                 let action = self.engine.undo();
                 if let EngineAction::Switch { converted, .. } = &action {
@@ -619,6 +620,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn hotkey_expands_a_snippet() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_snippets(SnippetSet::new(vec![Snippet::new("btw", "by the way")]));
+        assert_eq!(typed(&mut agent, "btw"), AgentAction::None);
+        assert_eq!(
+            agent.on_hotkey("expand-snippet"),
+            AgentAction::Switch {
+                target_language: "en".into(),
+                typed: "btw".into(),
+                converted: "by the way".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
     }
 
     #[test]

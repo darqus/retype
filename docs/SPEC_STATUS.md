@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 75 · 🟡 2 · 🟠 31 · ❌ 12.
+Total: 120 requirements — ✅ 76 · 🟡 2 · 🟠 30 · ❌ 12.
 
 ## app-integration
 
@@ -51,7 +51,7 @@ Total: 120 requirements — ✅ 75 · 🟡 2 · 🟠 31 · ❌ 12.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Snippet matching | 🟠 | Exact match at a word boundary; no UI |
-| Expansion triggers | 🟠 | Space/Enter/Tab/punctuation boundaries; no custom hotkey |
+| Expansion triggers | ✅ | Space/Enter/Tab/punctuation boundaries plus the `expand-snippet` hotkey |
 | Cursor position in expansion | ✅ | `|` in the replacement; implemented on Linux, type-checked for Windows/macOS. |
 | Case handling in snippets | ✅ | Leading capital and all-caps preserved |
 | Cross-layout snippet matching | ✅ |  |

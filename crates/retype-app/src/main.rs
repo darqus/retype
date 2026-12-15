@@ -5093,6 +5093,15 @@ mod tests {
     }
 
     #[test]
+    fn key_labels_hide_typed_characters() {
+        assert_eq!(key_label(&Key::Char('п')), "Char");
+        assert_eq!(key_label(&Key::Char('a')), "Char");
+        assert_eq!(key_label(&Key::Space), "Space");
+        assert_eq!(key_label(&Key::Function(9)), "Function");
+        assert_eq!(key_label(&Key::Pause), "Pause");
+    }
+
+    #[test]
     fn battery_status_is_recognized() {
         assert!(battery_status_is_discharging("Discharging\n"));
         assert!(battery_status_is_discharging("discharging"));

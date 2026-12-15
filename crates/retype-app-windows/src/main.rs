@@ -164,6 +164,13 @@ mod app {
                     if id == "quit" {
                         return Ok(());
                     }
+                    if id == "input-unavailable" {
+                        // The hook supervisor gave up: stop guessing but keep
+                        // the tray and manual actions available.
+                        agent.set_auto_switch(false);
+                        eprintln!("retype: automatic switching is off");
+                        continue;
+                    }
                     if let Some(tool) = SelectionTool::from_hotkey(&id) {
                         let selection = platform.copy_selection();
                         let from = platform

@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 96 · 🟡 4 · 🟠 20 · ❌ 0.
+Total: 120 requirements — ✅ 97 · 🟡 4 · 🟠 19 · ❌ 0.
 
 ## app-integration
 
@@ -150,7 +150,7 @@ Total: 120 requirements — ✅ 96 · 🟡 4 · 🟠 20 · ❌ 0.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Settings interface | 🟠 | Sections for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; keyboard navigation is zenity's GTK default |
+| Settings interface | ✅ | Sections for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; GTK provides full keyboard navigation (verified: arrows and Enter open a section, Escape returns) |
 | Versioned configuration | ✅ | `version = N`; older files load with defaults for new keys, newer files are refused and left untouched |
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |

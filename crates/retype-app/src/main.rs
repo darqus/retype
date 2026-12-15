@@ -2284,6 +2284,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         receiver
     });
     let history = Arc::new(Mutex::new(text_history::load_history(&config)));
+    if !config.clipboard_persist {
+        text_history::remove_history_file(text_history::history_path());
+    }
     if config.clipboard_history {
         text_history::spawn_clipboard_capture(
             Arc::clone(&history),
@@ -3079,6 +3082,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         receiver
     });
     let history = Arc::new(Mutex::new(text_history::load_history(&config)));
+    if !config.clipboard_persist {
+        text_history::remove_history_file(text_history::history_path());
+    }
     if config.clipboard_history {
         text_history::spawn_clipboard_capture(
             Arc::clone(&history),

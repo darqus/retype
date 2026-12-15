@@ -150,7 +150,7 @@ Total: 120 requirements — ✅ 100 · 🟡 13 · 🟠 7 · ❌ 0.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Settings interface | ✅ | Sections for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; GTK provides full keyboard navigation (verified: arrows and Enter open a section, Escape returns) |
+| Settings interface | ✅ | Sections for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; GTK provides full keyboard navigation (verified: arrows and Enter open a section, Escape returns); every prompt follows `ui-language` (English or Russian) |
 | Versioned configuration | ✅ | `version = N`; older files load with defaults for new keys, newer files are refused and left untouched |
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |

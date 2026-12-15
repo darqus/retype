@@ -52,6 +52,35 @@ pub(crate) fn run_settings(path: Option<&std::path::Path>) -> ExitCode {
 }
 
 /// Section that edits a configuration key.
+/// English or Russian text.
+pub(crate) fn t(language: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
+    match language {
+        UiLanguage::En => en,
+        UiLanguage::Ru => ru,
+    }
+}
+
+/// Display label for a settings section id.
+pub(crate) fn section_label(language: UiLanguage, section: &str) -> String {
+    let label = match section {
+        "General" => t(language, "General", "Общие"),
+        "Layouts and input" => t(language, "Layouts and input", "Раскладки и ввод"),
+        "Rules" => t(language, "Rules", "Правила"),
+        "Exclusions" => t(language, "Exclusions", "Исключения"),
+        "Hotkeys" => t(language, "Hotkeys", "Горячие клавиши"),
+        "Snippets" => t(language, "Snippets", "Сниппеты"),
+        "Suggestions" => t(language, "Suggestions", "Подсказки"),
+        "Clipboard and diary" => t(language, "Clipboard and diary", "Буфер и дневник"),
+        "Sounds and indicator" => t(language, "Sounds and indicator", "Звуки и индикатор"),
+        "Updates" => t(language, "Updates", "Обновления"),
+        "Troubleshooting" => t(language, "Troubleshooting", "Диагностика"),
+        "Search" => t(language, "Search", "Поиск"),
+        "Close" => t(language, "Close", "Закрыть"),
+        other => return other.to_string(),
+    };
+    label.to_string()
+}
+
 pub(crate) fn section_for_key(key: &str) -> &'static str {
     match key {
         k if k.starts_with("layout")
@@ -130,42 +159,76 @@ pub(crate) fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
     let original = config.clone();
     let mut dialogs = Zenity;
     loop {
+        let language = config.ui_language;
         let mut menu: Vec<&str> = SETTINGS_SECTIONS.to_vec();
         let close = menu.iter().position(|label| *label == "Close").unwrap_or(0);
         menu.insert(close, "Search");
         let sections: Vec<(String, bool)> = menu
             .iter()
-            .map(|section| ((*section).to_string(), *section == "General"))
+            .map(|section| {
+                (
+                    section_label(language, section).to_string(),
+                    *section == "General",
+                )
+            })
             .collect();
         let Some(choice) = dialogs.radio(
-            "Retype settings\nChanges are applied when you close the window.",
+            t(
+                language,
+                "Retype settings\nChanges are applied when you close the window.",
+                "Настройки Retype\nИзменения применяются при закрытии окна.",
+            ),
             &sections,
         ) else {
             // Closing the dialog cancels everything.
             return ExitCode::SUCCESS;
         };
-        let section = if choice == "Search" {
-            let Some(query) = dialogs.entry("Search settings", "") else {
+        let section = if choice == section_label(language, "Search") {
+            let Some(query) = dialogs.entry(t(language, "Search settings", "Поиск настроек"), "")
+            else {
                 continue;
             };
             let matches = matching_settings(&query);
             if matches.is_empty() {
-                dialogs.info(&format!("No settings match {query:?}"));
+                dialogs.info(&format!(
+                    "{}{query:?}",
+                    t(language, "No settings match ", "Нет настроек по запросу ")
+                ));
                 continue;
             }
             let items: Vec<(String, bool)> = matches
                 .iter()
-                .map(|(section, key)| (format!("{section}: {key}"), false))
+                .map(|(section, key)| {
+                    (
+                        format!("{}: {key}", section_label(language, section)),
+                        false,
+                    )
+                })
                 .collect();
-            let Some(picked) = dialogs.radio(&format!("Matches for {query:?}"), &items) else {
+            let Some(picked) = dialogs.radio(
+                &format!(
+                    "{}{query:?}",
+                    t(language, "Matches for ", "Совпадения для ")
+                ),
+                &items,
+            ) else {
                 continue;
             };
-            picked
+            let label = picked
                 .split_once(": ")
-                .map(|(section, _)| section.to_string())
-                .unwrap_or(picked)
+                .map(|(section, _)| section)
+                .unwrap_or(&picked);
+            menu.iter()
+                .find(|section| section_label(language, section) == label)
+                .copied()
+                .unwrap_or("Close")
+                .to_string()
         } else {
-            choice
+            menu.iter()
+                .find(|section| section_label(language, section) == choice)
+                .copied()
+                .unwrap_or("Close")
+                .to_string()
         };
         match section.as_str() {
             "General" => {
@@ -208,15 +271,24 @@ pub(crate) fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
     if config == original {
         return ExitCode::SUCCESS;
     }
-    if dialogs.confirm("Save the changes?") {
+    let language = config.ui_language;
+    if dialogs.confirm(t(language, "Save the changes?", "Сохранить изменения?")) {
         match config.save(path) {
             Ok(saved) => {
                 println!("saved: {}", saved.display());
                 if retype_startup::instance::send_command("reload") {
-                    if dialogs.confirm("Applied to the running Retype. Restart it for the rest?") {
+                    if dialogs.confirm(t(
+                        language,
+                        "Applied to the running Retype. Restart it for the rest?",
+                        "Применено к запущенному Retype. Перезапустить для остального?",
+                    )) {
                         retype_startup::instance::send_command("restart");
                     }
-                } else if dialogs.confirm("Restart Retype to apply it now?") {
+                } else if dialogs.confirm(t(
+                    language,
+                    "Restart Retype to apply it now?",
+                    "Перезапустить Retype, чтобы применить сейчас?",
+                )) {
                     retype_startup::instance::send_command("restart");
                 }
             }
@@ -357,8 +429,9 @@ pub(crate) fn selected(items: &[String], key: &str) -> bool {
 
 pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
+    let language = config.ui_language;
     if let Some(items) = dialogs.checklist(
-        "Core behavior",
+        t(language, "Core behavior", "Основное поведение"),
         &[
             ("auto-switch".to_string(), config.auto_switch),
             ("autocorrect".to_string(), config.autocorrect),
@@ -390,7 +463,7 @@ pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
     }
     let english = config.ui_language == UiLanguage::En;
     if let Some(language) = dialogs.radio(
-        "Interface language",
+        t(language, "Interface language", "Язык интерфейса"),
         &[
             ("English".to_string(), english),
             ("Русский".to_string(), !english),
@@ -408,8 +481,13 @@ pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
 
 pub(crate) fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
+    let language = config.ui_language;
     if let Some(choice) = dialogs.radio(
-        "How a switched word is rewritten",
+        t(
+            language,
+            "How a switched word is rewritten",
+            "Как переписывается слово после переключения",
+        ),
         &[
             (
                 "layout-switch".to_string(),
@@ -424,7 +502,11 @@ pub(crate) fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         changed |= config.set("injection", &choice).is_ok();
     }
     if let Some(choice) = dialogs.radio(
-        "Layout switch shortcut",
+        t(
+            language,
+            "Layout switch shortcut",
+            "Сочетание переключения раскладки",
+        ),
         &[
             (
                 "super-space".to_string(),
@@ -443,7 +525,11 @@ pub(crate) fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         changed |= config.set("layout-switch", &choice).is_ok();
     }
     if let Some(choice) = dialogs.radio(
-        "Paste shortcut (used by paste injection)",
+        t(
+            language,
+            "Paste shortcut (used by paste injection)",
+            "Сочетание вставки (для режима вставки)",
+        ),
         &[
             (
                 "ctrl-v".to_string(),
@@ -463,8 +549,22 @@ pub(crate) fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
     }
     let (available_layouts, _) = retype_config::layouts::load_layouts();
     for (key, label) in [
-        ("layout-a", "First layout of the conversion pair"),
-        ("layout-b", "Second layout of the conversion pair"),
+        (
+            "layout-a",
+            t(
+                language,
+                "First layout of the conversion pair",
+                "Первая раскладка пары",
+            ),
+        ),
+        (
+            "layout-b",
+            t(
+                language,
+                "Second layout of the conversion pair",
+                "Вторая раскладка пары",
+            ),
+        ),
     ] {
         let current = config.get(key).unwrap_or_default();
         let items: Vec<(String, bool)> = available_layouts
@@ -485,12 +585,20 @@ pub(crate) fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
     for (key, label, fallback) in [
         (
             "dictionary-en",
-            "English dictionary (.dic or plain text)",
+            t(
+                language,
+                "English dictionary (.dic or plain text)",
+                "Английский словарь (.dic или текстовый список)",
+            ),
             "/usr/share/hunspell/en_US.dic",
         ),
         (
             "dictionary-ru",
-            "Russian dictionary (.dic or plain text)",
+            t(
+                language,
+                "Russian dictionary (.dic or plain text)",
+                "Русский словарь (.dic или текстовый список)",
+            ),
             "/usr/share/hunspell/ru_RU.dic",
         ),
     ] {
@@ -532,13 +640,21 @@ pub(crate) fn rule_line(rule: &retype_config::RuleEntry) -> String {
 
 pub(crate) fn edit_rules(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
+    let language = config.ui_language;
     if !config.rules.is_empty() {
         let items: Vec<(String, bool)> = config
             .rules
             .iter()
             .map(|rule| (rule_line(rule), false))
             .collect();
-        if let Some(remove) = dialogs.checklist("Select rules to remove", &items) {
+        if let Some(remove) = dialogs.checklist(
+            t(
+                language,
+                "Select rules to remove",
+                "Отметь правила для удаления",
+            ),
+            &items,
+        ) {
             for line in remove {
                 if let Some(index) = config.rules.iter().position(|rule| rule_line(rule) == line) {
                     config.rules.remove(index);
@@ -548,13 +664,20 @@ pub(crate) fn edit_rules(dialogs: &mut dyn SettingsDialogs, config: &mut Config)
         }
     }
     if let Some(line) = dialogs.entry(
-        "Add a rule: pattern => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
+        t(
+            language,
+            "Add a rule: pattern => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
+            "Добавить правило: шаблон => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
+        ),
         "",
     ) {
         if !line.trim().is_empty() {
             match config.set("rule", line.trim()) {
                 Ok(()) => changed = true,
-                Err(error) => dialogs.info(&format!("Invalid rule: {error}")),
+                Err(error) => dialogs.info(&format!(
+                    "{}: {error}",
+                    t(language, "Invalid rule", "Неверное правило")
+                )),
             }
         }
     }
@@ -563,6 +686,7 @@ pub(crate) fn edit_rules(dialogs: &mut dyn SettingsDialogs, config: &mut Config)
 
 pub(crate) fn edit_exclusions(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
+    let language = config.ui_language;
     if !config.exclusions.is_empty() {
         let items: Vec<(String, bool)> = config
             .exclusions
@@ -576,7 +700,14 @@ pub(crate) fn edit_exclusions(dialogs: &mut dyn SettingsDialogs, config: &mut Co
                 (format!("{kind}:{}", exclusion.pattern), false)
             })
             .collect();
-        if let Some(remove) = dialogs.checklist("Select exclusions to remove", &items) {
+        if let Some(remove) = dialogs.checklist(
+            t(
+                language,
+                "Select exclusions to remove",
+                "Отметь исключения для удаления",
+            ),
+            &items,
+        ) {
             for line in remove {
                 let (kind, pattern) = line.split_once(':').unwrap_or(("exe", &line));
                 let kind = match kind {
@@ -592,7 +723,11 @@ pub(crate) fn edit_exclusions(dialogs: &mut dyn SettingsDialogs, config: &mut Co
         }
     }
     if let Some(line) = dialogs.entry(
-        "Add an exclusion as exe:PATTERN, title:TEXT, or folder:PATH",
+        t(
+            language,
+            "Add an exclusion as exe:PATTERN, title:TEXT, or folder:PATH",
+            "Добавить исключение: exe:ШАБЛОН, title:ТЕКСТ или folder:ПУТЬ",
+        ),
         "",
     ) {
         let line = line.trim();
@@ -606,7 +741,10 @@ pub(crate) fn edit_exclusions(dialogs: &mut dyn SettingsDialogs, config: &mut Co
             };
             match config.set(key, value.trim()) {
                 Ok(()) => changed = true,
-                Err(error) => dialogs.info(&format!("Invalid exclusion: {error}")),
+                Err(error) => dialogs.info(&format!(
+                    "{}: {error}",
+                    t(language, "Invalid exclusion", "Неверное исключение")
+                )),
             }
         }
     }
@@ -614,6 +752,7 @@ pub(crate) fn edit_exclusions(dialogs: &mut dyn SettingsDialogs, config: &mut Co
 }
 
 pub(crate) fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
+    let language = config.ui_language;
     let items: Vec<(String, bool)> = config
         .hotkeys
         .iter()
@@ -622,7 +761,14 @@ pub(crate) fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
             (format!("{action} = {chord}"), false)
         })
         .collect();
-    let Some(choice) = dialogs.radio("Pick an action to rebind", &items) else {
+    let Some(choice) = dialogs.radio(
+        t(
+            language,
+            "Pick an action to rebind",
+            "Выбери действие для переназначения",
+        ),
+        &items,
+    ) else {
         return false;
     };
     let action = choice.split(" = ").next().unwrap_or_default().to_string();
@@ -633,7 +779,15 @@ pub(crate) fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         .map(|(_, chord)| chord.map_or_else(|| "none".to_string(), |chord| chord.to_string()))
         .unwrap_or_else(|| "none".to_string());
     let Some(value) = dialogs.entry(
-        &format!("New chord for `{action}` (for example ctrl-alt-super-k, f9, or none)"),
+        &format!(
+            "{} `{action}` {}",
+            t(language, "New chord for", "Новое сочетание для"),
+            t(
+                language,
+                "(for example ctrl-alt-super-k, f9, or none)",
+                "(например ctrl-alt-super-k, f9 или none)"
+            )
+        ),
         &current,
     ) else {
         return false;
@@ -641,7 +795,10 @@ pub(crate) fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
     match config.set(&format!("hotkey-{action}"), value.trim()) {
         Ok(()) => true,
         Err(error) => {
-            dialogs.info(&format!("Invalid chord: {error}"));
+            dialogs.info(&format!(
+                "{}: {error}",
+                t(language, "Invalid chord", "Неверное сочетание")
+            ));
             false
         }
     }
@@ -653,13 +810,17 @@ pub(crate) fn snippet_line(snippet: &SnippetEntry) -> String {
 
 pub(crate) fn edit_snippets(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
+    let language = config.ui_language;
     if !config.snippets.is_empty() {
         let items: Vec<(String, bool)> = config
             .snippets
             .iter()
             .map(|snippet| (snippet_line(snippet), snippet.enabled))
             .collect();
-        if let Some(enabled) = dialogs.checklist("Enabled snippets", &items) {
+        if let Some(enabled) = dialogs.checklist(
+            t(language, "Enabled snippets", "Включённые сниппеты"),
+            &items,
+        ) {
             for snippet in &mut config.snippets {
                 snippet.enabled = enabled.contains(&snippet_line(snippet));
             }
@@ -670,7 +831,14 @@ pub(crate) fn edit_snippets(dialogs: &mut dyn SettingsDialogs, config: &mut Conf
             .iter()
             .map(|snippet| (snippet_line(snippet), false))
             .collect();
-        if let Some(remove) = dialogs.checklist("Select snippets to delete", &items) {
+        if let Some(remove) = dialogs.checklist(
+            t(
+                language,
+                "Select snippets to delete",
+                "Отметь сниппеты для удаления",
+            ),
+            &items,
+        ) {
             let before = config.snippets.len();
             config
                 .snippets
@@ -679,13 +847,20 @@ pub(crate) fn edit_snippets(dialogs: &mut dyn SettingsDialogs, config: &mut Conf
         }
     }
     if let Some(line) = dialogs.entry(
-        "Add a snippet as trigger => replacement (empty to skip)",
+        t(
+            language,
+            "Add a snippet as trigger => replacement (empty to skip)",
+            "Добавить сниппет: триггер => замена (пусто, чтобы пропустить)",
+        ),
         "",
     ) {
         if !line.trim().is_empty() {
             match config.set("snippet", line.trim()) {
                 Ok(()) => changed = true,
-                Err(error) => dialogs.info(&format!("Invalid snippet: {error}")),
+                Err(error) => dialogs.info(&format!(
+                    "{}: {error}",
+                    t(language, "Invalid snippet", "Неверный сниппет")
+                )),
             }
         }
     }
@@ -697,8 +872,13 @@ pub(crate) fn edit_suggestions(
     config: &mut Config,
     list: &mut Suggestions,
 ) -> bool {
+    let language = config.ui_language;
     if list.is_empty() {
-        dialogs.info("No rule suggestions yet. Undo a switch a few times to create one.");
+        dialogs.info(t(
+            language,
+            "No rule suggestions yet. Undo a switch a few times to create one.",
+            "Пока нет предложений правил. Отмени переключение несколько раз, чтобы создать.",
+        ));
         return false;
     }
     let items: Vec<(String, bool)> = list
@@ -706,15 +886,24 @@ pub(crate) fn edit_suggestions(
         .iter()
         .map(|item| (item.clone(), false))
         .collect();
-    let Some(chosen) = dialogs.radio("Suggested tokens", &items) else {
+    let Some(chosen) = dialogs.radio(
+        t(language, "Suggested tokens", "Предлагаемые слова"),
+        &items,
+    ) else {
         return false;
     };
+    let accept = t(
+        language,
+        "Accept and never switch it",
+        "Принять и больше не переключать",
+    );
+    let dismiss = t(language, "Dismiss", "Отклонить");
     let Some(action) = dialogs.radio(
-        &format!("Suggestion for `{chosen}`"),
-        &[
-            ("Accept and never switch it".to_string(), true),
-            ("Dismiss".to_string(), false),
-        ],
+        &format!(
+            "{} `{chosen}`",
+            t(language, "Suggestion for", "Предложение для")
+        ),
+        &[(accept.to_string(), true), (dismiss.to_string(), false)],
     ) else {
         return false;
     };
@@ -723,11 +912,18 @@ pub(crate) fn edit_suggestions(
     if let Err(error) = saved {
         eprintln!("retype: {error}");
     }
-    if action.starts_with("Accept") {
+    if action == accept {
         match config.set("no-switch", &chosen) {
             Ok(()) => true,
             Err(error) => {
-                dialogs.info(&format!("Cannot add the rule: {error}"));
+                dialogs.info(&format!(
+                    "{}: {error}",
+                    t(
+                        language,
+                        "Cannot add the rule",
+                        "Не удалось добавить правило"
+                    )
+                ));
                 false
             }
         }
@@ -738,8 +934,9 @@ pub(crate) fn edit_suggestions(
 
 pub(crate) fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
+    let language = config.ui_language;
     if let Some(items) = dialogs.checklist(
-        "Text history",
+        t(language, "Text history", "История текста"),
         &[
             ("clipboard-history".to_string(), config.clipboard_history),
             ("clipboard-persist".to_string(), config.clipboard_persist),
@@ -765,27 +962,39 @@ pub(crate) fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
     for (key, label, value) in [
         (
             "clipboard-capacity",
-            "Clipboard history size",
+            t(language, "Clipboard history size", "Размер истории буфера"),
             config.clipboard_capacity.to_string(),
         ),
         (
             "clipboard-max-entry",
-            "Largest clipboard entry in bytes",
+            t(
+                language,
+                "Largest clipboard entry in bytes",
+                "Максимальная запись буфера в байтах",
+            ),
             config.clipboard_max_entry.to_string(),
         ),
         (
             "diary-min-words",
-            "Diary: words per line",
+            t(language, "Diary: words per line", "Дневник: слов в строке"),
             config.diary_min_words.to_string(),
         ),
         (
             "diary-retention-days",
-            "Diary: retention days (0 keeps everything)",
+            t(
+                language,
+                "Diary: retention days (0 keeps everything)",
+                "Дневник: срок хранения, дней (0 — хранить всё)",
+            ),
             config.diary_retention_days.to_string(),
         ),
         (
             "learn-threshold",
-            "Undos before a rule suggestion",
+            t(
+                language,
+                "Undos before a rule suggestion",
+                "Отмен до предложения правила",
+            ),
             config.learn_threshold.to_string(),
         ),
     ] {
@@ -800,8 +1009,13 @@ pub(crate) fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
 }
 
 pub(crate) fn edit_feedback(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
+    let language = config.ui_language;
     let Some(items) = dialogs.checklist(
-        "Feedback and indicator",
+        t(
+            language,
+            "Feedback and indicator",
+            "Обратная связь и индикатор",
+        ),
         &[
             ("indicator".to_string(), config.indicator),
             ("indicator-bright".to_string(), config.indicator_bright),
@@ -842,6 +1056,7 @@ pub(crate) fn sound_file_is_valid(path: &str) -> bool {
 }
 
 pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
+    let language = config.ui_language;
     let events: Vec<(String, bool)> = retype_config::SoundSettings::EVENTS
         .iter()
         .map(|event| {
@@ -849,7 +1064,14 @@ pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut 
             (format!("{event} = {value}"), value != "off")
         })
         .collect();
-    let Some(selected) = dialogs.checklist("Sounds per event (checked = enabled)", &events) else {
+    let Some(selected) = dialogs.checklist(
+        t(
+            language,
+            "Sounds per event (checked = enabled)",
+            "Звуки по событиям (отмечено = включено)",
+        ),
+        &events,
+    ) else {
         return false;
     };
     let mut changed = false;
@@ -864,7 +1086,11 @@ pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut 
         }
         let current = config.sounds.get(event);
         let Some(value) = dialogs.entry(
-            &format!("Sound for `{event}`: click, beep, off, or a WAV path"),
+            &format!(
+                "{} `{event}`: click, beep, off {}",
+                t(language, "Sound for", "Звук для"),
+                t(language, "or a WAV path", "или путь к WAV")
+            ),
             &current,
         ) else {
             continue;
@@ -877,12 +1103,15 @@ pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut 
             .iter()
             .any(|name| value.eq_ignore_ascii_case(name));
         if !named && !sound_file_is_valid(value) {
-            dialogs.info(&format!(
-                "{value} is not a readable WAV file; keeping {current}"
-            ));
+            let message = if language == UiLanguage::Ru {
+                format!("{value} — не читаемый WAV-файл; оставляю {current}")
+            } else {
+                format!("{value} is not a readable WAV file; keeping {current}")
+            };
+            dialogs.info(&message);
             continue;
         }
-        if dialogs.confirm("Preview it now?") {
+        if dialogs.confirm(t(language, "Preview it now?", "Прослушать сейчас?")) {
             sound::preview(value);
         }
         changed |= config.set(&key, value).is_ok();
@@ -892,8 +1121,16 @@ pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut 
 
 pub(crate) fn edit_updates(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
+    let language = config.ui_language;
     let items = [("update-check".to_string(), config.update_check)];
-    if let Some(selected_items) = dialogs.checklist("Update checks (off = no network)", &items) {
+    if let Some(selected_items) = dialogs.checklist(
+        t(
+            language,
+            "Update checks (off = no network)",
+            "Проверка обновлений (выкл = без сети)",
+        ),
+        &items,
+    ) {
         let value = if selected(&selected_items, "update-check") {
             "true"
         } else {
@@ -904,12 +1141,16 @@ pub(crate) fn edit_updates(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
     for (key, label, value) in [
         (
             "update-url",
-            "Manifest URL or path",
+            t(language, "Manifest URL or path", "URL или путь к манифесту"),
             config.update_url.clone(),
         ),
         (
             "update-key",
-            "Ed25519 public key (hex)",
+            t(
+                language,
+                "Ed25519 public key (hex)",
+                "Публичный ключ Ed25519 (hex)",
+            ),
             config.update_key.clone(),
         ),
     ] {
@@ -918,10 +1159,12 @@ pub(crate) fn edit_updates(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         }
     }
     dialogs.info(&format!(
-        "Retype {VERSION} (build {BUILD})\n\n\
-         Updates are checked and installed manually:\n  retype update check\n\
-         retype update verify <manifest> <file>\n\
-         then install the package with your package manager."
+        "Retype {VERSION} (build {BUILD})\n\n{}",
+        t(
+            language,
+            "Updates are checked and installed manually:\n  retype update check\n  retype update verify <manifest> <file>\n  then install the package with your package manager.",
+            "Обновления проверяются и ставятся вручную:\n  retype update check\n  retype update verify <manifest> <file>\n  затем установи пакет менеджером пакетов.",
+        )
     ));
     changed
 }
@@ -935,27 +1178,59 @@ pub(crate) fn edit_troubleshooting(
         .map(|path| path.display().to_string())
         .or_else(|| retype_config::default_path().map(|path| path.display().to_string()))
         .unwrap_or_else(|| "unknown".into());
+    let language = config.ui_language;
+    let export = t(language, "Export settings", "Экспорт настроек");
+    let import = t(language, "Import settings", "Импорт настроек");
+    let reset = t(language, "Reset to defaults", "Сбросить к умолчаниям");
+    let delete = t(
+        language,
+        "Delete all local data",
+        "Удалить все локальные данные",
+    );
     let choice = dialogs.radio(
-        &format!("Retype {VERSION} (build {BUILD})\nSettings file: {location}"),
+        &format!(
+            "Retype {VERSION} (build {BUILD})\n{}: {location}",
+            t(language, "Settings file", "Файл настроек")
+        ),
         &[
-            ("Export settings".to_string(), false),
-            ("Import settings".to_string(), false),
-            ("Reset to defaults".to_string(), false),
-            ("Delete all local data".to_string(), false),
+            (export.to_string(), false),
+            (import.to_string(), false),
+            (reset.to_string(), false),
+            (delete.to_string(), false),
         ],
     );
     match choice.as_deref() {
-        Some("Export settings") => {
-            if let Some(file) = dialogs.file(true, "Export settings to") {
+        Some(choice) if choice == export => {
+            if let Some(file) = dialogs.file(
+                true,
+                t(
+                    language,
+                    "Export settings to",
+                    "Куда экспортировать настройки",
+                ),
+            ) {
                 match std::fs::write(&file, config.to_text()) {
-                    Ok(()) => dialogs.info(&format!("Exported to {file}")),
-                    Err(error) => dialogs.info(&format!("Cannot write {file}: {error}")),
+                    Ok(()) => dialogs.info(&format!(
+                        "{} {file}",
+                        t(language, "Exported to", "Экспортировано в")
+                    )),
+                    Err(error) => dialogs.info(&format!(
+                        "{} {file}: {error}",
+                        t(language, "Cannot write", "Не удалось записать")
+                    )),
                 }
             }
             false
         }
-        Some("Import settings") => {
-            let Some(file) = dialogs.file(false, "Import settings from") else {
+        Some(choice) if choice == import => {
+            let Some(file) = dialogs.file(
+                false,
+                t(
+                    language,
+                    "Import settings from",
+                    "Откуда импортировать настройки",
+                ),
+            ) else {
                 return false;
             };
             let result = std::fs::read_to_string(&file)
@@ -964,27 +1239,46 @@ pub(crate) fn edit_troubleshooting(
             match result {
                 Ok(imported) => {
                     *config = imported;
-                    dialogs.info("Imported. Review the sections or close to keep it.");
+                    dialogs.info(t(
+                        language,
+                        "Imported. Review the sections or close to keep it.",
+                        "Импортировано. Проверь секции или закрой окно, чтобы сохранить.",
+                    ));
                     true
                 }
                 Err(error) => {
-                    dialogs.info(&format!("Invalid settings file: {error}"));
+                    dialogs.info(&format!(
+                        "{}: {error}",
+                        t(language, "Invalid settings file", "Неверный файл настроек")
+                    ));
                     false
                 }
             }
         }
-        Some("Reset to defaults") => {
-            let confirmed = dialogs.confirm("Reset every setting to its default?");
+        Some(choice) if choice == reset => {
+            let confirmed = dialogs.confirm(t(
+                language,
+                "Reset every setting to its default?",
+                "Сбросить все настройки к значениям по умолчанию?",
+            ));
             if confirmed {
                 *config = Config::default();
             }
             confirmed
         }
-        Some("Delete all local data") => {
-            let confirmed = dialogs.confirm("Delete settings, clipboard history, and diary?");
+        Some(choice) if choice == delete => {
+            let confirmed = dialogs.confirm(t(
+                language,
+                "Delete settings, clipboard history, and diary?",
+                "Удалить настройки, историю буфера и дневник?",
+            ));
             if confirmed && remove_user_data(&user_data_paths()) {
                 *config = Config::default();
-                dialogs.info("Deleted. Settings return to defaults.");
+                dialogs.info(t(
+                    language,
+                    "Deleted. Settings return to defaults.",
+                    "Удалено. Настройки вернулись к умолчаниям.",
+                ));
             }
             false
         }

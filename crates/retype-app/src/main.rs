@@ -12,6 +12,7 @@ mod secure_text;
 mod sound;
 mod text_history;
 mod tray;
+mod update;
 
 use std::collections::VecDeque;
 use std::error::Error;
@@ -64,6 +65,7 @@ enum Command {
     InputAccess,
     Layout,
     Layouts,
+    Update,
     Data,
     Settings,
     AutostartEnable,
@@ -155,6 +157,7 @@ fn main() -> ExitCode {
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::Layout => run_layout_command(&cli.positionals),
         Command::Layouts => run_layouts_command(&cli.positionals),
+        Command::Update => run_update_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Data => run_data_command(&cli.positionals),
         Command::Settings => run_settings(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
@@ -232,6 +235,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "input-access" => cli.command = Command::InputAccess,
             "layout" => cli.command = Command::Layout,
             "layouts" => cli.command = Command::Layouts,
+            "update" => cli.command = Command::Update,
             "data" => cli.command = Command::Data,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
@@ -265,6 +269,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::InputAccess
                         | Command::Layout
                         | Command::Layouts
+                        | Command::Update
                         | Command::Data
                 ) =>
             {
@@ -339,6 +344,9 @@ USAGE:
                                   access
     retype layout next|<id>       switch the running daemon's layout
     retype layouts list           list built-in and user layout definitions
+    retype update check|verify <manifest> <file>
+                                  check the signed update manifest or verify a
+                                  downloaded package
     retype data status|delete [--yes]
                                   inspect or delete all local Retype data
     retype --version              print the version
@@ -1331,14 +1339,40 @@ fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> 
     changed
 }
 
-fn edit_updates(dialogs: &mut dyn SettingsDialogs, _config: &mut Config) -> bool {
+fn edit_updates(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
+    let mut changed = false;
+    let items = [("update-check".to_string(), config.update_check)];
+    if let Some(selected_items) = dialogs.checklist("Update checks (off = no network)", &items) {
+        let value = if selected(&selected_items, "update-check") {
+            "true"
+        } else {
+            "false"
+        };
+        changed |= config.set("update-check", value).is_ok();
+    }
+    for (key, label, value) in [
+        (
+            "update-url",
+            "Manifest URL or path",
+            config.update_url.clone(),
+        ),
+        (
+            "update-key",
+            "Ed25519 public key (hex)",
+            config.update_key.clone(),
+        ),
+    ] {
+        if let Some(edited) = dialogs.entry(label, &value) {
+            changed |= config.set(key, edited.trim()).is_ok();
+        }
+    }
     dialogs.info(&format!(
         "Retype {VERSION} (build {BUILD})\n\n\
-         There is no automatic updater. To update, build from source or \
-         install a newer package:\n  packaging/linux/install.sh install\n\
-         or install a newer .deb with your package manager."
+         Updates are checked and installed manually:\n  retype update check\n\
+         retype update verify <manifest> <file>\n\
+         then install the package with your package manager."
     ));
-    false
+    changed
 }
 
 fn edit_troubleshooting(
@@ -2093,6 +2127,137 @@ fn record_selection(
     }
     diary.record(text_history::now_secs(), application, window, &text);
     true
+}
+
+/// Read an update manifest from a local path or an http(s) URL.
+fn fetch_update_text(url: &str) -> Result<String, String> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let output = ProcessCommand::new("curl")
+            .args(["-fsSL", url])
+            .output()
+            .map_err(|error| format!("cannot run curl: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "cannot fetch {url}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        std::fs::read_to_string(url).map_err(|error| format!("{url}: {error}"))
+    }
+}
+
+/// The configured 32-byte update public key.
+fn update_key(config: &Config) -> Result<Vec<u8>, String> {
+    let key = update::decode_hex(&config.update_key)?;
+    if key.len() != 32 {
+        return Err("`update-key` must be a 32-byte hex Ed25519 public key".into());
+    }
+    Ok(key)
+}
+
+/// `retype update check|verify`
+fn run_update_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let config = Config::load(path).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("check") | None => {
+            if !config.update_check {
+                println!("update checks are disabled (set `update-check = true`)");
+                return ExitCode::SUCCESS;
+            }
+            if config.update_url.trim().is_empty() {
+                eprintln!("retype: `update-url` is empty");
+                return ExitCode::FAILURE;
+            }
+            let text = match fetch_update_text(config.update_url.trim()) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let manifest = match update::Manifest::parse(&text) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    eprintln!("retype: invalid update manifest: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let key = match update_key(&config) {
+                Ok(key) => key,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Err(error) = manifest.verify(&key) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            if !update::is_newer(&manifest.version, VERSION) {
+                println!("up to date ({VERSION})");
+                return ExitCode::SUCCESS;
+            }
+            println!(
+                "update available: {VERSION} -> {} ({})",
+                manifest.version, manifest.url
+            );
+            println!("after downloading, verify it with `retype update verify <manifest> <file>`");
+            ExitCode::SUCCESS
+        }
+        Some("verify") => {
+            let (Some(manifest_path), Some(file)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `update verify` needs a manifest path and a downloaded file");
+                return ExitCode::FAILURE;
+            };
+            let text = match std::fs::read_to_string(manifest_path) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {manifest_path}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let manifest = match update::Manifest::parse(&text) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    eprintln!("retype: invalid update manifest: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let key = match update_key(&config) {
+                Ok(key) => key,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Err(error) = manifest.verify(&key) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            let digest = match update::file_sha256(std::path::Path::new(file)) {
+                Ok(digest) => digest,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if digest != manifest.sha256 {
+                eprintln!("retype: checksum mismatch: the file is not the signed package");
+                return ExitCode::FAILURE;
+            }
+            println!(
+                "verified: {file} matches {} {}",
+                manifest.version, manifest.sha256
+            );
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("retype: unknown update action `{other}`");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// List the built-in and user layout definitions.
@@ -4450,7 +4615,7 @@ mod tests {
         assert!(dialogs
             .prompts
             .iter()
-            .any(|prompt| prompt.contains("no automatic updater")));
+            .any(|prompt| prompt.contains("installed manually")));
     }
 
     #[test]

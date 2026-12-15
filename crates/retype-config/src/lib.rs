@@ -147,6 +147,12 @@ pub struct Config {
     pub shift_switch: bool,
     /// Suppress hotkey actions while automatic switching is off.
     pub ignore_hotkeys_paused: bool,
+    /// Check for updates (off: no network activity).
+    pub update_check: bool,
+    /// Where the signed update manifest lives.
+    pub update_url: String,
+    /// Hex Ed25519 public key that must sign the manifest.
+    pub update_key: String,
     /// Show the tray and floating layout indicators.
     pub indicator: bool,
     /// Keep the floating indicator at full brightness while auto-switch is off.
@@ -218,6 +224,9 @@ impl Default for Config {
             unreachable_paste: false,
             shift_switch: true,
             ignore_hotkeys_paused: false,
+            update_check: false,
+            update_url: String::new(),
+            update_key: String::new(),
             indicator: true,
             indicator_bright: false,
             indicator_flags: false,
@@ -350,6 +359,9 @@ impl Config {
             "unreachable-paste" => self.unreachable_paste = parse_bool(line, value)?,
             "shift-switch" => self.shift_switch = parse_bool(line, value)?,
             "ignore-hotkeys-paused" => self.ignore_hotkeys_paused = parse_bool(line, value)?,
+            "update-check" => self.update_check = parse_bool(line, value)?,
+            "update-url" => self.update_url = value.trim().to_string(),
+            "update-key" => self.update_key = value.trim().to_string(),
             key if key.starts_with("sound-") => {
                 self.sounds.set(&key["sound-".len()..], value)?;
             }
@@ -481,6 +493,9 @@ impl Config {
             "unreachable-paste" => Some(self.unreachable_paste.to_string()),
             "shift-switch" => Some(self.shift_switch.to_string()),
             "ignore-hotkeys-paused" => Some(self.ignore_hotkeys_paused.to_string()),
+            "update-check" => Some(self.update_check.to_string()),
+            "update-url" => Some(self.update_url.clone()),
+            "update-key" => Some(self.update_key.clone()),
             key if key.starts_with("sound-") => Some(self.sounds.get(&key["sound-".len()..])),
             "indicator" => Some(self.indicator.to_string()),
             "indicator-bright" => Some(self.indicator_bright.to_string()),
@@ -540,6 +555,9 @@ impl Config {
             "ignore-hotkeys-paused = {}\n",
             self.ignore_hotkeys_paused
         ));
+        out.push_str(&format!("update-check = {}\n", self.update_check));
+        out.push_str(&format!("update-url = {}\n", self.update_url));
+        out.push_str(&format!("update-key = {}\n", self.update_key));
         for (event, value) in self.sounds.entries() {
             out.push_str(&format!("sound-{event} = {value}\n"));
         }

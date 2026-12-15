@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 74 · 🟡 2 · 🟠 32 · ❌ 12.
+Total: 120 requirements — ✅ 75 · 🟡 2 · 🟠 31 · ❌ 12.
 
 ## app-integration
 
@@ -58,7 +58,7 @@ Total: 120 requirements — ✅ 74 · 🟡 2 · 🟠 32 · ❌ 12.
 | Duplicated capital correction | ✅ |  |
 | Accidental Caps Lock correction | ✅ | Conservative signatures only; all-caps words are left alone |
 | Abbreviation correction | ✅ | All-caps 2-4 letter tokens are switched when the target layout knows the result and the active one does not; `autocorrect` and rules still gate it |
-| Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. Autocorrect is opt-in (`autocorrect = true`). |
+| Precedence with automatic layout switching | ✅ | Rules, then snippets, then typo corrections, then layout switching |
 | Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
 | Snippet management | ✅ | CLI and the settings window (Snippets section) |
 

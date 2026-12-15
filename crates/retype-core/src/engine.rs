@@ -315,10 +315,37 @@ impl Engine {
         let Some(active) = self.pair.layout(&active_id) else {
             return EngineAction::None;
         };
-        let Some(target) = self.pair.other(&active_id) else {
+        let Some(active_lang) = self.detector.lang_index(&active.language) else {
             return EngineAction::None;
         };
-        let Some(active_lang) = self.detector.lang_index(&active.language) else {
+        // Typo corrections come before layout switching, after rules and
+        // snippets.
+        if is_final && self.autocorrect {
+            if let Some(fixed) = crate::caps::fix_capitalization(&token.core) {
+                let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
+                return self.commit(
+                    self.active_layout.clone(),
+                    format!("{}{suffix}", token.raw),
+                    format!("{fixed_raw}{suffix}"),
+                    false,
+                );
+            }
+            if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
+                if corrected != token.core {
+                    let corrected_raw =
+                        self.raw_with_surroundings(&token.raw, &token.core, &corrected, &active_id);
+                    let layout = self.active_layout.clone();
+                    return self.commit(
+                        layout,
+                        format!("{}{suffix}", token.raw),
+                        format!("{corrected_raw}{suffix}"),
+                        false,
+                    );
+                }
+            }
+        }
+
+        let Some(target) = self.pair.other(&active_id) else {
             return EngineAction::None;
         };
         let Some(target_lang) = self.detector.lang_index(&target.language) else {
@@ -386,31 +413,6 @@ impl Engine {
                 format!("{converted_raw}{suffix}"),
                 false,
             );
-        }
-
-        if is_final && self.autocorrect {
-            if let Some(fixed) = crate::caps::fix_capitalization(&token.core) {
-                let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
-                return self.commit(
-                    self.active_layout.clone(),
-                    format!("{}{suffix}", token.raw),
-                    format!("{fixed_raw}{suffix}"),
-                    false,
-                );
-            }
-            if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
-                if corrected != token.core {
-                    let corrected_raw =
-                        self.raw_with_surroundings(&token.raw, &token.core, &corrected, &active_id);
-                    let target = self.active_layout.clone();
-                    return self.commit(
-                        target,
-                        format!("{}{suffix}", token.raw),
-                        format!("{corrected_raw}{suffix}"),
-                        false,
-                    );
-                }
-            }
         }
 
         EngineAction::None

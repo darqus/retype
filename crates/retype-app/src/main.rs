@@ -500,67 +500,60 @@ fn run_settings(path: Option<&std::path::Path>) -> ExitCode {
     run_settings_window(path)
 }
 
-/// Keywords that make a section findable in the settings search.
-const SETTINGS_KEYWORDS: &[(&str, &[&str])] = &[
-    (
-        "General",
-        &[
-            "auto",
-            "switch",
-            "sound",
-            "autocorrect",
-            "language",
-            "shift",
-        ],
-    ),
-    (
-        "Layouts and input",
-        &[
-            "layout",
-            "dictionary",
-            "injection",
-            "paste",
-            "shortcut",
-            "keymap",
-        ],
-    ),
-    ("Rules", &["rule", "exception", "deny"]),
-    (
-        "Exclusions",
-        &["exclude", "application", "window", "folder"],
-    ),
-    ("Hotkeys", &["hotkey", "chord", "key", "binding"]),
-    ("Snippets", &["snippet", "expansion", "trigger"]),
-    ("Suggestions", &["suggestion", "learning", "undo"]),
-    (
-        "Clipboard and diary",
-        &["clipboard", "history", "diary", "encryption"],
-    ),
-    (
-        "Sounds and indicator",
-        &["sound", "indicator", "beep", "flag", "tray"],
-    ),
-    ("Updates", &["update", "version", "upgrade"]),
-    (
-        "Troubleshooting",
-        &["export", "import", "reset", "delete", "data", "diagnose"],
-    ),
-];
+/// Section that edits a configuration key.
+fn section_for_key(key: &str) -> &'static str {
+    match key {
+        k if k.starts_with("layout")
+            || k.starts_with("dictionary")
+            || k == "injection"
+            || k == "paste-shortcut" =>
+        {
+            "Layouts and input"
+        }
+        k if k.starts_with("rule") || k == "no-switch" => "Rules",
+        k if k.starts_with("exclude") || k == "hard-exclusions" => "Exclusions",
+        k if k.starts_with("hotkey") => "Hotkeys",
+        k if k.starts_with("snippet") => "Snippets",
+        k if k.starts_with("clipboard") || k.starts_with("diary") => "Clipboard and diary",
+        k if k.starts_with("sound") || k.starts_with("indicator") => "Sounds and indicator",
+        k if k.starts_with("update") => "Updates",
+        k if k.starts_with("learn") || k == "suggestions" => "Suggestions",
+        _ => "General",
+    }
+}
 
-/// Sections matching a search query, in menu order.
-fn matching_sections(query: &str) -> Vec<&'static str> {
+/// Settings whose key contains the query, as `(section, key)`.
+fn matching_settings(query: &str) -> Vec<(String, String)> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
-        return SETTINGS_SECTIONS
-            .iter()
-            .copied()
-            .filter(|section| *section != "Close")
-            .collect();
+        return Vec::new();
     }
-    SETTINGS_KEYWORDS
-        .iter()
-        .filter(|(_, words)| words.iter().any(|word| word.contains(&query)))
-        .map(|(section, _)| *section)
+    let mut keys: Vec<String> = Config::default()
+        .to_text()
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(key, _)| key.trim().to_string()))
+        .collect();
+    keys.extend(
+        [
+            "rule",
+            "no-switch",
+            "exclude-exe",
+            "exclude-title",
+            "exclude-folder",
+            "snippet",
+        ]
+        .map(str::to_string),
+    );
+    keys.extend(
+        retype_config::SoundSettings::EVENTS
+            .iter()
+            .map(|event| format!("sound-{event}")),
+    );
+    keys.sort();
+    keys.dedup();
+    keys.into_iter()
+        .filter(|key| key.contains(&query))
+        .map(|key| (section_for_key(&key).to_string(), key))
         .collect()
 }
 
@@ -604,19 +597,22 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             let Some(query) = dialogs.entry("Search settings", "") else {
                 continue;
             };
-            let matches = matching_sections(&query);
+            let matches = matching_settings(&query);
             if matches.is_empty() {
                 dialogs.info(&format!("No settings match {query:?}"));
                 continue;
             }
             let items: Vec<(String, bool)> = matches
                 .iter()
-                .map(|label| ((*label).to_string(), false))
+                .map(|(section, key)| (format!("{section}: {key}"), false))
                 .collect();
             let Some(picked) = dialogs.radio(&format!("Matches for {query:?}"), &items) else {
                 continue;
             };
             picked
+                .split_once(": ")
+                .map(|(section, _)| section.to_string())
+                .unwrap_or(picked)
         } else {
             choice
         };
@@ -4719,13 +4715,17 @@ mod tests {
     }
 
     #[test]
-    fn settings_search_filters_sections() {
-        assert!(matching_sections("clipboard").contains(&"Clipboard and diary"));
-        assert!(matching_sections("hotkey").contains(&"Hotkeys"));
-        assert!(matching_sections("  SOUND ").contains(&"Sounds and indicator"));
-        assert_eq!(matching_sections("mystery"), Vec::<&str>::new());
-        assert!(matching_sections("").contains(&"General"));
-        assert!(!matching_sections("").contains(&"Close"));
+    fn settings_search_finds_keys_and_their_sections() {
+        let find = |query: &str| matching_settings(query);
+        assert!(find("clipboard-capacity")
+            .iter()
+            .any(|(section, key)| section == "Clipboard and diary" && key == "clipboard-capacity"));
+        assert!(find("hotkey-toggle")
+            .iter()
+            .all(|(section, key)| section == "Hotkeys" && key.starts_with("hotkey-")));
+        assert!(find("sound").iter().any(|(_, key)| key == "sound-switch"));
+        assert!(find("mystery").is_empty());
+        assert!(find("").is_empty());
     }
 
     #[test]

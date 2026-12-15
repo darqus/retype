@@ -66,6 +66,7 @@ enum Command {
     Layout,
     Layouts,
     Update,
+    Reload,
     Data,
     Settings,
     AutostartEnable,
@@ -158,6 +159,14 @@ fn main() -> ExitCode {
         Command::Layout => run_layout_command(&cli.positionals),
         Command::Layouts => run_layouts_command(&cli.positionals),
         Command::Update => run_update_command(&cli.positionals, cli.config_path.as_deref()),
+        Command::Reload => {
+            if retype_startup::instance::send_command("reload") {
+                ExitCode::SUCCESS
+            } else {
+                eprintln!("retype: no running instance to reload");
+                ExitCode::FAILURE
+            }
+        }
         Command::Data => run_data_command(&cli.positionals),
         Command::Settings => run_settings(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
@@ -236,6 +245,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "layout" => cli.command = Command::Layout,
             "layouts" => cli.command = Command::Layouts,
             "update" => cli.command = Command::Update,
+            "reload" => cli.command = Command::Reload,
             "data" => cli.command = Command::Data,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
@@ -343,6 +353,7 @@ USAGE:
                                   inspect, request, or revoke Wayland input
                                   access
     retype layout next|<id>       switch the running daemon's layout
+    retype reload                 re-read the configuration in the running daemon
     retype layouts list           list built-in and user layout definitions
     retype update check|verify <manifest> <file>
                                   check the signed update manifest or verify a
@@ -661,7 +672,11 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
         match config.save(path) {
             Ok(saved) => {
                 println!("saved: {}", saved.display());
-                if dialogs.confirm("Restart Retype to apply them now?") {
+                if retype_startup::instance::send_command("reload") {
+                    if dialogs.confirm("Applied to the running Retype. Restart it for the rest?") {
+                        retype_startup::instance::send_command("restart");
+                    }
+                } else if dialogs.confirm("Restart Retype to apply it now?") {
                     retype_startup::instance::send_command("restart");
                 }
             }
@@ -2011,6 +2026,8 @@ enum IpcCommand {
     Quit,
     /// Quit and start a fresh daemon with the same arguments.
     Restart,
+    /// Re-read the configuration and apply the hot-reloadable settings.
+    Reload,
     /// Open the settings window as a child of the running daemon.
     Settings,
 }
@@ -2414,6 +2431,7 @@ fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
     match line {
         "quit" => return Some(IpcCommand::Quit),
         "restart" => return Some(IpcCommand::Restart),
+        "reload" => return Some(IpcCommand::Reload),
         "settings" => return Some(IpcCommand::Settings),
         _ => {}
     }
@@ -2471,6 +2489,24 @@ fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
 }
 
 /// Apply the settings that shape the shared agent.
+/// Apply a freshly loaded configuration to the running agent.
+///
+/// Backend-owned settings (exclusions, dictionaries, hotkeys, indicator
+/// placement) still need a restart.
+fn apply_reloaded_config(
+    agent: &mut Agent,
+    config: &Config,
+    auto_switch: &AtomicBool,
+    autocorrect: &AtomicBool,
+    sound: &AtomicBool,
+) {
+    configure_agent(agent, config);
+    auto_switch.store(config.auto_switch, Ordering::Relaxed);
+    autocorrect.store(config.autocorrect, Ordering::Relaxed);
+    sound.store(config.sound, Ordering::Relaxed);
+    configure_sounds(config);
+}
+
 /// Push the configured per-event sound choices into the sound module.
 fn configure_sounds(config: &Config) {
     sound::set_enabled(config.sound);
@@ -2760,6 +2796,23 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         return Ok(());
                     }
                     IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::Reload => {
+                        config = load_runtime_config(config_path);
+                        apply_reloaded_config(
+                            &mut agent,
+                            &config,
+                            &auto_switch_state,
+                            &autocorrect_state,
+                            &sound_state,
+                        );
+                        if debug_enabled() {
+                            eprintln!(
+                                "retype: settings reloaded (auto-switch {}, autocorrect {}, sound {})",
+                                config.auto_switch, config.autocorrect, config.sound
+                            );
+                        }
+                        tray::refresh();
+                    }
                 }
             }
         }
@@ -3475,7 +3528,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     };
     let commands = instance.command_listener().map(start_ipc_commands);
     install_shutdown_handlers();
-    let config = load_runtime_config(config_path);
+    let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
@@ -3613,6 +3666,23 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                         return Ok(());
                     }
                     IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::Reload => {
+                        config = load_runtime_config(config_path);
+                        apply_reloaded_config(
+                            &mut agent,
+                            &config,
+                            &auto_switch_state,
+                            &autocorrect_state,
+                            &sound_state,
+                        );
+                        if debug_enabled() {
+                            eprintln!(
+                                "retype: settings reloaded (auto-switch {}, autocorrect {}, sound {})",
+                                config.auto_switch, config.autocorrect, config.sound
+                            );
+                        }
+                        tray::refresh();
+                    }
                 }
             }
         }
@@ -4815,6 +4885,7 @@ mod tests {
         assert_eq!(parse_ipc_command("quit"), Some(IpcCommand::Quit));
         assert_eq!(parse_ipc_command("restart\n"), Some(IpcCommand::Restart));
         assert_eq!(parse_ipc_command("settings"), Some(IpcCommand::Settings));
+        assert_eq!(parse_ipc_command("reload"), Some(IpcCommand::Reload));
         assert_eq!(parse_ipc_command("quit now"), None);
     }
 

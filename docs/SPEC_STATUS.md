@@ -155,7 +155,7 @@ Total: 120 requirements — ✅ 89 · 🟡 2 · 🟠 29 · ❌ 0.
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |
 | Corrupt configuration recovery | ✅ | Unparsable file moved to `config.conf.corrupt-<timestamp>` and reported |
-| Apply and save semantics | 🟠 | Edits stay in memory until the window closes; closing the dialog discards them, saving offers a restart through the instance socket. Tray toggles apply immediately. The indicator still needs the restart. |
+| Apply and save semantics | 🟠 | Edits stay in memory until the window closes, closing discards them, and saving reloads the running daemon (`retype reload`) with an optional restart. The floating indicator still needs the restart. |
 | Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |

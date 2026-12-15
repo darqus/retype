@@ -156,7 +156,7 @@ fn main() -> ExitCode {
         Command::Layout => run_layout_command(&cli.positionals),
         Command::Layouts => run_layouts_command(&cli.positionals),
         Command::Data => run_data_command(&cli.positionals),
-        Command::Settings => run_settings_window(cli.config_path.as_deref()),
+        Command::Settings => run_settings(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -480,6 +480,16 @@ const SETTINGS_SECTIONS: &[&str] = &[
     "Troubleshooting",
     "Close",
 ];
+
+/// Open the settings window, handing it to a running daemon when there is one.
+fn run_settings(path: Option<&std::path::Path>) -> ExitCode {
+    if std::env::var_os("RETYPE_SETTINGS_DIRECT").is_none()
+        && retype_startup::instance::send_command("settings")
+    {
+        return ExitCode::SUCCESS;
+    }
+    run_settings_window(path)
+}
 
 fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
     if ProcessCommand::new("zenity")
@@ -1846,6 +1856,8 @@ enum IpcCommand {
     Quit,
     /// Quit and start a fresh daemon with the same arguments.
     Restart,
+    /// Open the settings window as a child of the running daemon.
+    Settings,
 }
 
 /// How long the daemon waits for a key before checking commands again.
@@ -2002,6 +2014,20 @@ fn run_layout_command(args: &[String]) -> ExitCode {
 }
 
 /// Start a fresh daemon with the same arguments once the old one exits.
+/// Open the settings window in a child process, so the daemon keeps running.
+fn open_settings_window() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = ProcessCommand::new(exe)
+        .arg("--settings")
+        .env("RETYPE_SETTINGS_DIRECT", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
 fn restart_self() {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -2040,6 +2066,7 @@ fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
     match line {
         "quit" => return Some(IpcCommand::Quit),
         "restart" => return Some(IpcCommand::Restart),
+        "settings" => return Some(IpcCommand::Settings),
         _ => {}
     }
     let id = line.strip_prefix("switch-layout ")?.trim();
@@ -2361,6 +2388,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         restart_self();
                         return Ok(());
                     }
+                    IpcCommand::Settings => open_settings_window(),
                 }
             }
         }
@@ -3179,6 +3207,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                         restart_self();
                         return Ok(());
                     }
+                    IpcCommand::Settings => open_settings_window(),
                 }
             }
         }
@@ -4279,6 +4308,7 @@ mod tests {
         assert_eq!(parse_ipc_command("switch-layout "), None);
         assert_eq!(parse_ipc_command("quit"), Some(IpcCommand::Quit));
         assert_eq!(parse_ipc_command("restart\n"), Some(IpcCommand::Restart));
+        assert_eq!(parse_ipc_command("settings"), Some(IpcCommand::Settings));
         assert_eq!(parse_ipc_command("quit now"), None);
     }
 

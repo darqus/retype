@@ -231,7 +231,12 @@ impl ksni::Tray for RetypeTray {
             StandardItem {
                 label: i18n::tr(self.language, Msg::Settings).into(),
                 icon_name: "preferences-system".into(),
-                activate: Box::new(|_| spawn_self(&["--settings"])),
+                activate: Box::new(|_| {
+                    // The daemon opens the window, so the tray is not blocked.
+                    if !retype_startup::instance::send_command("settings") {
+                        spawn_self(&["--settings"]);
+                    }
+                }),
                 ..Default::default()
             }
             .into(),

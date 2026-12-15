@@ -123,7 +123,7 @@ Total: 120 requirements — ✅ 98 · 🟡 6 · 🟠 16 · ❌ 0.
 | Windows backend behavior | 🟡 |  |
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
-| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend, runtime-exercised in a GNOME/XWayland session. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Layout-switch is the default; paste remains available. |
+| Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend, runtime-exercised in a GNOME/XWayland session. The exact per-window layout comes from the GNOME Shell extension now shipped in `packaging/gnome-shell/` (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Layout-switch is the default; paste remains available. The GlobalShortcuts portal path is not implemented |
 | Single instance | ✅ | One agent per session; a second `retype --settings` opens the window in the running daemon over its socket; stale sockets are reclaimed |
 | Command-line interface | ✅ |  |
 | Clean shutdown | ✅ | SIGINT/SIGTERM end the loop so Drop releases the grab, held keys, and the instance socket (verified on Xvfb) |

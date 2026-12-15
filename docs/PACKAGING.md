@@ -39,6 +39,11 @@ systemctl --user daemon-reload
 systemctl --user enable --now retype.service
 ```
 
+On a Wayland session where Retype needs the exact per-window layout,
+`packaging/gnome-shell/retype-layout@retype` is a GNOME Shell extension that
+writes the active group to `$XDG_RUNTIME_DIR/retype-layout`; see its README.
+Without it Retype falls back to GNOME's global `mru-sources`.
+
 For Wayland input access, ship
 `packaging/linux/70-retype-input.rules` or the helper script
 `packaging/linux/retype-input-access.sh`. The user must run it explicitly;

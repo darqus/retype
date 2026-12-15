@@ -492,6 +492,70 @@ fn run_settings(path: Option<&std::path::Path>) -> ExitCode {
     run_settings_window(path)
 }
 
+/// Keywords that make a section findable in the settings search.
+const SETTINGS_KEYWORDS: &[(&str, &[&str])] = &[
+    (
+        "General",
+        &[
+            "auto",
+            "switch",
+            "sound",
+            "autocorrect",
+            "language",
+            "shift",
+        ],
+    ),
+    (
+        "Layouts and input",
+        &[
+            "layout",
+            "dictionary",
+            "injection",
+            "paste",
+            "shortcut",
+            "keymap",
+        ],
+    ),
+    ("Rules", &["rule", "exception", "deny"]),
+    (
+        "Exclusions",
+        &["exclude", "application", "window", "folder"],
+    ),
+    ("Hotkeys", &["hotkey", "chord", "key", "binding"]),
+    ("Snippets", &["snippet", "expansion", "trigger"]),
+    ("Suggestions", &["suggestion", "learning", "undo"]),
+    (
+        "Clipboard and diary",
+        &["clipboard", "history", "diary", "encryption"],
+    ),
+    (
+        "Sounds and indicator",
+        &["sound", "indicator", "beep", "flag", "tray"],
+    ),
+    ("Updates", &["update", "version", "upgrade"]),
+    (
+        "Troubleshooting",
+        &["export", "import", "reset", "delete", "data", "diagnose"],
+    ),
+];
+
+/// Sections matching a search query, in menu order.
+fn matching_sections(query: &str) -> Vec<&'static str> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return SETTINGS_SECTIONS
+            .iter()
+            .copied()
+            .filter(|section| *section != "Close")
+            .collect();
+    }
+    SETTINGS_KEYWORDS
+        .iter()
+        .filter(|(_, words)| words.iter().any(|word| word.contains(&query)))
+        .map(|(section, _)| *section)
+        .collect()
+}
+
 fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
     if ProcessCommand::new("zenity")
         .arg("--version")
@@ -514,16 +578,39 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
     let original = config.clone();
     let mut dialogs = Zenity;
     loop {
-        let sections: Vec<(String, bool)> = SETTINGS_SECTIONS
+        let mut menu: Vec<&str> = SETTINGS_SECTIONS.to_vec();
+        let close = menu.iter().position(|label| *label == "Close").unwrap_or(0);
+        menu.insert(close, "Search");
+        let sections: Vec<(String, bool)> = menu
             .iter()
             .map(|section| ((*section).to_string(), *section == "General"))
             .collect();
-        let Some(section) = dialogs.radio(
+        let Some(choice) = dialogs.radio(
             "Retype settings\nChanges are applied when you close the window.",
             &sections,
         ) else {
             // Closing the dialog cancels everything.
             return ExitCode::SUCCESS;
+        };
+        let section = if choice == "Search" {
+            let Some(query) = dialogs.entry("Search settings", "") else {
+                continue;
+            };
+            let matches = matching_sections(&query);
+            if matches.is_empty() {
+                dialogs.info(&format!("No settings match {query:?}"));
+                continue;
+            }
+            let items: Vec<(String, bool)> = matches
+                .iter()
+                .map(|label| ((*label).to_string(), false))
+                .collect();
+            let Some(picked) = dialogs.radio(&format!("Matches for {query:?}"), &items) else {
+                continue;
+            };
+            picked
+        } else {
+            choice
         };
         match section.as_str() {
             "General" => {
@@ -4343,6 +4430,16 @@ mod tests {
         assert!(!present.exists());
         assert!(!missing.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_search_filters_sections() {
+        assert!(matching_sections("clipboard").contains(&"Clipboard and diary"));
+        assert!(matching_sections("hotkey").contains(&"Hotkeys"));
+        assert!(matching_sections("  SOUND ").contains(&"Sounds and indicator"));
+        assert_eq!(matching_sections("mystery"), Vec::<&str>::new());
+        assert!(matching_sections("").contains(&"General"));
+        assert!(!matching_sections("").contains(&"Close"));
     }
 
     #[test]

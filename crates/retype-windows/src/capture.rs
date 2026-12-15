@@ -5,7 +5,7 @@
 //! ignored using the `LLKHF_INJECTED` flag.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
@@ -34,6 +34,10 @@ pub const HOTKEY_MOD_SHIFT: u32 = 0x0004;
 pub const HOTKEY_MOD_WIN: u32 = 0x0008;
 
 pub(crate) static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
+/// Set when the owner asked the hook thread to stop.
+static STOP: AtomicBool = AtomicBool::new(false);
+/// How often a dying hook is reinstalled before giving up.
+const HOOK_RETRY_LIMIT: usize = 3;
 static MODIFIERS: AtomicU8 = AtomicU8::new(0);
 const SHIFT: u8 = 1;
 const CTRL: u8 = 2;
@@ -67,43 +71,77 @@ impl WindowsKeyCapture {
         let join = thread::Builder::new()
             .name("retype-win-hook".into())
             .spawn(move || unsafe {
-                let hook =
-                    SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), std::ptr::null_mut(), 0);
-                let thread_id = GetCurrentThreadId();
-                if hook.is_null() {
-                    let _ = ready_tx.send(None);
-                    return;
-                }
-
-                let mut hotkey_names = HashMap::new();
-                for (index, (name, modifiers, key)) in hotkeys.iter().enumerate() {
-                    let id = index as i32 + 1;
-                    if RegisterHotKey(std::ptr::null_mut(), id, *modifiers, *key) != 0 {
-                        hotkey_names.insert(id, name.clone());
-                    }
-                }
-
-                let _ = ready_tx.send(Some(thread_id));
-
-                let mut message: MSG = std::mem::zeroed();
-                while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
-                    if message.message != WM_HOTKEY {
-                        continue;
-                    }
-                    let Some(name) = hotkey_names.get(&(message.wParam as i32)) else {
-                        continue;
-                    };
-                    if let Ok(sender) = SENDER.lock() {
-                        if let Some(sender) = sender.as_ref() {
-                            let _ = sender.send(InputEvent::Hotkey(name.clone()));
+                // Supervise the hook: a message pump that ends on its own is
+                // reinstalled, up to a bounded number of times.
+                let mut restarts = 0usize;
+                let mut ready = false;
+                loop {
+                    let hook = SetWindowsHookExW(
+                        WH_KEYBOARD_LL,
+                        Some(keyboard_proc),
+                        std::ptr::null_mut(),
+                        0,
+                    );
+                    let thread_id = GetCurrentThreadId();
+                    if hook.is_null() {
+                        if !ready {
+                            let _ = ready_tx.send(None);
+                            return;
                         }
-                    }
-                }
+                        eprintln!("retype: cannot reinstall the Windows keyboard hook");
+                    } else {
+                        let mut hotkey_names = HashMap::new();
+                        for (index, (name, modifiers, key)) in hotkeys.iter().enumerate() {
+                            let id = index as i32 + 1;
+                            if RegisterHotKey(std::ptr::null_mut(), id, *modifiers, *key) != 0 {
+                                hotkey_names.insert(id, name.clone());
+                            }
+                        }
+                        if !ready {
+                            let _ = ready_tx.send(Some(thread_id));
+                            ready = true;
+                        }
 
-                for id in hotkey_names.keys() {
-                    UnregisterHotKey(std::ptr::null_mut(), *id);
+                        let mut message: MSG = std::mem::zeroed();
+                        while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                            if message.message != WM_HOTKEY {
+                                continue;
+                            }
+                            let Some(name) = hotkey_names.get(&(message.wParam as i32)) else {
+                                continue;
+                            };
+                            if let Ok(sender) = SENDER.lock() {
+                                if let Some(sender) = sender.as_ref() {
+                                    let _ = sender.send(InputEvent::Hotkey(name.clone()));
+                                }
+                            }
+                        }
+
+                        for id in hotkey_names.keys() {
+                            UnregisterHotKey(std::ptr::null_mut(), *id);
+                        }
+                        UnhookWindowsHookEx(hook);
+                    }
+                    if STOP.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    restarts += 1;
+                    if restarts > HOOK_RETRY_LIMIT {
+                        eprintln!(
+                            "retype: the keyboard hook keeps failing; automatic \
+                             features are off and the tray stays available"
+                        );
+                        // The daemon handles this as an action id.
+                        if let Ok(sender) = SENDER.lock() {
+                            if let Some(sender) = sender.as_ref() {
+                                let _ = sender
+                                    .send(InputEvent::Hotkey("input-unavailable".to_string()));
+                            }
+                        }
+                        break;
+                    }
+                    thread::sleep(std::time::Duration::from_millis(500 * restarts as u64));
                 }
-                UnhookWindowsHookEx(hook);
             })
             .map_err(|error| PlatformError::new(error.to_string()))?;
 
@@ -133,6 +171,7 @@ impl WindowsKeyCapture {
 
     /// Remove the hook and join the message-pump thread.
     pub fn stop(&mut self) {
+        STOP.store(true, Ordering::Relaxed);
         unsafe {
             PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
         }

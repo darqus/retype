@@ -358,6 +358,8 @@ impl Engine {
                 );
             }
             if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
+                // The dictionary is lower-case; keep how the user typed it.
+                let corrected = crate::snippets::apply_case(&token.core, &corrected);
                 if corrected != token.core {
                     let corrected_raw =
                         self.raw_with_surroundings(&token.raw, &token.core, &corrected, &active_id);
@@ -930,6 +932,16 @@ mod tests {
     fn refuses_password_like_token() {
         let mut engine = Engine::default_ru_en();
         assert_eq!(type_text(&mut engine, "Passw0rd "), EngineAction::None);
+    }
+
+    #[test]
+    fn typo_correction_keeps_the_case() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        match type_text(&mut engine, "Привт ") {
+            EngineAction::Switch { converted, .. } => assert_eq!(converted, "Привет "),
+            other => panic!("expected a correction, got {other:?}"),
+        }
     }
 
     #[test]

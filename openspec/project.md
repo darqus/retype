@@ -27,8 +27,9 @@ The current implementation covers the MVP core and the Linux/X11 agent, plus
 compile-checked Windows and macOS backends. It is **not** a full Punto
 Switcher equivalent. Implemented text tools include manual conversion,
 transliteration, case inversion, number-to-words, snippets, and Caps Lock
-repair. Clipboard history and the diary are opt-in partial implementations;
-several UI features remain incomplete.
+repair. Clipboard history and the diary are opt-in implementations with CLI
+viewers, tray entries, and hotkeys. The settings window covers every feature
+area; runtime verification on Windows and macOS is still pending.
 
 Implementation status is defined by the following states:
 

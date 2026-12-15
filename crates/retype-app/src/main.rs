@@ -2028,6 +2028,8 @@ enum IpcCommand {
     Restart,
     /// Re-read the configuration and apply the hot-reloadable settings.
     Reload,
+    /// Check for a newer version in the background.
+    UpdateCheck,
     /// Open the settings window as a child of the running daemon.
     Settings,
 }
@@ -2253,53 +2255,78 @@ fn update_key(config: &Config) -> Result<Vec<u8>, String> {
     Ok(key)
 }
 
+/// What an update check found.
+enum UpdateStatus {
+    /// Update checks are disabled in the configuration.
+    Disabled,
+    UpToDate,
+    /// A newer signed version is available.
+    Available {
+        version: String,
+        url: String,
+    },
+}
+
+/// Check the signed update manifest for a newer version.
+fn check_for_update(config: &Config) -> Result<UpdateStatus, String> {
+    if !config.update_check {
+        return Ok(UpdateStatus::Disabled);
+    }
+    if config.update_url.trim().is_empty() {
+        return Err("`update-url` is empty".into());
+    }
+    let text = fetch_update_text(config.update_url.trim())?;
+    let manifest = update::Manifest::parse(&text)
+        .map_err(|error| format!("invalid update manifest: {error}"))?;
+    manifest.verify(&update_key(config)?)?;
+    if update::is_newer(&manifest.version, VERSION) {
+        Ok(UpdateStatus::Available {
+            version: manifest.version,
+            url: manifest.url,
+        })
+    } else {
+        Ok(UpdateStatus::UpToDate)
+    }
+}
+
+/// Check for an update in the background and notify the user.
+fn spawn_update_check(config: &Config) {
+    if !config.update_check {
+        return;
+    }
+    let config = config.clone();
+    let _ = std::thread::Builder::new()
+        .name("retype-update".into())
+        .spawn(move || match check_for_update(&config) {
+            Ok(UpdateStatus::Available { version, url }) => {
+                notify_user(&format!("Retype {version} is available: {url}"));
+            }
+            Ok(UpdateStatus::Disabled | UpdateStatus::UpToDate) => {}
+            Err(error) => eprintln!("retype: update check failed: {error}"),
+        });
+}
+
 /// `retype update check|verify`
 fn run_update_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
     let config = Config::load(path).unwrap_or_default();
     match args.first().map(String::as_str) {
         Some("check") | None => {
-            if !config.update_check {
-                println!("update checks are disabled (set `update-check = true`)");
-                return ExitCode::SUCCESS;
-            }
-            if config.update_url.trim().is_empty() {
-                eprintln!("retype: `update-url` is empty");
-                return ExitCode::FAILURE;
-            }
-            let text = match fetch_update_text(config.update_url.trim()) {
-                Ok(text) => text,
+            match check_for_update(&config) {
+                Ok(UpdateStatus::Disabled) => {
+                    println!("update checks are disabled (set `update-check = true`)")
+                }
+                Ok(UpdateStatus::UpToDate) => println!("up to date ({VERSION})"),
+                Ok(UpdateStatus::Available { version, url }) => {
+                    println!("update available: {VERSION} -> {version} ({url})");
+                    println!(
+                        "after downloading, verify it with `retype update verify <manifest> <file>`"
+                    );
+                }
                 Err(error) => {
                     eprintln!("retype: {error}");
                     return ExitCode::FAILURE;
                 }
-            };
-            let manifest = match update::Manifest::parse(&text) {
-                Ok(manifest) => manifest,
-                Err(error) => {
-                    eprintln!("retype: invalid update manifest: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let key = match update_key(&config) {
-                Ok(key) => key,
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            if let Err(error) = manifest.verify(&key) {
-                eprintln!("retype: {error}");
-                return ExitCode::FAILURE;
             }
-            if !update::is_newer(&manifest.version, VERSION) {
-                println!("up to date ({VERSION})");
-                return ExitCode::SUCCESS;
-            }
-            println!(
-                "update available: {VERSION} -> {} ({})",
-                manifest.version, manifest.url
-            );
-            println!("after downloading, verify it with `retype update verify <manifest> <file>`");
             ExitCode::SUCCESS
         }
         Some("verify") => {
@@ -2482,6 +2509,7 @@ fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
         "quit" => return Some(IpcCommand::Quit),
         "restart" => return Some(IpcCommand::Restart),
         "reload" => return Some(IpcCommand::Reload),
+        "update-check" => return Some(IpcCommand::UpdateCheck),
         "settings" => return Some(IpcCommand::Settings),
         _ => {}
     }
@@ -2690,6 +2718,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     install_shutdown_handlers();
     let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
+    spawn_update_check(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let hotkey_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(
@@ -2849,6 +2878,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         return Ok(());
                     }
                     IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::UpdateCheck => spawn_update_check(&config),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);
                         apply_reloaded_config(
@@ -3597,6 +3627,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     install_shutdown_handlers();
     let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
+    spawn_update_check(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let context_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(
@@ -3734,6 +3765,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                         return Ok(());
                     }
                     IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::UpdateCheck => spawn_update_check(&config),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);
                         apply_reloaded_config(

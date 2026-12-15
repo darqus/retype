@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 94 · 🟡 2 · 🟠 24 · ❌ 0.
+Total: 120 requirements — ✅ 95 · 🟡 2 · 🟠 23 · ❌ 0.
 
 ## app-integration
 
@@ -127,7 +127,7 @@ Total: 120 requirements — ✅ 94 · 🟡 2 · 🟠 24 · ❌ 0.
 | Single instance | ✅ | One agent per session; a second `retype --settings` opens the window in the running daemon over its socket; stale sockets are reclaimed |
 | Command-line interface | ✅ |  |
 | Clean shutdown | ✅ | SIGINT/SIGTERM end the loop so Drop releases the grab, held keys, and the instance socket (verified on Xvfb) |
-| Upgrade and update behavior | 🟠 | `retype update check` (opt-in network), `update verify`, and the settings section; installing is left to the package manager |
+| Upgrade and update behavior | ✅ | `retype update check` (opt-in network), `update verify`, the settings section, a tray item, and a background check at startup only when enabled; a newer signed version is reported and installation stays an explicit package-manager action |
 | Packaging per platform | 🟠 | `packaging/linux/build-deb.sh` builds an unsigned `.deb`; installer scripts for each platform; no signed packages |
 
 ## privacy-security

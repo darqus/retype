@@ -112,7 +112,7 @@ Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 22 · ❌ 12.
 | Watchdog and self-recovery | 🟠 | Replacement-grab watchdog; a dead keyboard reader frees its device so the hotplug watcher reopens it. No supervisor for the whole daemon |
 | Crash isolation | 🟠 | Release builds unwind, so a worker panic no longer aborts the agent, and the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set. No supervisor. |
 | Startup time | 🟠 | Ready in 124 ms (release, Xvfb, loaded machine); tray and settings-window timings are not measured. |
-| Soak and stress verification | 🟠 | A 60 s synthetic soak passed with stable memory; the 24 h soak and burst input are still open. |
+| Soak and stress verification | 🟠 | 60 s soak with stable memory and 12 repeated isolated e2e runs passed; the 24 h soak is still open. |
 | Cross-platform verification | 🟠 |  |
 
 ## platform-support

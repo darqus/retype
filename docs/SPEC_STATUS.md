@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 68 · 🟡 2 · 🟠 37 · ❌ 13.
+Total: 120 requirements — ✅ 69 · 🟡 2 · 🟠 37 · ❌ 12.
 
 ## app-integration
 
@@ -57,7 +57,7 @@ Total: 120 requirements — ✅ 68 · 🟡 2 · 🟠 37 · ❌ 13.
 | Cross-layout snippet matching | ✅ |  |
 | Duplicated capital correction | ✅ |  |
 | Accidental Caps Lock correction | ✅ | Conservative signatures only; all-caps words are left alone |
-| Abbreviation correction | ❌ |  |
+| Abbreviation correction | ✅ | All-caps 2-4 letter tokens are switched when the target layout knows the result and the active one does not; `autocorrect` and rules still gate it |
 | Precedence with automatic layout switching | 🟠 | Layout switch runs before autocorrect; snippets are absent. Autocorrect is opt-in (`autocorrect = true`). |
 | Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
 | Snippet management | ✅ | CLI and the settings window (Snippets section) |

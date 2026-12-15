@@ -95,6 +95,13 @@ impl Detector {
         self.models.iter().position(|model| model.id == language)
     }
 
+    /// Whether the model for `language` knows `word`.
+    pub fn knows(&self, word: &str, language: &str) -> bool {
+        self.lang_index(language)
+            .and_then(|index| self.models.get(index))
+            .is_some_and(|model| model.has_word(word))
+    }
+
     /// Suggest a typo fix in the active language, if the word is unknown and
     /// has a single plausible neighbor.
     pub fn correct(&self, word: &str, active: usize) -> Option<String> {

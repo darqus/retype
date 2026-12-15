@@ -362,6 +362,27 @@ impl Engine {
             );
         }
 
+        // Short all-caps tokens are skipped as too short by the detector, but
+        // they are often a whole abbreviation typed in the wrong layout.
+        if self.autocorrect
+            && is_abbreviation(&probe)
+            && !self.detector.knows(&probe, &active.language)
+            && self.detector.knows(&converted, &target.language)
+        {
+            let converted_core = self
+                .pair
+                .convert_from(&token.core, &active_id, ConversionMode::Strict)
+                .unwrap_or_else(|| converted.clone());
+            let converted_raw =
+                self.raw_with_surroundings(&token.raw, &token.core, &converted_core, &active_id);
+            return self.commit(
+                target_id,
+                format!("{}{suffix}", token.raw),
+                format!("{converted_raw}{suffix}"),
+                false,
+            );
+        }
+
         if is_final && self.autocorrect {
             if let Some(fixed) = crate::caps::fix_capitalization(&token.core) {
                 let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
@@ -513,6 +534,12 @@ fn with_cursor(action: EngineAction, cursor_from_end: Option<usize>) -> EngineAc
         },
         other => other,
     }
+}
+
+/// True when a token is a short all-caps abbreviation like `USA` or `США`.
+fn is_abbreviation(text: &str) -> bool {
+    let count = text.chars().count();
+    (2..=4).contains(&count) && text.chars().all(|c| c.is_uppercase())
 }
 
 /// True when a token contains both Latin and Cyrillic letters.
@@ -927,6 +954,30 @@ mod tests {
         };
         assert_eq!(converted, "С уважением, Отдел продаж ");
         assert_eq!(cursor_from_end, Some("Отдел продаж ".chars().count()));
+    }
+
+    #[test]
+    fn corrects_an_abbreviation_typed_in_the_wrong_layout() {
+        let detector = Detector::with_extra_words(["usa".to_string()], std::iter::empty());
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        match type_text(&mut engine, "ГЫФ ") {
+            EngineAction::Switch {
+                target_layout,
+                converted,
+                ..
+            } => {
+                assert_eq!(target_layout, "en");
+                assert_eq!(converted, "USA ");
+            }
+            other => panic!("expected switch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_known_abbreviation_is_not_corrected() {
+        let detector = Detector::with_extra_words(std::iter::empty(), ["сша".to_string()]);
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        assert_eq!(type_text(&mut engine, "США "), EngineAction::None);
     }
 
     #[test]

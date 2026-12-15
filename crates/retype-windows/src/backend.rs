@@ -1,7 +1,7 @@
 //! Windows backend (first slice).
 
 use std::ffi::OsString;
-use std::os::windows::ffi::OsStringExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::ptr;
 
@@ -86,6 +86,42 @@ impl WindowsPlatform {
         }
         process_is_elevated(pid)
     }
+
+    /// Whether Retype itself runs elevated.
+    pub fn current_is_elevated(&self) -> bool {
+        process_is_elevated(std::process::id()).unwrap_or(false)
+    }
+}
+
+/// Restart Retype elevated through the UAC prompt.
+pub fn restart_elevated() -> Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let exe = std::env::current_exe().map_err(|error| PlatformError::new(error.to_string()))?;
+    let exe: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+    let operation = wide("runas");
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            exe.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        ) as usize
+    };
+    // ShellExecuteW returns a value above 32 on success.
+    if result <= 32 {
+        return Err(PlatformError::new(format!(
+            "cannot restart elevated (ShellExecuteW returned {result})"
+        )));
+    }
+    Ok(())
+}
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn process_is_elevated(pid: u32) -> Result<bool> {

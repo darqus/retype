@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 99 · 🟡 11 · 🟠 10 · ❌ 0.
+Total: 120 requirements — ✅ 99 · 🟡 12 · 🟠 9 · ❌ 0.
 
 ## app-integration
 
@@ -23,7 +23,7 @@ Total: 120 requirements — ✅ 99 · 🟡 11 · 🟠 10 · ❌ 0.
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Secure input detection | ✅ |  |
 | Password-like content protection | ✅ |  |
-| Elevated target handling on Windows | 🟠 | Detected and explained; does not restart elevated. |
+| Elevated target handling on Windows | 🟡 | The foreground's integrity level is checked every 250 ms and such windows are skipped (an elevated Retype handles elevated targets); the tray offers Restart as administrator through UAC. Not runtime-tested |
 | Permission state on macOS | 🟡 | Accessibility, Input Monitoring, and event-posting access are checked and explained; missing grants refuse automatic features and restart re-checks them. Not runtime-tested |
 | Permission state on Linux | ✅ | `SessionInfo`/`InputAccessStatus` drive the backend choice, `--diagnose` lists capabilities, and Wayland without access runs the documented X11 degraded mode with guidance |
 | Exclusion list management | ✅ | `retype config` and the settings window (Exclusions section) |

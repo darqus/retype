@@ -155,6 +155,7 @@ mod app {
 
         let mut last_context = Instant::now() - Duration::from_secs(1);
         let mut warned_elevated = false;
+        let mut elevated = false;
         let mut editable = true;
         loop {
             let event = match capture.next_input()? {
@@ -216,7 +217,9 @@ mod app {
                 if !editable {
                     agent.reset();
                 }
-                let elevated = platform.foreground_is_elevated().unwrap_or(false);
+                // A higher integrity level blocks both capture and injection.
+                elevated = platform.foreground_is_elevated().unwrap_or(false)
+                    && !platform.current_is_elevated();
                 if elevated && !warned_elevated {
                     eprintln!(
                         "retype: the foreground application is elevated; \
@@ -228,7 +231,8 @@ mod app {
                 }
             }
 
-            if !editable {
+            if !editable || elevated {
+                // Never inject into a read-only or higher-integrity window.
                 continue;
             }
 

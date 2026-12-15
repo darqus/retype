@@ -97,8 +97,6 @@ pub fn start_monitor() -> SharedSecureInput {
 }
 
 /// How often the session lock state is checked.
-const LOCK_CHECK: Duration = Duration::from_secs(1);
-
 /// Watch logind's LockedHint so the lock screen is treated as secure input
 /// even when AT-SPI does not report a password field.
 fn start_lock_monitor(locked: Arc<AtomicBool>) {
@@ -111,32 +109,41 @@ fn start_lock_monitor(locked: Arc<AtomicBool>) {
     let _ = std::thread::Builder::new()
         .name("retype-lock".into())
         .spawn(move || loop {
-            if let Some(state) = session_locked(&session) {
-                locked.store(state, Ordering::Relaxed);
-            }
-            std::thread::sleep(LOCK_CHECK);
+            futures_lite::future::block_on(follow_lock(&session, &locked));
+            // The bus or logind went away; try again later.
+            std::thread::sleep(LOCK_RETRY);
         });
 }
 
-/// Query logind for the session's lock state.
-fn session_locked(session: &str) -> Option<bool> {
-    let output = std::process::Command::new("loginctl")
-        .args(["show-session", session, "-p", "LockedHint"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    locked_hint(&String::from_utf8_lossy(&output.stdout))
-}
+/// Wait before reconnecting to logind after the connection drops.
+const LOCK_RETRY: Duration = Duration::from_secs(5);
 
-/// Parse `LockedHint=yes|no`.
-fn locked_hint(output: &str) -> Option<bool> {
-    let value = output.trim().strip_prefix("LockedHint=")?;
-    match value {
-        "yes" => Some(true),
-        "no" => Some(false),
-        _ => None,
+/// Follow the session's LockedHint property until the connection drops.
+async fn follow_lock(session: &str, locked: &AtomicBool) {
+    let Ok(connection) = zbus::Connection::system().await else {
+        return;
+    };
+    let path = format!("/org/freedesktop/login1/session/{session}");
+    let Ok(session_proxy) = zbus::Proxy::new(
+        &connection,
+        "org.freedesktop.login1",
+        path.as_str(),
+        "org.freedesktop.login1.Session",
+    )
+    .await
+    else {
+        return;
+    };
+    if let Ok(state) = session_proxy.get_property::<bool>("LockedHint").await {
+        locked.store(state, Ordering::Relaxed);
+    }
+    let mut changes = session_proxy
+        .receive_property_changed::<bool>("LockedHint")
+        .await;
+    while let Some(change) = changes.next().await {
+        if let Ok(state) = change.get().await {
+            locked.store(state, Ordering::Relaxed);
+        }
     }
 }
 
@@ -189,14 +196,61 @@ fn apply_role(role: Role, flag: &AtomicBool, known: &AtomicBool, terminal: &Atom
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
+    use zbus::zvariant::OwnedValue;
+
+    /// Minimal logind session for the integration test.
+    struct FakeSession;
+
+    #[zbus::interface(name = "org.freedesktop.login1.Session")]
+    impl FakeSession {
+        #[zbus(property)]
+        fn locked_hint(&self) -> bool {
+            false
+        }
+    }
 
     #[test]
-    fn lock_hint_is_parsed() {
-        assert_eq!(locked_hint("LockedHint=yes\n"), Some(true));
-        assert_eq!(locked_hint("LockedHint=no\n"), Some(false));
-        assert_eq!(locked_hint("LockedHint=maybe\n"), None);
-        assert_eq!(locked_hint("ActiveState=active\n"), None);
+    #[ignore = "requires a private bus (run scripts/lock-check.sh)"]
+    fn locked_hint_follows_logind_signals() {
+        const SESSION_PATH: &str = "/org/freedesktop/login1/session/1";
+        let service = zbus::blocking::Connection::session().expect("bus");
+        service
+            .request_name("org.freedesktop.login1")
+            .expect("logind name");
+        service
+            .object_server()
+            .at(SESSION_PATH, FakeSession)
+            .expect("export the fake session");
+        let locked = Arc::new(AtomicBool::new(false));
+        let thread_locked = Arc::clone(&locked);
+        std::thread::spawn(move || {
+            futures_lite::future::block_on(follow_lock("1", &thread_locked));
+        });
+
+        // Wait for the initial property read and the signal subscription.
+        std::thread::sleep(Duration::from_millis(300));
+        service
+            .emit_signal(
+                None::<&str>,
+                SESSION_PATH,
+                "org.freedesktop.DBus.Properties",
+                "PropertiesChanged",
+                &(
+                    "org.freedesktop.login1.Session",
+                    HashMap::from([("LockedHint".to_string(), OwnedValue::from(true))]),
+                    Vec::<String>::new(),
+                ),
+            )
+            .expect("properties changed");
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !locked.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(locked.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -1097,6 +1097,7 @@ dependencies = [
  "retype-startup",
  "retype-wayland",
  "ring",
+ "zbus 4.4.0",
 ]
 
 [[package]]

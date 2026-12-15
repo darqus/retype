@@ -26,6 +26,8 @@ install -Dm644 "$ROOT/packaging/linux/retype.desktop" \
     "$STAGE/usr/share/applications/retype.desktop"
 install -Dm644 "$ROOT/packaging/linux/retype.svg" \
     "$STAGE/usr/share/icons/hicolor/scalable/apps/retype.svg"
+install -Dm644 "$ROOT/packaging/linux/retype.service" \
+    "$STAGE/usr/lib/systemd/user/retype.service"
 
 mkdir -p "$STAGE/DEBIAN"
 cat >"$STAGE/DEBIAN/control" <<EOF

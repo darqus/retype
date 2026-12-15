@@ -21,6 +21,9 @@ install_files() {
         "$DATA_DIR/applications/retype.desktop"
     install -Dm644 "$ROOT/packaging/linux/retype.svg" \
         "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
+    # A supervisor unit is installed but never enabled or started here.
+    install -Dm644 "$ROOT/packaging/linux/retype.service" \
+        "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/retype.service"
 
     case ":$PATH:" in
         *":$BIN_DIR:"*)
@@ -50,6 +53,7 @@ install_files() {
 
     echo "Installed: $BIN_DIR/retype"
     echo "Next: retype --diagnose"
+    echo "Optional supervisor: systemctl --user daemon-reload && systemctl --user enable --now retype.service"
     echo "For Wayland input access: retype input-access request"
 }
 
@@ -57,6 +61,7 @@ uninstall_files() {
     rm -f "$BIN_DIR/retype"
     rm -f "$DATA_DIR/applications/retype.desktop"
     rm -f "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/retype.service"
     echo "Removed the binary, desktop entry, and icon."
     echo "Kept configuration and input-access rules."
     echo "To revoke input access: retype input-access revoke --yes"

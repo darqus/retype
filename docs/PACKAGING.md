@@ -29,6 +29,16 @@ It writes `target/deb/retype_<version>_<arch>.deb` with `/usr/bin/retype`,
 the desktop entry, and the icon. `RETYPE_OUT`, `RETYPE_VERSION`, and
 `RETYPE_ARCH` override the defaults.
 
+`packaging/linux/retype.service` is a systemd user unit that supervises the
+daemon (`Restart=on-failure`, bounded to five restarts in five minutes). The
+packages install it but never enable it; a user who wants a supervised daemon
+runs:
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now retype.service
+```
+
 For Wayland input access, ship
 `packaging/linux/70-retype-input.rules` or the helper script
 `packaging/linux/retype-input-access.sh`. The user must run it explicitly;

@@ -1,0 +1,17 @@
+[Unit]
+Description=Retype keyboard layout switcher
+PartOf=graphical-session.target
+After=graphical-session.target
+# Give up after repeated crashes instead of restarting forever.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/retype
+# Supervise the daemon: restart it after a crash or an unclean exit.
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

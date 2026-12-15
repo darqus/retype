@@ -16,6 +16,8 @@
 //!
 //! Escaped bytes understand `\n`, `\r`, `\t`, `\0`, `\\`, and `\xNN`.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 use std::process::ExitCode;
 
 #[cfg(target_os = "linux")]

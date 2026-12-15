@@ -230,6 +230,8 @@ fn run_pty(args: &[String]) -> Result<(), String> {
         ws_xpixel: 0,
         ws_ypixel: 0,
     };
+    // SAFETY: all pointers are valid locals and `size` is an initialized
+    // winsize; the call reports failure through its return value.
     if unsafe {
         libc::openpty(
             &mut master,
@@ -243,6 +245,8 @@ fn run_pty(args: &[String]) -> Result<(), String> {
         return Err(std::io::Error::last_os_error().to_string());
     }
 
+    // SAFETY: `slave` is an open descriptor from openpty and is cloned
+    // immediately, before it is closed below.
     let stdin = unsafe { BorrowedFd::borrow_raw(slave) }
         .try_clone_to_owned()
         .map_err(|error| error.to_string())?;
@@ -253,14 +257,19 @@ fn run_pty(args: &[String]) -> Result<(), String> {
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(
+            // SAFETY: as above; `slave` is still open here.
             unsafe { BorrowedFd::borrow_raw(slave) }
                 .try_clone_to_owned()
                 .map_err(|error| error.to_string())?,
         ))
         .spawn()
         .map_err(|error| error.to_string())?;
+    // SAFETY: the child owns the clones, so the original slave descriptor is
+    // closed exactly once here.
     unsafe { libc::close(slave) };
 
+    // SAFETY: `master` is open from openpty and the clone owns its own
+    // descriptor.
     let reader_fd = unsafe { BorrowedFd::borrow_raw(master) }
         .try_clone_to_owned()
         .map_err(|error| error.to_string())?;
@@ -290,6 +299,8 @@ fn run_pty(args: &[String]) -> Result<(), String> {
 }
 
 fn reader_fd_dup(fd: i32) -> Result<std::os::fd::OwnedFd, String> {
+    // SAFETY: the caller passes an open descriptor; the result is an owned
+    // duplicate and the original stays valid.
     unsafe { BorrowedFd::borrow_raw(fd) }
         .try_clone_to_owned()
         .map_err(|error| error.to_string())

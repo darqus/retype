@@ -2655,7 +2655,10 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
         } else {
             agent.on_key(event)
         };
-        if diary.enabled() && feed_diary(&key, &action, &mut diary_capture, &mut diary) {
+        if diary.enabled()
+            && (!agent.is_excluded() || config.diary_in_excluded)
+            && feed_diary(&key, &action, &mut diary_capture, &mut diary)
+        {
             let _ = text_history::save_diary(&diary);
         }
 
@@ -3299,6 +3302,17 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             }
         }
         if excluded {
+            if config.diary_in_excluded
+                && diary.enabled()
+                && feed_diary(
+                    &event.key,
+                    &AgentAction::None,
+                    &mut diary_capture,
+                    &mut diary,
+                )
+            {
+                let _ = text_history::save_diary(&diary);
+            }
             deferred = None;
             continue;
         }
@@ -3426,7 +3440,10 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             };
         }
 
-        if diary.enabled() && feed_diary(&key, &action, &mut diary_capture, &mut diary) {
+        if diary.enabled()
+            && (!agent.is_excluded() || config.diary_in_excluded)
+            && feed_diary(&key, &action, &mut diary_capture, &mut diary)
+        {
             let _ = text_history::save_diary(&diary);
         }
 

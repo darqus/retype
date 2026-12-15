@@ -182,6 +182,8 @@ pub struct Config {
     pub diary: bool,
     /// Also record copied text in the diary.
     pub diary_clipboard: bool,
+    /// Record in excluded applications too.
+    pub diary_in_excluded: bool,
     pub diary_min_words: usize,
     /// Delete diary records older than this many days; 0 disables it.
     pub diary_retention_days: u32,
@@ -237,6 +239,7 @@ impl Default for Config {
             clipboard_persist: false,
             diary: false,
             diary_clipboard: false,
+            diary_in_excluded: false,
             diary_min_words: 2,
             diary_retention_days: 0,
             learn_suggestions: true,
@@ -369,6 +372,7 @@ impl Config {
             "clipboard-persist" => self.clipboard_persist = parse_bool(line, value)?,
             "diary" => self.diary = parse_bool(line, value)?,
             "diary-clipboard" => self.diary_clipboard = parse_bool(line, value)?,
+            "diary-in-excluded" => self.diary_in_excluded = parse_bool(line, value)?,
             "diary-min-words" => self.diary_min_words = parse_usize(line, value)?,
             "diary-retention-days" => self.diary_retention_days = parse_u32(line, value)?,
             "learn-suggestions" => self.learn_suggestions = parse_bool(line, value)?,
@@ -497,6 +501,7 @@ impl Config {
             "clipboard-persist" => Some(self.clipboard_persist.to_string()),
             "diary" => Some(self.diary.to_string()),
             "diary-clipboard" => Some(self.diary_clipboard.to_string()),
+            "diary-in-excluded" => Some(self.diary_in_excluded.to_string()),
             "diary-min-words" => Some(self.diary_min_words.to_string()),
             "diary-retention-days" => Some(self.diary_retention_days.to_string()),
             "learn-suggestions" => Some(self.learn_suggestions.to_string()),
@@ -570,6 +575,7 @@ impl Config {
         out.push_str(&format!("clipboard-persist = {}\n", self.clipboard_persist));
         out.push_str(&format!("diary = {}\n", self.diary));
         out.push_str(&format!("diary-clipboard = {}\n", self.diary_clipboard));
+        out.push_str(&format!("diary-in-excluded = {}\n", self.diary_in_excluded));
         out.push_str(&format!("diary-min-words = {}\n", self.diary_min_words));
         out.push_str(&format!(
             "diary-retention-days = {}\n",

@@ -103,7 +103,9 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(text: &str) -> Option<Vec<u8>> {
-    if !text.len().is_multiple_of(2) {
+    // Only ASCII is one byte per character, so only then are the byte
+    // indexes below character boundaries.
+    if !text.is_ascii() || !text.len().is_multiple_of(2) {
         return None;
     }
     (0..text.len())
@@ -155,6 +157,13 @@ mod tests {
         assert!(!is_encrypted(&sealed, DIARY_MAGIC));
         assert!(decrypt("secret", DIARY_MAGIC, &sealed).is_err());
         assert_eq!(decrypt("secret", HISTORY_MAGIC, &sealed).unwrap(), "entry");
+    }
+
+    #[test]
+    fn non_ascii_hex_is_rejected_instead_of_panicking() {
+        assert_eq!(unhex("€x"), None);
+        assert_eq!(unhex("фф"), None);
+        assert_eq!(unhex("00ff"), Some(vec![0, 255]));
     }
 
     #[test]

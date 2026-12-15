@@ -125,6 +125,10 @@ pub fn encode_hex(bytes: &[u8]) -> String {
 
 pub fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
     let text = text.trim();
+    // Byte slicing below is only safe on ASCII.
+    if !text.is_ascii() {
+        return Err("hex value has non-ASCII characters".into());
+    }
     if !text.len().is_multiple_of(2) {
         return Err("hex value has an odd length".into());
     }
@@ -253,6 +257,13 @@ mod tests {
         assert!(!is_newer("1.0", "1.0.0"));
         assert!(!is_newer("0.9", "0.10"));
         assert!(is_newer("v2.0", "1.9.9"));
+    }
+
+    #[test]
+    fn non_ascii_hex_is_an_error_not_a_panic() {
+        assert!(decode_hex("€x").is_err());
+        assert!(decode_hex("фф").is_err());
+        assert_eq!(decode_hex("00ff").unwrap(), vec![0, 255]);
     }
 
     #[test]

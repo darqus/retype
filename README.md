@@ -19,7 +19,7 @@ type-check for their targets. Linux/X11 is the only runtime-verified backend.
 
 Windows and macOS runtime behavior has not been tested yet. Remaining work
 includes real-machine runtime matrices, 24-hour and burst testing, signed
-packages, complete settings UI, and platform-specific hardening.
+packages, and platform-specific hardening.
 
 ## Build and test
 
@@ -101,7 +101,12 @@ comparing.
   be inspected, requested, or revoked with
   `retype input-access status|rules|request|revoke`, or with
   `packaging/linux/retype-input-access.sh install|uninstall|status`.
-- Compositor portal shortcuts are still future work.
+- Without input access, `retype wayland` binds hotkeys through the
+  compositor's `GlobalShortcuts` portal and reports automatic switching as
+  unavailable.
+- The optional GNOME Shell extension in
+  `packaging/gnome-shell/retype-layout@retype` shares the exact per-window
+  layout with the daemon.
 
 ## Platform plan
 
@@ -127,8 +132,8 @@ crates/
 └── retype-app-macos    # thin macOS agent shell
 ```
 
-The decision loop is shared: both the Linux daemon and the Windows shell drive
-`retype_agent::Agent`. Platform crates only provide OS primitives.
+The decision loop is shared: the Linux daemon and the Windows and macOS
+shells drive `retype_agent::Agent`. Platform crates only provide OS primitives.
 
 ## Working with the specs
 

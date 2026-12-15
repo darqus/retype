@@ -120,6 +120,10 @@ burst-input test are still open. `scripts/soak.sh [seconds] [daemon]` keeps one
 daemon under synthetic typing on a private Xvfb display, checks that no token
 was lost, and reports the RSS range; run it with a long duration for the soak.
 
+`scripts/lock-check.sh` follows logind's `LockedHint` against a fake session
+service on a private bus, checking that a property change reaches the daemon's
+secure-input flag.
+
 `scripts/portal-check.sh` runs the ignored GlobalShortcuts test on a private
 session bus with an in-process fake portal: it creates a session, binds
 shortcuts, and checks that an `Activated` signal arrives by id.

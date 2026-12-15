@@ -2900,6 +2900,7 @@ fn convert_selected_text_wayland(
     secure: &secure_input::SharedSecureInput,
     exclusions: &ExclusionSet,
     config: &Config,
+    tool: SelectionTool,
 ) {
     if secure.get() {
         return;
@@ -2922,7 +2923,7 @@ fn convert_selected_text_wayland(
         .active_layout()
         .ok()
         .and_then(|layout| layout.language);
-    if let Some(converted) = converted_selection(SelectionTool::Convert, selection, from) {
+    if let Some(converted) = converted_selection(tool, selection, from) {
         input.set_paste_shortcut(if secure.is_terminal() {
             PasteShortcut::CtrlShiftV
         } else {
@@ -3300,6 +3301,19 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 }
                 continue;
             }
+            if let Some(tool) = selection_tool(&id) {
+                // Wait for the chord's modifiers so the paste is clean.
+                input.wait_modifiers_released()?;
+                convert_selected_text_wayland(
+                    &mut input,
+                    &secure,
+                    &context_exclusions,
+                    &config,
+                    tool,
+                );
+                refresh_tray_layout(&layout_state, &input);
+                continue;
+            }
             action = agent.on_hotkey(&id);
             if action.is_none() && is_convert_hotkey(&id) {
                 report_unavailable(&id);
@@ -3313,7 +3327,13 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             if event.shift {
                 // Wait for Shift to be released so the paste chord is clean.
                 input.wait_modifiers_released()?;
-                convert_selected_text_wayland(&mut input, &secure, &context_exclusions, &config);
+                convert_selected_text_wayland(
+                    &mut input,
+                    &secure,
+                    &context_exclusions,
+                    &config,
+                    SelectionTool::Convert,
+                );
                 refresh_tray_layout(&layout_state, &input);
             } else {
                 action = agent.on_hotkey("convert-last-word");

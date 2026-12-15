@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 76 · 🟡 2 · 🟠 30 · ❌ 12.
+Total: 120 requirements — ✅ 78 · 🟡 2 · 🟠 28 · ❌ 12.
 
 ## app-integration
 
@@ -50,7 +50,7 @@ Total: 120 requirements — ✅ 76 · 🟡 2 · 🟠 30 · ❌ 12.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Snippet matching | 🟠 | Exact match at a word boundary; no UI |
+| Snippet matching | ✅ | Exact match at a word boundary; managed in the settings window |
 | Expansion triggers | ✅ | Space/Enter/Tab/punctuation boundaries plus the `expand-snippet` hotkey |
 | Cursor position in expansion | ✅ | `|` in the replacement; implemented on Linux, type-checked for Windows/macOS. |
 | Case handling in snippets | ✅ | Leading capital and all-caps preserved |
@@ -59,7 +59,7 @@ Total: 120 requirements — ✅ 76 · 🟡 2 · 🟠 30 · ❌ 12.
 | Accidental Caps Lock correction | ✅ | Conservative signatures only; all-caps words are left alone |
 | Abbreviation correction | ✅ | All-caps 2-4 letter tokens are switched when the target layout knows the result and the active one does not; `autocorrect` and rules still gate it |
 | Precedence with automatic layout switching | ✅ | Rules, then snippets, then typo corrections, then layout switching |
-| Undo auto-correction | 🟠 | Engine undo covers the action; no dedicated window. |
+| Undo auto-correction | ✅ | Undo hotkey and Escape cancel the last correction until more text arrives |
 | Snippet management | ✅ | CLI and the settings window (Snippets section) |
 
 ## hotkeys
@@ -95,9 +95,9 @@ Total: 120 requirements — ✅ 76 · 🟡 2 · 🟠 30 · ❌ 12.
 | Conversion modes | ✅ |  |
 | Key-position conversion | ✅ |  |
 | Case preservation | ✅ |  |
-| Transliteration | 🟠 | Core + `translit` CLI on all shells; no hotkey |
-| Case inversion | 🟠 | Core + `case` CLI on all shells; no hotkey |
-| Number to words | 🟠 | Core + `number` CLI on all shells; no hotkey |
+| Transliteration | 🟠 | Core, `translit` CLI, and the selection hotkey on Linux; the Windows/macOS shells lack the hotkey |
+| Case inversion | 🟠 | Core, `case` CLI, and the selection hotkey on Linux; the Windows/macOS shells lack the hotkey |
+| Number to words | 🟠 | Core, `number` CLI, and the selection hotkey on Linux; the Windows/macOS shells lack the hotkey |
 | Manual conversion target | 🟠 | CLI on all shells; last-word hotkey on Linux (Pause), Windows (Pause), and macOS (`Ctrl+Alt+Cmd+P`); selection hotkeys on Linux/X11 (layout, translit, case, number) |
 | Conversion is non-destructive on failure | ✅ |  |
 

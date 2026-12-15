@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -164,10 +164,7 @@ impl GlobalShortcuts {
 
     /// Id of the next activated shortcut, waiting up to `timeout`.
     pub fn next_activation_timeout(&self, timeout: Duration) -> Option<String> {
-        match self.activations.recv_timeout(timeout) {
-            Ok(id) => Some(id),
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => None,
-        }
+        self.activations.recv_timeout(timeout).ok()
     }
 }
 

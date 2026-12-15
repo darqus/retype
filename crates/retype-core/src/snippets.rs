@@ -118,7 +118,8 @@ fn split_cursor(text: &str) -> (String, Option<usize>) {
     (format!("{before}{after}"), Some(after.chars().count()))
 }
 
-fn apply_case(typed: &str, replacement: &str) -> String {
+/// Give `replacement` the case pattern of `typed`.
+pub(crate) fn apply_case(typed: &str, replacement: &str) -> String {
     let all_caps = typed
         .chars()
         .filter(|c| c.is_alphabetic())

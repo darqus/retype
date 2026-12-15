@@ -1120,6 +1120,10 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     eprintln!("retype: hotkey {id}");
                 }
                 if id == "save-selection" {
+                    if secure.get() {
+                        notify_user("Not while secure input is active");
+                        continue;
+                    }
                     let app = platform.foreground().ok();
                     let selection = platform.read_primary_selection().unwrap_or(None);
                     let saved = record_selection(
@@ -2174,6 +2178,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         });
         if let Some(id) = chord {
             if id == "save-selection" {
+                if secure.get() {
+                    notify_user("Not while secure input is active");
+                    continue;
+                }
                 let app = input.foreground().ok();
                 let selection = input.read_primary_selection().unwrap_or(None);
                 let saved = record_selection(

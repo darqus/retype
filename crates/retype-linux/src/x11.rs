@@ -17,6 +17,7 @@ use retype_platform::{
     SecureInputProvider, TextInjector,
 };
 
+use crate::atspi_indicator::IndicatorAccessible;
 use crate::clipboard::SystemClipboard;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -295,6 +296,8 @@ pub struct X11Platform {
     indicator_pinned: bool,
     /// Localize the indicator's accessible name in Russian.
     indicator_russian: bool,
+    /// AT-SPI object published for the indicator.
+    indicator_accessible: Option<IndicatorAccessible>,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -365,6 +368,7 @@ impl X11Platform {
             indicator_drag: None,
             indicator_pinned: false,
             indicator_russian: false,
+            indicator_accessible: None,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -700,6 +704,11 @@ impl X11Platform {
                     );
                     if (x, y) != self.indicator_position {
                         self.indicator_position = (x, y);
+                        if let Some(accessible) = &self.indicator_accessible {
+                            if let Some(indicator) = &self.indicator {
+                                accessible.set_extents(x, y, indicator.width, indicator.height);
+                            }
+                        }
                         if let Some(indicator) = &self.indicator {
                             let moved = self.conn.configure_window(
                                 indicator.window,
@@ -748,6 +757,9 @@ impl X11Platform {
     /// Enable or disable the floating layout indicator.
     pub fn set_indicator_enabled(&mut self, enabled: bool) {
         self.indicator_enabled = enabled;
+        if let Some(accessible) = &self.indicator_accessible {
+            accessible.set_visible(enabled);
+        }
         if !enabled {
             if let Some(indicator) = &self.indicator {
                 let _ = self.conn.unmap_window(indicator.window);
@@ -769,6 +781,11 @@ impl X11Platform {
     pub fn set_indicator_position(&mut self, x: i16, y: i16) {
         let (x, y) = self.clamp_indicator(x, y);
         self.indicator_position = (x, y);
+        if let Some(accessible) = &self.indicator_accessible {
+            if let Some(indicator) = &self.indicator {
+                accessible.set_extents(x, y, indicator.width, indicator.height);
+            }
+        }
         if let Some(indicator) = &self.indicator {
             let _ = self
                 .conn
@@ -948,15 +965,25 @@ impl X11Platform {
             text: "??".into(),
             auto_switch: true,
         });
+        if self.indicator_accessible.is_none() {
+            self.indicator_accessible = Some(IndicatorAccessible::start());
+        }
+        if let Some(accessible) = &self.indicator_accessible {
+            accessible.set_extents(
+                self.indicator_position.0,
+                self.indicator_position.1,
+                width,
+                height,
+            );
+        }
         if self.indicator_pinned {
             self.stack_indicator_above();
         }
         Ok(())
     }
 
-    /// Publish the indicator state as its window name, so window lists and
-    /// assistive tooling can read the layout and the auto-switch state.
-    fn set_indicator_name(&self, window: u32, text: &str, auto_switch: bool) -> Result<()> {
+    /// Name of the indicator state, used for the window and AT-SPI.
+    fn indicator_name(&self, text: &str, auto_switch: bool) -> String {
         let state = if self.indicator_russian {
             if auto_switch {
                 "автопереключение вкл"
@@ -968,7 +995,12 @@ impl X11Platform {
         } else {
             "auto-switch off"
         };
-        let name = format!("Retype: {text} ({state})");
+        format!("Retype: {text} ({state})")
+    }
+
+    /// Publish the indicator state as its window name, so window lists and
+    /// assistive tooling can read the layout and the auto-switch state.
+    fn set_indicator_name(&self, window: u32, name: &str) -> Result<()> {
         let utf8 = self
             .conn
             .intern_atom(false, b"UTF8_STRING")
@@ -1032,7 +1064,11 @@ impl X11Platform {
         self.conn
             .clear_area(false, window, 0, 0, width, height)
             .map_err(xerr)?;
-        let _ = self.set_indicator_name(window, &text, indicator.auto_switch);
+        let name = self.indicator_name(&text, indicator.auto_switch);
+        let _ = self.set_indicator_name(window, &name);
+        if let Some(accessible) = &self.indicator_accessible {
+            accessible.set_name(name);
+        }
         if self.indicator_flags {
             self.draw_indicator_flag(window, gc, &text)?;
         } else {

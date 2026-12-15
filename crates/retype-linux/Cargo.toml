@@ -11,3 +11,4 @@ arboard = { version = "3.7", default-features = false }
 retype-core = { path = "../retype-core" }
 retype-platform = { path = "../retype-platform" }
 x11rb = { version = "0.14", features = ["xkb", "xinput", "xtest"] }
+zbus = "5"

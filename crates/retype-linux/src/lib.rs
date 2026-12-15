@@ -3,6 +3,7 @@
 //! X11 is the first fully supported backend. Wayland is detected and reported
 //! honestly; see [`session`].
 
+pub mod atspi_indicator;
 pub mod clipboard;
 pub mod clipboard_owner;
 pub mod session;

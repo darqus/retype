@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 98 · 🟡 6 · 🟠 16 · ❌ 0.
+Total: 120 requirements — ✅ 99 · 🟡 6 · 🟠 15 · ❌ 0.
 
 ## app-integration
 
@@ -84,7 +84,7 @@ Total: 120 requirements — ✅ 98 · 🟡 6 · 🟠 16 · ❌ 0.
 | Application menu | ✅ | Auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit |
 | Floating indicator | ✅ |  |
 | Indicator appearance | ✅ | Text or flag style (`indicator-flags`), `indicator-bright`, drag/pin, and a DPI-derived scale (verified 80x32 at 96 dpi, 160x64 at 192 dpi) |
-| Indicator accessibility and localization | 🟠 | `ui-language = en|ru` localizes the tray and the floating indicator's published name (`WM_NAME`/`_NET_WM_NAME`, applied live on reload); there is no AT-SPI object yet, so screen readers cannot see it. |
+| Indicator accessibility and localization | ✅ | The floating indicator is published on the AT-SPI bus as a status-bar object of a `Retype` application: its name reports the layout and auto-switch state (verified through the registry, with a `PropertyChange` event on change) and `ui-language = en|ru` localizes the tray and the name, live on reload |
 | Menu reflects real state | ✅ | Auto-switch state and layout label follow XKB state changes. |
 
 ## layout-core

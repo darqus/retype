@@ -150,7 +150,7 @@ Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 22 · ❌ 12.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Settings interface | 🟠 | Sections for every feature area plus Updates and Troubleshooting; no search field and only zenity's keyboard navigation |
+| Settings interface | 🟠 | Sections for every feature area plus Updates and Troubleshooting, and a keyword Search that filters sections; only zenity's built-in keyboard navigation, no per-setting search |
 | Versioned configuration | ✅ | `version = N`; older files load with defaults for new keys, newer files are refused and left untouched |
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |

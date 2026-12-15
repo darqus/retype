@@ -3688,6 +3688,12 @@ fn flush_deferred(
     *deferred = resume;
 }
 
+/// Characters to read before the caret to verify `typed`: the token itself
+/// plus slack for its terminator and a snapshot taken slightly late.
+fn verify_window(typed: &str) -> usize {
+    typed.chars().count() + 8
+}
+
 /// Whether the text before the caret is exactly what Retype is about to
 /// delete. The caller only asks when AT-SPI returned a snapshot; without one
 /// the replacement stays blind, as before.
@@ -3749,7 +3755,9 @@ fn apply_switch_wayland(
         cursor_from_end,
     } = switch;
     if let Some(field) = field_text {
-        if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+        if let Some(snapshot) =
+            field.around_caret(verify_window(&typed), Duration::from_millis(200))
+        {
             if snapshot.read_only {
                 eprintln!("retype: the field is read-only; skipping replacement");
                 return false;
@@ -3768,7 +3776,9 @@ fn apply_switch_wayland(
     // there when the field exposes it. A stale snapshot can only cause a
     // skipped replacement, never a wrong deletion.
     if let Some(field) = field_text {
-        if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+        if let Some(snapshot) =
+            field.around_caret(verify_window(&typed), Duration::from_millis(200))
+        {
             if !field_allows(&typed, &snapshot.before_caret) {
                 eprintln!("retype: the field does not end with the typed text; skipping");
                 return false;
@@ -3862,7 +3872,9 @@ fn apply_switch(
         cursor_from_end,
     } = switch;
     if let Some(field) = field_text {
-        if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+        if let Some(snapshot) =
+            field.around_caret(verify_window(&typed), Duration::from_millis(200))
+        {
             if snapshot.read_only {
                 eprintln!("retype: the field is read-only; skipping replacement");
                 return;

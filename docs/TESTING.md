@@ -111,6 +111,7 @@ indicator), on the development machine:
 | Idle CPU over 10 s | 0.00% |
 | Idle RSS | ~21 MB, unchanged |
 | 60 s synthetic typing soak | 30 conversions, 0 failures, RSS +136 kB, daemon alive |
+| 12 repeated isolated X11 e2e runs | 12/12 ok: `ghbdtn rfr ltkf& ` became `привет как дела? ` every time (`scripts/stress.sh`) |
 
 The numbers are indicative, not a release gate: the full 24-hour soak and
 burst-input test are still open.

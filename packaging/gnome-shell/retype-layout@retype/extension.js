@@ -13,7 +13,7 @@ import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Keyboard from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 
-const INPUT_SOURCE_TYPE_XKB = 'xkb';
+import {xkbGroup} from './layout.js';
 
 export default class RetypeLayoutExtension extends Extension {
     enable() {
@@ -51,13 +51,8 @@ export default class RetypeLayoutExtension extends Extension {
         const source = this._manager.currentSource;
         if (!source)
             return;
-        // The group is the position among XKB sources, ignoring IBus ones:
-        // only XKB sources get an XKB group.
-        const xkbSources = Object.keys(this._manager.inputSources)
-            .sort((a, b) => a - b)
-            .map(index => this._manager.inputSources[index])
-            .filter(candidate => candidate.type === INPUT_SOURCE_TYPE_XKB);
-        const group = xkbSources.indexOf(source);
+        // Only XKB sources get an XKB group; IBus sources do not shift it.
+        const group = xkbGroup(this._manager.inputSources, source);
         if (group < 0)
             return;
         try {

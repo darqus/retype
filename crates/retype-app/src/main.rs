@@ -1943,6 +1943,14 @@ fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
         }
     );
     print!("{}", input_access::InputAccessStatus::detect().summary());
+    println!(
+        "global shortcuts portal: {}",
+        if retype_wayland::portal::available() {
+            "available"
+        } else {
+            "unavailable"
+        }
+    );
 
     println!(
         "autostart: {}",

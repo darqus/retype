@@ -3,6 +3,8 @@
 //! Implements foreground-application identity, layout enumeration and switching,
 //! Unicode text injection, keyboard capture, and password/editability detection.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 #[cfg(windows)]
 mod backend;
 #[cfg(windows)]

@@ -5,6 +5,8 @@
 //! context, and secure-input detection. Global event-tap capture is the next
 //! step.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 #[cfg(target_os = "macos")]
 mod backend;
 #[cfg(target_os = "macos")]

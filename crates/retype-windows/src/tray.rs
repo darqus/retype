@@ -36,7 +36,11 @@ pub fn start() -> Result<()> {
     let (ready_tx, ready_rx) = mpsc::channel();
     thread::Builder::new()
         .name("retype-win-tray".into())
-        .spawn(move || unsafe { tray_thread(ready_tx) })
+        .spawn(move || {
+            // SAFETY: the tray thread only touches Win32 objects it creates
+            // itself, and they are released when its message loop ends.
+            unsafe { tray_thread(ready_tx) }
+        })
         .map_err(|error| PlatformError::new(error.to_string()))?;
     match ready_rx.recv() {
         Ok(true) => Ok(()),
@@ -44,6 +48,12 @@ pub fn start() -> Result<()> {
     }
 }
 
+/// Create the tray icon and run its message loop.
+///
+/// # Safety
+///
+/// Runs on its own thread and only uses Win32 objects it creates; callers
+/// must not rely on any handle after it returns.
 unsafe fn tray_thread(ready: mpsc::Sender<bool>) {
     let instance = GetModuleHandleW(std::ptr::null());
     let class_name = wide("RetypeTrayWindow");
@@ -104,6 +114,11 @@ unsafe fn tray_thread(ready: mpsc::Sender<bool>) {
     Shell_NotifyIconW(NIM_DELETE, &data);
 }
 
+/// Tray icon window procedure.
+///
+/// # Safety
+///
+/// Called by Windows with valid message parameters for the tray window.
 unsafe extern "system" fn window_proc(
     window: HWND,
     message: u32,
@@ -132,6 +147,11 @@ unsafe extern "system" fn window_proc(
     }
 }
 
+/// Show the tray menu and run the chosen action.
+///
+/// # Safety
+///
+/// `window` must be the live tray window handle.
 unsafe fn show_menu(window: HWND) {
     let menu = CreatePopupMenu();
     if menu.is_null() {

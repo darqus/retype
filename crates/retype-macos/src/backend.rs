@@ -225,22 +225,27 @@ impl MacosPlatform {
 
     /// Whether the process may use Accessibility APIs (AX, event taps).
     pub fn accessibility_trusted(&self) -> bool {
+        // SAFETY: the call takes no arguments and only reads the process's
+        // trust state.
         unsafe { AXIsProcessTrusted() != 0 }
     }
 
     /// Whether Input Monitoring permission is granted.
     pub fn input_monitoring_granted(&self) -> bool {
+        // SAFETY: the call takes no arguments and only reads the permission.
         unsafe { CGPreflightListenEventAccess() }
     }
 
     /// Ask the system for Input Monitoring permission. Returns the current
     /// answer; the user may still need to change it in System Settings.
     pub fn request_input_monitoring(&self) -> bool {
+        // SAFETY: the call takes no arguments and only asks the system.
         unsafe { CGRequestListenEventAccess() }
     }
 
     /// Whether the process may post synthetic events.
     pub fn post_event_access(&self) -> bool {
+        // SAFETY: the call takes no arguments and only reads the permission.
         unsafe { CGPreflightPostEventAccess() }
     }
 
@@ -249,6 +254,7 @@ impl MacosPlatform {
     /// Returns the current answer; the user may still need to change it in
     /// System Settings.
     pub fn request_post_event_access(&self) -> bool {
+        // SAFETY: the call takes no arguments and only asks the system.
         unsafe { CGRequestPostEventAccess() }
     }
 
@@ -257,6 +263,8 @@ impl MacosPlatform {
     /// `None` means the element is not a known text control, so the caller
     /// proceeds conservatively with the normal transaction rules.
     pub fn focused_is_editable(&self) -> Option<bool> {
+        // SAFETY: the focused element reference is owned here and released on
+        // every path, and attribute values are type-checked before use.
         unsafe {
             let element_value = focused_ui_element()?;
             let element = element_value as AXUIElementRef;
@@ -293,6 +301,8 @@ impl MacosPlatform {
 
     /// Text selected in the focused control.
     pub fn selected_text(&self) -> Option<String> {
+        // SAFETY: the focused element reference is owned here and released on
+        // every path, and the attribute value is type-checked before use.
         unsafe {
             let element_value = focused_ui_element()?;
             let element = element_value as AXUIElementRef;
@@ -317,6 +327,9 @@ impl MacosPlatform {
 
     /// Replace the focused control's selection with `text`.
     pub fn set_selected_text(&self, text: &str) -> Result<()> {
+        // SAFETY: the element reference is released on every path, the bytes
+        // stay alive while the string is created, and the string is released
+        // after the call.
         unsafe {
             let element_value = focused_ui_element()
                 .ok_or_else(|| PlatformError::new("macOS: no focused control"))?;
@@ -370,10 +383,14 @@ unsafe fn focused_ui_element() -> Option<CFTypeRef> {
 
 impl LayoutController for MacosPlatform {
     fn layouts(&self) -> Result<Vec<LayoutInfo>> {
+        // SAFETY: the helper only uses CoreFoundation objects it owns and
+        // releases.
         unsafe { enumerate_layouts() }
     }
 
     fn active_layout(&self) -> Result<LayoutInfo> {
+        // SAFETY: the input source is null-checked and released here, and the
+        // id is copied before it is released.
         unsafe {
             let source = TISCopyCurrentKeyboardInputSource();
             if source.is_null() {
@@ -387,6 +404,8 @@ impl LayoutController for MacosPlatform {
     }
 
     fn set_layout(&mut self, id: &str) -> Result<()> {
+        // SAFETY: the source list is null-checked and released on every path,
+        // and array elements are only read within the reported count.
         unsafe {
             let array = TISCreateInputSourceList(std::ptr::null(), 0);
             if array.is_null() {
@@ -424,6 +443,8 @@ impl TextInjector for MacosPlatform {
             return Ok(());
         }
         let utf16: Vec<u16> = text.encode_utf16().collect();
+        // SAFETY: the created event is null-checked and released after
+        // posting, and `utf16` outlives the call that reads it.
         unsafe {
             let event = CGEventCreateKeyboardEvent(std::ptr::null(), 0, true);
             if event.is_null() {
@@ -456,12 +477,16 @@ impl TextInjector for MacosPlatform {
 
 impl SecureInputProvider for MacosPlatform {
     fn is_secure(&self) -> Result<bool> {
-        Ok(unsafe { IsSecureEventInputEnabled() } != 0)
+        // SAFETY: the call takes no arguments and only reads system state.
+        let secure = unsafe { IsSecureEventInputEnabled() };
+        Ok(secure != 0)
     }
 }
 
 impl AppContextProvider for MacosPlatform {
     fn foreground(&self) -> Result<AppContext> {
+        // SAFETY: every AX and CF value is null-checked and released before
+        // returning, and only type-checked values are cast.
         unsafe {
             let system = AXUIElementCreateSystemWide();
             if system.is_null() {
@@ -608,6 +633,8 @@ fn process_info(pid: i32) -> (Option<PathBuf>, Option<String>) {
         return (None, None);
     }
     let mut buffer = [0u8; 4096];
+    // SAFETY: the buffer is a local array whose length is passed, for a
+    // positive pid.
     let length =
         unsafe { proc_pidpath(pid, buffer.as_mut_ptr() as *mut c_void, buffer.len() as u32) };
     if length <= 0 {
@@ -621,6 +648,7 @@ fn process_info(pid: i32) -> (Option<PathBuf>, Option<String>) {
 }
 
 fn post_key(key: CGKeyCode, down: bool) -> Result<()> {
+    // SAFETY: the created event is null-checked and released after posting.
     unsafe {
         let event = CGEventCreateKeyboardEvent(std::ptr::null(), key, down);
         if event.is_null() {
@@ -652,27 +680,31 @@ impl MacosKeyCapture {
         let (ready_tx, ready_rx) = mpsc::channel();
         thread::Builder::new()
             .name("retype-macos-tap".into())
-            .spawn(move || unsafe {
-                let mask = (1u64 << K_CG_EVENT_KEY_DOWN) | (1u64 << K_CG_EVENT_KEY_UP);
-                let port = CGEventTapCreate(
-                    K_CG_SESSION_EVENT_TAP,
-                    K_CG_HEAD_INSERT_EVENT_TAP,
-                    K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
-                    mask,
-                    Some(tap_callback),
-                    std::ptr::null_mut(),
-                );
-                if port.is_null() {
-                    let _ = ready_tx.send(false);
-                    return;
+            .spawn(move || {
+                // SAFETY: the tap is checked before use, added to this
+                // thread's run loop, and the callback only reads events.
+                unsafe {
+                    let mask = (1u64 << K_CG_EVENT_KEY_DOWN) | (1u64 << K_CG_EVENT_KEY_UP);
+                    let port = CGEventTapCreate(
+                        K_CG_SESSION_EVENT_TAP,
+                        K_CG_HEAD_INSERT_EVENT_TAP,
+                        K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                        mask,
+                        Some(tap_callback),
+                        std::ptr::null_mut(),
+                    );
+                    if port.is_null() {
+                        let _ = ready_tx.send(false);
+                        return;
+                    }
+                    TAP_PORT.store(port as usize, Ordering::Relaxed);
+                    let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
+                    let run_loop = CFRunLoopGetCurrent();
+                    CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
+                    CGEventTapEnable(port, true);
+                    let _ = ready_tx.send(true);
+                    CFRunLoopRun();
                 }
-                TAP_PORT.store(port as usize, Ordering::Relaxed);
-                let source = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
-                let run_loop = CFRunLoopGetCurrent();
-                CFRunLoopAddSource(run_loop, source, kCFRunLoopCommonModes);
-                CGEventTapEnable(port, true);
-                let _ = ready_tx.send(true);
-                CFRunLoopRun();
             })
             .map_err(|error| PlatformError::new(error.to_string()))?;
         match ready_rx.recv() {

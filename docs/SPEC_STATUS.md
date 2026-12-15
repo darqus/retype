@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 24 · ❌ 10.
+Total: 120 requirements — ✅ 88 · 🟡 2 · 🟠 30 · ❌ 0.
 
 ## app-integration
 

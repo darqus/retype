@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod exclusion;
 pub mod layout_memory;
 pub mod replacement;
+pub mod selection;
 pub mod synthetic;
 pub mod text;
 
@@ -18,4 +19,5 @@ pub use layout_memory::LayoutMemory;
 pub use replacement::{
     ReplacementConfig, ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SkipReason,
 };
+pub use selection::SelectionTool;
 pub use synthetic::{KeySignature, SyntheticGuard};

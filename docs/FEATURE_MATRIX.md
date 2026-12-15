@@ -1,6 +1,6 @@
 # Feature matrix: Punto Switcher → Retype
 
-Status snapshot: 2026-12-11.
+Status snapshot: 2026-12-15. Requirement-level status is in `docs/SPEC_STATUS.md`.
 
 Status of every documented Punto behavior against this repository. The
 long-form behavior is in `openspec/changes/add-retype-desktop-switcher/`; the
@@ -37,21 +37,21 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Transliteration RU↔EN | 🟠 | Core + `translit` CLI on all shells; no hotkey |
-| Case inversion | 🟠 | Core + `case` CLI on all shells; no hotkey |
-| Number to words / currency | 🟠 | Core + `number` CLI on all shells; no hotkey |
-| Paste without formatting | ❌ | |
+| Transliteration RU↔EN | 🟠 | Core, `translit` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
+| Case inversion | 🟠 | Core, `case` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
+| Number to words / currency | 🟠 | Core, `number` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
+| Paste without formatting | ✅ | `Ctrl+Alt+V` re-owns the clipboard as plain text and pastes it (both Linux daemons) |
 | Clear formatting on copy | ❌ | |
-| Clipboard layout conversion | 🟠 | Linux CLI: `retype clipboard convert\|translit\|case`; no hotkey or UI |
-| Autocorrect snippets | 🟠 | Core expansion, cross-layout matching, `snippet = trigger => replacement` config, and a `|` cursor marker; no management UI |
+| Clipboard layout conversion | ✅ | `retype clipboard convert\|translit\|case`, the `Ctrl+Alt+Super+X` hotkey, and a tray item for conversion |
+| Autocorrect snippets | ✅ | Core expansion, cross-layout matching, `snippet = trigger => replacement` config, a `|` cursor marker, and a Snippets section in the settings |
 | Typo corrections | 🟠 | Edit-distance correction in the engine, on by default (`autocorrect = true`), tray toggle and settings entry; only unambiguous or unique-transposition candidates |
 
 ## Data and history
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Clipboard history | 🟠 | Opt-in polling capture in the Wayland daemon; bounded, de-duplicated, memory by default; CLI viewer `retype history` |
-| Diary | 🟠 | Opt-in; records lines on Enter per window; CLI viewer `retype diary` |
+| Clipboard history | ✅ | Opt-in polling capture in the Wayland daemon; bounded, de-duplicated, memory by default; CLI viewer, tray item, and hotkey |
+| Diary | ✅ | Opt-in; records lines on Enter per window; CLI viewer, tray item, and hotkey |
 | Diary password / encryption | 🟠 | Argon2 + ChaCha20-Poly1305 when `RETYPE_DIARY_PASSWORD` is set; no settings UI or keyring |
 
 ## UI and system integration
@@ -62,14 +62,14 @@ Legend:
 | Temporarily pause auto-switch | ✅ | Tray action, inactive tray icon, `Ctrl+Alt+Super+K`; not persisted |
 | Per-app layout memory | ✅ | `per-app-layout = true`; restores the last layout of each running application |
 | Floating indicator | ✅ | X11 only |
-| Flag-style indicator | ❌ | Text/badge label |
+| Flag-style indicator | ✅ | `indicator-flags = true` draws the RU/EN flags in the floating indicator |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
-| Configurable global hotkeys | 🟠 | Shared config supports custom chords and disabling actions; no settings UI |
-| Settings UI | 🟠 | CLI/config file and tray toggles; no window |
+| Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`; `none` disables an action |
+| Settings UI | ✅ | Dialog-based window (`retype --settings`) with every feature area, search, and keyboard navigation, plus CLI and tray toggles |
 | Sound on switch | ✅ | Linux; `sound = true` |
-| Per-event sounds | ❌ | |
+| Per-event sounds | ✅ | `sound-<event>` for off/click/beep/WAV; generated click needs no assets |
 | Autostart | ✅ | Shared `retype-startup` |
-| Search selected text | ❌ | |
+| Search selected text | ✅ | `Super+S` opens `search-url` with the primary selection (clipboard fallback) |
 | Multi-user mode | ❌ | Single user by design |
 
 ## Wayland and platforms

@@ -7,7 +7,7 @@ license.workspace = true
 description = "Cross-platform autostart for Retype"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Security",
     "Win32_System_Registry",

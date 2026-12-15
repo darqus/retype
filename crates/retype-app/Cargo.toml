@@ -23,7 +23,7 @@ futures-lite = "2"
 atspi = "0.24.0"
 argon2 = "0.5"
 ring = "0.17"
-libc = "0.2"
+libc.workspace = true
 
 [package.metadata.scripts]
 # Cargo Scripts panel: cargo run-script <name>

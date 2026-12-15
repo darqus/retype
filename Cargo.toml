@@ -28,6 +28,13 @@ codegen-units = 1
 # Unwind (the default) so a panic in a worker thread does not kill the whole
 # agent and so the input backend's Drop still releases the grab and held keys.
 
+[workspace.dependencies]
+arboard = { version = "3.7", default-features = false }
+evdev = "0.13"
+libc = "0.2"
+windows-sys = "0.61"
+zbus = "5"
+
 [workspace.metadata.scripts]
 # Visible in the Cargo Scripts VS Code panel via `cargo run-script <name>`.
 build = "cargo build --workspace"

@@ -367,6 +367,10 @@ USAGE:
     retype update check|verify <manifest> <file>
                                   check the signed update manifest or verify a
                                   downloaded package
+    retype update keygen <key-file>
+                                  generate an Ed25519 signing key
+    retype update sign <manifest> <key-file>
+                                  print the signed manifest
     retype data status|delete [--yes]
                                   inspect or delete all local Retype data
     retype --version              print the version
@@ -2404,6 +2408,65 @@ fn run_update_command(args: &[String], path: Option<&std::path::Path>) -> ExitCo
                 manifest.version, manifest.sha256
             );
             ExitCode::SUCCESS
+        }
+        Some("keygen") => {
+            let Some(key_path) = args.get(1) else {
+                eprintln!("retype: `update keygen` needs a path for the private key");
+                return ExitCode::FAILURE;
+            };
+            let (public, private) = match update::generate_keypair() {
+                Ok(pair) => pair,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let written = std::fs::write(key_path, format!("{private}\n")).and_then(|()| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600))?;
+                }
+                Ok(())
+            });
+            if let Err(error) = written {
+                eprintln!("retype: {key_path}: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!("private key: {key_path} (keep it off this machine's backups)");
+            println!("public key:  {public}");
+            println!("embed it with RETYPE_UPDATE_KEY at build time or set `update-key`");
+            ExitCode::SUCCESS
+        }
+        Some("sign") => {
+            let (Some(manifest_path), Some(key_path)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `update sign` needs a manifest path and a key file");
+                return ExitCode::FAILURE;
+            };
+            let text = match std::fs::read_to_string(manifest_path) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {manifest_path}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let key = match std::fs::read_to_string(key_path) {
+                Ok(key) => key,
+                Err(error) => {
+                    eprintln!("retype: {key_path}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match update::sign_manifest(&text, &key) {
+                Ok(signed) => {
+                    print!("{signed}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         Some(other) => {
             eprintln!("retype: unknown update action `{other}`");

@@ -131,6 +131,51 @@ pub fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
+/// Generate a signing key pair.
+///
+/// Returns the public key as hex (for `RETYPE_UPDATE_KEY` or `update-key`) and
+/// the private key as a hex-encoded PKCS#8 document.
+pub fn generate_keypair() -> Result<(String, String), String> {
+    use ring::rand::SystemRandom;
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+
+    let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+        .map_err(|_| "cannot generate an Ed25519 key".to_string())?;
+    let keypair = Ed25519KeyPair::from_pkcs8(document.as_ref())
+        .map_err(|_| "cannot read the generated key".to_string())?;
+    Ok((
+        encode_hex(keypair.public_key().as_ref()),
+        encode_hex(document.as_ref()),
+    ))
+}
+
+/// Sign a manifest that does not have a signature line yet.
+///
+/// The signature covers every byte before the `signature` line, exactly as
+/// [`Manifest::parse`] accumulates them.
+pub fn sign_manifest(text: &str, key_hex: &str) -> Result<String, String> {
+    use ring::signature::Ed25519KeyPair;
+
+    if text
+        .lines()
+        .any(|line| line.trim_start().starts_with("signature"))
+    {
+        return Err("the manifest is already signed".into());
+    }
+    let document = decode_hex(key_hex)?;
+    let keypair = Ed25519KeyPair::from_pkcs8(&document)
+        .map_err(|_| "the key is not a PKCS#8 Ed25519 private key".to_string())?;
+    let mut payload = text.to_string();
+    if !payload.ends_with('\n') {
+        payload.push('\n');
+    }
+    let signature = keypair.sign(payload.as_bytes());
+    Ok(format!(
+        "{payload}signature = {}\n",
+        encode_hex(signature.as_ref())
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +221,23 @@ mod tests {
         assert!(Manifest::parse("version = 1\nsignature = 00\nurl = x\n").is_err());
         assert!(Manifest::parse("version = 1\nurl = x\nsha256 = a\nmystery = 1\n").is_err());
         assert!(Manifest::parse("version = 1\nurl = x\n").is_err());
+    }
+
+    #[test]
+    fn generated_keys_sign_and_verify() {
+        let (public, private) = generate_keypair().unwrap();
+        let signed = sign_manifest(PAYLOAD, &private).unwrap();
+        let manifest = Manifest::parse(&signed).unwrap();
+        let key = decode_hex(&public).unwrap();
+        assert!(manifest.verify(&key).is_ok());
+        // A different key does not accept it.
+        let (other, _) = generate_keypair().unwrap();
+        assert!(manifest.verify(&decode_hex(&other).unwrap()).is_err());
+        // Signing twice is refused.
+        assert!(sign_manifest(&signed, &private).is_err());
+        // A manifest without a trailing newline is normalized first.
+        let signed = sign_manifest("version = 1\nurl = x\nsha256 = a", &private).unwrap();
+        assert!(Manifest::parse(&signed).unwrap().verify(&key).is_ok());
     }
 
     #[test]

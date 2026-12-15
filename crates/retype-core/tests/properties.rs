@@ -131,3 +131,21 @@ fn detector_never_switches_conservative_tokens() {
         }
     }
 }
+
+#[test]
+fn parsers_never_panic_on_random_text() {
+    use retype_core::diary::Diary;
+    use retype_core::history::ClipboardHistory;
+
+    // Structural characters, escapes, and multi-byte text: the parsers must
+    // return an error rather than panic.
+    let alphabet = "abcdefABCDEF0123456789АБВГДабвгд \t\n\r\\=:;,./'\"[]{}()#%$@!?-_+*<>|~`^&€🦀";
+    let mut state = 7;
+    for _ in 0..1_000 {
+        let text = random_text(&mut state, alphabet, 200);
+        let _ = Diary::from_text(&text);
+        let _ = ClipboardHistory::from_text(&text, 10, 100);
+        let _ = Layout::from_text(&text);
+        let _ = LanguageModel::from_text("en", &text);
+    }
+}

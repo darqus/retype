@@ -7,6 +7,7 @@ license.workspace = true
 description = "Experimental privileged Wayland input backend for Retype"
 
 [dependencies]
+zbus = "5"
 arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 evdev = "0.13"
 libc = "0.2"

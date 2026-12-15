@@ -119,6 +119,10 @@ burst-input test are still open. `scripts/soak.sh [seconds] [daemon]` keeps one
 daemon under synthetic typing on a private Xvfb display, checks that no token
 was lost, and reports the RSS range; run it with a long duration for the soak.
 
+`scripts/portal-check.sh` runs the ignored GlobalShortcuts test on a private
+session bus with an in-process fake portal: it creates a session, binds
+shortcuts, and checks that an `Activated` signal arrives by id.
+
 `scripts/atspi-check.sh` starts a private session bus with its own
 accessibility bus and registry daemon, then runs the ignored AT-SPI test: it
 registers the indicator's accessible object, reads its name, role, and extents

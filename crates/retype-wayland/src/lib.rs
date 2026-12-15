@@ -9,8 +9,10 @@ pub mod backend;
 pub mod keymap;
 pub mod layout_group;
 pub mod modifiers;
+pub mod portal;
 
 pub use access::{AccessError, InputAccess};
 pub use backend::WaylandInput;
 pub use keymap::WaylandKeymap;
 pub use modifiers::{ModifierState, TrackedKey};
+pub use portal::GlobalShortcuts;

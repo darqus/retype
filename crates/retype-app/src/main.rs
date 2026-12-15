@@ -127,10 +127,18 @@ fn main() -> ExitCode {
             }
         }
         Command::RunWayland => {
-            if !ensure_input_access() {
-                return ExitCode::FAILURE;
-            }
-            match run_wayland(cli.config_path.as_deref()) {
+            let result = if ensure_input_access() {
+                run_wayland(cli.config_path.as_deref())
+            } else if retype_wayland::portal::available() {
+                run_portal(cli.config_path.as_deref())
+            } else {
+                Err(
+                    "input access is required, and the GlobalShortcuts portal is \
+                     not available either"
+                        .into(),
+                )
+            };
+            match result {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("retype: {error}");
@@ -303,7 +311,9 @@ USAGE:
     retype x11 [--config PATH]     force the X11 backend
     retype wayland [--config PATH]
                                   force the privileged evdev/uinput backend
-                                  (requires `input-access request`)
+                                  (requires `input-access request`); without
+                                  access it falls back to the GlobalShortcuts
+                                  portal with automatic switching unavailable
     retype --diagnose [--config PATH]
                                   print the session, layouts, config, and
                                   backend capabilities
@@ -3242,6 +3252,137 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 refresh_tray_layout(&layout_state, &platform);
             }
         }
+    }
+}
+
+/// Run without input access: hotkeys come from the GlobalShortcuts portal.
+///
+/// Automatic switching needs key capture and is reported as unavailable. The
+/// tray, settings, layout switching through XWayland, and clipboard actions
+/// keep working.
+fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let Some(instance) = claim_instance()? else {
+        return Ok(());
+    };
+    let commands = instance.command_listener().map(start_ipc_commands);
+    install_shutdown_handlers();
+    let mut config = load_runtime_config(config_path);
+    configure_sounds(&config);
+    spawn_update_check(&config);
+
+    let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+    let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+    configure_agent(&mut agent, &config);
+    apply_layout_pair(&mut agent, &config);
+    let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
+    let sound_state = Arc::new(AtomicBool::new(config.sound));
+    let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
+    let layout_state = Arc::new(Mutex::new(String::from("?")));
+
+    // Layouts and switching still work through XWayland when it is present.
+    let mut x11 = retype_linux::X11Platform::connect().ok();
+    if let Some(platform) = &x11 {
+        if let Ok(active) = platform.active_layout() {
+            if let Some(language) = active.language {
+                agent.set_active_layout(&language);
+            }
+        }
+        refresh_tray_layout(&layout_state, platform);
+    }
+    let layouts: Vec<(String, String)> = x11
+        .as_ref()
+        .and_then(|platform| platform.layouts().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|layout| {
+            let label = layout.language.unwrap_or(layout.name).to_uppercase();
+            (layout.id, label)
+        })
+        .collect();
+    if config.indicator {
+        if let Err(error) = tray::spawn(
+            Arc::clone(&auto_switch_state),
+            Arc::clone(&sound_state),
+            Arc::clone(&autocorrect_state),
+            Arc::clone(&layout_state),
+            layouts,
+            config.ui_language,
+        ) {
+            eprintln!("retype: tray unavailable: {error}");
+        }
+    }
+
+    let shortcuts: Vec<(String, String)> = config
+        .hotkeys
+        .iter()
+        .filter_map(|(id, chord)| {
+            chord.map(|chord| (id.clone(), format!("Retype: {id} ({chord})")))
+        })
+        .collect();
+    let portal = retype_wayland::portal::GlobalShortcuts::connect(&shortcuts)
+        .map_err(|error| -> Box<dyn Error> { Box::new(error) })?;
+
+    eprintln!(
+        "retype {VERSION}: no input access; hotkeys use the GlobalShortcuts portal \
+         and automatic switching is unavailable"
+    );
+
+    let mut power = PowerState::new();
+    loop {
+        if SHUTDOWN.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if let Some(commands) = &commands {
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    IpcCommand::SwitchLayout(requested) => {
+                        if let Some(platform) = &mut x11 {
+                            if let Some(id) = resolve_layout_request(platform, &requested) {
+                                if let Err(error) = platform.set_layout(&id) {
+                                    eprintln!("retype: could not switch layout: {error}");
+                                }
+                            }
+                            refresh_tray_layout(&layout_state, platform);
+                        }
+                        tray::refresh();
+                    }
+                    IpcCommand::Quit => return Ok(()),
+                    IpcCommand::Restart => {
+                        restart_self();
+                        return Ok(());
+                    }
+                    IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::UpdateCheck => spawn_update_check(&config),
+                    IpcCommand::Reload => {
+                        config = load_runtime_config(config_path);
+                        apply_reloaded_config(
+                            &mut agent,
+                            &config,
+                            &auto_switch_state,
+                            &autocorrect_state,
+                            &sound_state,
+                        );
+                        tray::refresh();
+                    }
+                }
+            }
+        }
+        let Some(id) = portal.next_activation_timeout(power.poll_interval()) else {
+            continue;
+        };
+        if selection_tool(&id).is_some() {
+            notify_user("Selection conversion needs input access");
+            continue;
+        }
+        if handle_app_hotkey(&id) {
+            continue;
+        }
+        match agent.on_hotkey(&id) {
+            AgentAction::None => {}
+            _ => notify_user("This action needs input access"),
+        }
+        auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
+        tray::refresh();
     }
 }
 

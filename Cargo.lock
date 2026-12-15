@@ -1186,6 +1186,7 @@ dependencies = [
  "retype-linux",
  "retype-platform",
  "wl-clipboard-rs",
+ "zbus 5.19.0",
 ]
 
 [[package]]

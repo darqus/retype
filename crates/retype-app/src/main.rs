@@ -123,13 +123,18 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::RunWayland => match run_wayland(cli.config_path.as_deref()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("retype: {error}");
-                ExitCode::FAILURE
+        Command::RunWayland => {
+            if !ensure_input_access() {
+                return ExitCode::FAILURE;
             }
-        },
+            match run_wayland(cli.config_path.as_deref()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
         Command::Convert => run_text_command(true, &cli.positionals),
         Command::Detect => run_text_command(false, &cli.positionals),
@@ -1690,6 +1695,33 @@ fn run_input_access_command(args: &[String]) -> ExitCode {
         Some(other) => {
             eprintln!("retype: unknown input-access command `{other}`");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Ask for input access right away when an explicit feature needs it.
+fn ensure_input_access() -> bool {
+    if input_access::InputAccessStatus::detect().is_ready() {
+        return true;
+    }
+    let prompt = format!(
+        "Retype needs access to keyboard input and /dev/uinput for this feature.\n\
+         This will install {} (keylogger-level access; revoke with \
+         `retype input-access revoke`).",
+        input_access::RULE_PATH
+    );
+    if !confirm(&[], &prompt) {
+        return false;
+    }
+    match input_access::request() {
+        Ok(()) => {
+            println!("installed: {}", input_access::RULE_PATH);
+            println!("Access applies to the active session; re-login if it is still denied.");
+            input_access::InputAccessStatus::detect().is_ready()
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            false
         }
     }
 }

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Open the settings window on a private Xvfb display, screenshot it, close it.
 set -u
+# Keep the test off the user's session and accessibility buses.
+unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
 export DISPLAY=:97
 log=/tmp/opencode/settings-smoke.log
 

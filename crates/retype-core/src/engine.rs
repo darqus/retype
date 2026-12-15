@@ -215,6 +215,14 @@ impl Engine {
         let _ = self.buffer.push(c);
     }
 
+    /// Feed a Backspace without letting the engine decide.
+    ///
+    /// Mirrors [`Self::observe_char`] so a manual conversion still matches
+    /// what is in the field.
+    pub fn observe_backspace(&mut self) {
+        self.buffer.backspace();
+    }
+
     /// Feed a Backspace. Returns whether the buffer changed.
     pub fn on_backspace(&mut self) -> bool {
         self.last_switch = None;

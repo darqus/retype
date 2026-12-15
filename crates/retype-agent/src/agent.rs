@@ -381,6 +381,7 @@ impl Agent {
             match event.key {
                 Key::Char(c) => self.engine.observe_char(c),
                 Key::Space => self.engine.observe_char(' '),
+                Key::Backspace => self.engine.observe_backspace(),
                 _ => {}
             }
             return AgentAction::None;
@@ -881,6 +882,17 @@ mod tests {
         // Removing them again takes effect on the same context.
         agent.set_exclusions(ExclusionSet::default());
         assert!(!agent.is_excluded());
+    }
+
+    #[test]
+    fn paused_switching_mirrors_a_backspace() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_auto_switch(false);
+        typed(&mut agent, "ghbtn");
+        assert_eq!(agent.engine.buffer_len(), 5);
+        agent.on_key(press(Key::Backspace));
+        // The buffer must match the field for a manual conversion.
+        assert_eq!(agent.engine.buffer_len(), 4);
     }
 
     #[test]

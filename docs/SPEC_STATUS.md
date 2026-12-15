@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 71 · 🟡 2 · 🟠 35 · ❌ 12.
+Total: 120 requirements — ✅ 73 · 🟡 2 · 🟠 33 · ❌ 12.
 
 ## app-integration
 
@@ -143,7 +143,7 @@ Total: 120 requirements — ✅ 71 · 🟡 2 · 🟠 35 · ❌ 12.
 | Just-in-time permission requests | 🟠 |  |
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
 | Update integrity | ❌ | No updater exists yet. |
-| Documented threat model | 🟠 |  |
+| Documented threat model | ✅ | docs/THREAT_MODEL.md lists assets, protected and unprotected threats, and the permission boundary. |
 | Minimal accessibility data use | 🟠 |  |
 
 ## settings-and-sounds
@@ -169,7 +169,7 @@ Total: 120 requirements — ✅ 71 · 🟡 2 · 🟠 35 · ❌ 12.
 | Clipboard capture is opt-in | ✅ | Polling capture in the Wayland daemon only while `clipboard-history` is enabled. |
 | Bounded clipboard history | ✅ | Default 30 entries, de-duplicated, newest first. |
 | Clipboard entry limits | ✅ | Text only; oversized entries are skipped. |
-| Clipboard privacy | 🟠 | Memory by default, optional persistence with 0600 files; skipped during secure input and replacements. No encryption. |
+| Clipboard privacy | ✅ | Memory by default, optional persistence with 0600 files, sealed when a password is set; skipped during secure input and replacements. |
 | Clipboard history actions | ✅ | CLI and the zenity `retype history view` (copy, convert, transliterate, save to diary, clear) |
 | Diary is opt-in | ✅ |  |
 | Diary record rules | 🟠 | Lines recorded on Enter per window, with exclusions and secure input respected; `Ctrl+Super+Alt+C` saves the selection and `diary-clipboard` auto-saves copies. |

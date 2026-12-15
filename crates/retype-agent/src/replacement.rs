@@ -296,6 +296,16 @@ mod tests {
     }
 
     #[test]
+    fn a_combined_grapheme_is_one_backspace() {
+        let mut target = TestTarget::new();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        // Two code points, one grapheme cluster.
+        let outcome = executor.execute(&request("ru", "e\u{301}", "ё"));
+        assert_eq!(outcome, ReplacementOutcome::Replaced);
+        assert_eq!(target.injector.backspaces, 1);
+    }
+
+    #[test]
     fn moves_the_caret_after_expanding() {
         let mut target = TestTarget::new();
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());

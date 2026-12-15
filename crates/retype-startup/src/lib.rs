@@ -4,6 +4,8 @@
 //! the per-user `Run` registry key. Each platform exposes the same
 //! `enable`/`disable`/`is_enabled`/`location` API.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 

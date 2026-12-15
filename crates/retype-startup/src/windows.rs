@@ -24,6 +24,8 @@ pub fn is_enabled() -> bool {
     let value = wide(VALUE_NAME);
     let mut buffer = [0u16; 1024];
     let mut size = (buffer.len() * 2) as u32;
+    // SAFETY: the key and value names are NUL-terminated UTF-16 strings, and
+    // `buffer` is valid for the `size` bytes reported to the API.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
@@ -45,6 +47,8 @@ pub fn enable() -> io::Result<StartupLocation> {
     data.push(0);
     let key = wide(RUN_KEY);
     let value = wide(VALUE_NAME);
+    // SAFETY: the key and value names are NUL-terminated UTF-16 strings, and
+    // `data` is a NUL-terminated string whose byte length is passed.
     let status = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
@@ -65,6 +69,7 @@ pub fn enable() -> io::Result<StartupLocation> {
 pub fn disable() -> io::Result<bool> {
     let key = wide(RUN_KEY);
     let value = wide(VALUE_NAME);
+    // SAFETY: both names are NUL-terminated UTF-16 strings.
     let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), value.as_ptr()) };
     match status {
         ERROR_SUCCESS => Ok(true),

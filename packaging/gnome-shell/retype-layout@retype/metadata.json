@@ -1,0 +1,7 @@
+{
+  "uuid": "retype-layout@retype",
+  "name": "Retype Layout Bridge",
+  "description": "Writes the active keyboard layout group to $XDG_RUNTIME_DIR/retype-layout so Retype knows the exact layout.",
+  "shell-version": ["45", "46", "47", "48", "49"],
+  "version": 1
+}

@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 78 · 🟡 2 · 🟠 28 · ❌ 12.
+Total: 120 requirements — ✅ 79 · 🟡 2 · 🟠 27 · ❌ 12.
 
 ## app-integration
 
@@ -124,7 +124,7 @@ Total: 120 requirements — ✅ 78 · 🟡 2 · 🟠 28 · ❌ 12.
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
 | Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend, runtime-exercised in a GNOME/XWayland session. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Layout-switch is the default; paste remains available. |
-| Single instance | 🟠 | The session socket also carries layout, quit, and restart commands; no IPC yet to open a window in the running instance. |
+| Single instance | ✅ | One agent per session; a second `retype --settings` opens the window in the running daemon over its socket; stale sockets are reclaimed |
 | Command-line interface | ✅ |  |
 | Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |
 | Upgrade and update behavior | ❌ |  |

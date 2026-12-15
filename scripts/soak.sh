@@ -7,14 +7,32 @@
 #
 # usage: scripts/soak.sh [seconds] [daemon binary]
 set -u
-# Keep the test off the user's session and accessibility buses.
-unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
 seconds=${1:-60}
 daemon=${2:-target/release/retype}
 work=${TMPDIR:-/tmp}/opencode/soak
-rm -rf "$work"
-mkdir -p "$work/config/retype" "$work/data" "$work/run"
-chmod 700 "$work/run"
+
+# Re-run inside a private session bus: the daemon needs an accessibility bus
+# (secure-input state), and the user's buses must stay untouched.
+if [ -z "${RETYPE_SOAK_SESSION:-}" ]; then
+    rm -rf "$work"
+    mkdir -p "$work/run"
+    chmod 700 "$work" "$work/run"
+    unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
+    export RETYPE_SOAK_SESSION=1
+    exec env XDG_RUNTIME_DIR="$work/run" dbus-run-session -- "$0" "$@"
+fi
+
+mkdir -p "$work/config/retype" "$work/data"
+# The registry daemon must run by hand: the private bus has no systemd to
+# activate it. Without it the daemon treats secure-input state as unknown and
+# refuses to replace text.
+a11y=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
+    --method org.a11y.Bus.GetAddress 2>/dev/null | sed "s/^('//; s/',)$//")
+registry_pid=""
+if [ -n "$a11y" ]; then
+    AT_SPI_BUS_ADDRESS="$a11y" /usr/libexec/at-spi2-registryd >/dev/null 2>&1 &
+    registry_pid=$!
+fi
 # Paste injection keeps the X keymap stable, so xdotool always types the
 # phrase it was given even while conversions happen.
 printf 'indicator = false\nsound = false\nauto-switch = true\ninjection = paste\n' \
@@ -39,7 +57,7 @@ if ! xdotool getdisplaygeometry >/dev/null 2>&1; then
 fi
 
 cleanup() {
-    kill "$daemon_pid" "$xterm_pid" "$xvfb" 2>/dev/null
+    kill "$daemon_pid" "$xterm_pid" "$xvfb" ${registry_pid:-} 2>/dev/null
     wait 2>/dev/null
 }
 daemon_pid=""

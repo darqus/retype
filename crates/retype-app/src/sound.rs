@@ -283,6 +283,16 @@ mod tests {
     }
 
     #[test]
+    fn every_configured_event_has_a_sound() {
+        for id in retype_config::SoundSettings::EVENTS {
+            assert!(
+                SoundEvent::from_id(id).is_some(),
+                "no sound event for `{id}`"
+            );
+        }
+    }
+
+    #[test]
     fn event_choices_follow_the_configuration() {
         set_event(SoundEvent::Selection, "beep");
         assert_eq!(choice(SoundEvent::Selection), Choice::Beep);

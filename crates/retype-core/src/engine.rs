@@ -418,6 +418,29 @@ impl Engine {
         EngineAction::None
     }
 
+    /// Expand the snippet matching the token being typed.
+    ///
+    /// Used by the expansion hotkey, which works before a word boundary.
+    pub fn expand_current(&mut self) -> EngineAction {
+        let Some(token) = self.buffer.current() else {
+            return EngineAction::None;
+        };
+        if !token.is_usable() {
+            return EngineAction::None;
+        }
+        let active_id = self.active_layout.clone();
+        let Some(expansion) = self.snippet_expansion(&token.core, &active_id) else {
+            return EngineAction::None;
+        };
+        let replacement_raw =
+            self.raw_with_surroundings(&token.raw, &token.core, &expansion.replacement, &active_id);
+        let target = self.active_layout.clone();
+        with_cursor(
+            self.commit(target, token.raw, replacement_raw, false),
+            expansion.cursor_from_end,
+        )
+    }
+
     fn snippet_expansion(&self, core: &str, active: &str) -> Option<Expansion> {
         if let Some(expansion) = self.snippets.expand(core) {
             return Some(expansion);
@@ -1029,6 +1052,22 @@ mod tests {
         let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
         engine.set_autocorrect(false);
         assert_eq!(type_text(&mut engine, "звукт "), EngineAction::None);
+    }
+
+    #[test]
+    fn expands_the_current_token_on_demand() {
+        let mut engine = Engine::new(
+            default_pair(),
+            RuleSet::default(),
+            Detector::default_ru_en(),
+            "en",
+        );
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("btw", "by the way")]));
+        assert_eq!(type_text(&mut engine, "btw"), EngineAction::None);
+        match engine.expand_current() {
+            EngineAction::Switch { converted, .. } => assert_eq!(converted, "by the way"),
+            other => panic!("expected expansion, got {other:?}"),
+        }
     }
 
     #[test]

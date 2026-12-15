@@ -1144,8 +1144,7 @@ pub fn is_keyboard(keys: &AttributeSetRef<KeyCode>) -> bool {
         && keys.contains(KeyCode::KEY_ENTER)
 }
 
-/// Discard events queued on a device without blocking.
-///
+/// Discard events queued on a device without blocking.///
 /// The device fd is blocking, so poll with a zero timeout before each read;
 /// a plain read would wait for the next key forever.
 fn drain_device(fd: &OwnedFd) {
@@ -1231,6 +1230,7 @@ fn spawn_keyboard(
     thread::Builder::new()
         .name(format!("retype-evdev-{}", path.display()))
         .spawn(move || {
+            let debug = std::env::var_os("RETYPE_DEBUG").is_some();
             loop {
                 let Ok(events) = device.fetch_events() else {
                     break;
@@ -1238,6 +1238,14 @@ fn spawn_keyboard(
                 for event in events {
                     if event.event_type() != EventType::KEY {
                         continue;
+                    }
+                    if debug {
+                        // Time from the kernel timestamp to this thread: the
+                        // hook's share of the latency budget.
+                        let lag = std::time::SystemTime::now()
+                            .duration_since(event.timestamp())
+                            .unwrap_or_default();
+                        eprintln!("retype: evdev lag {} us", lag.as_micros());
                     }
                     let key = RawKey {
                         keycode: event.code(),

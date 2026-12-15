@@ -1146,6 +1146,10 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     continue;
                 }
                 if id == "search-selection" {
+                    if secure.get() {
+                        notify_user("Not while secure input is active");
+                        continue;
+                    }
                     search_for(
                         platform.read_primary_selection().unwrap_or(None),
                         &config.search_url,
@@ -1153,6 +1157,10 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     continue;
                 }
                 if id == "paste-plain" {
+                    if secure.get() {
+                        notify_user("Not while secure input is active");
+                        continue;
+                    }
                     let text = retype_linux::clipboard::SystemClipboard::open()
                         .ok()
                         .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
@@ -1167,6 +1175,10 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                         }
                         _ => notify_user("The clipboard has no text"),
                     }
+                    continue;
+                }
+                if id == "convert-clipboard" && secure.get() {
+                    notify_user("Not while secure input is active");
                     continue;
                 }
                 if handle_app_hotkey(&id) {
@@ -2213,6 +2225,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 continue;
             }
             if id == "search-selection" {
+                if secure.get() {
+                    notify_user("Not while secure input is active");
+                    continue;
+                }
                 let text = input.read_primary_selection().unwrap_or(None).or_else(|| {
                     retype_linux::clipboard::SystemClipboard::open()
                         .ok()
@@ -2222,6 +2238,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 continue;
             }
             if id == "paste-plain" {
+                if secure.get() {
+                    notify_user("Not while secure input is active");
+                    continue;
+                }
                 let text = retype_linux::clipboard::SystemClipboard::open()
                     .ok()
                     .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
@@ -2239,6 +2259,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     }
                     _ => notify_user("The clipboard has no text"),
                 }
+                continue;
+            }
+            if id == "convert-clipboard" && secure.get() {
+                notify_user("Not while secure input is active");
                 continue;
             }
             if handle_app_hotkey(&id) {

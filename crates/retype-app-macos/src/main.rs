@@ -61,6 +61,15 @@ mod app {
         Ok(())
     }
 
+    /// Open a System Settings privacy pane, where possible.
+    fn open_privacy_pane(anchor: &str) {
+        let _ = std::process::Command::new("open")
+            .arg(format!(
+                "x-apple.systempreferences:com.apple.preference.security?{anchor}"
+            ))
+            .spawn();
+    }
+
     pub fn run() -> Result<(), Box<dyn Error>> {
         let config = match retype_config::Config::load(None) {
             Ok(config) => config,
@@ -72,16 +81,23 @@ mod app {
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
         let mut platform = MacosPlatform::new();
         if !platform.accessibility_trusted() {
-            eprintln!("macOS: Accessibility permission is required to capture keys.");
+            eprintln!(
+                "macOS: Accessibility permission lets Retype capture keys and \
+                 read the focused control; opening the System Settings pane."
+            );
+            open_privacy_pane("Privacy_Accessibility");
         }
         if !platform.input_monitoring_granted() {
             eprintln!("macOS: Input Monitoring permission is required to capture keys.");
             let _ = platform.request_input_monitoring();
         }
+        if !platform.post_event_access() {
+            let _ = platform.request_post_event_access();
+        }
         if !platform.accessibility_trusted() || !platform.input_monitoring_granted() {
             eprintln!(
-                "Open System Settings → Privacy & Security, add `retype-mac` to \
-                 Accessibility and Input Monitoring, then restart."
+                "Grant both permissions to `retype-mac`, then restart it: \
+                 nothing is switched until they are verified."
             );
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,

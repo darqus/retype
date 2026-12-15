@@ -175,6 +175,7 @@ unsafe extern "C" {
     fn CGPreflightListenEventAccess() -> bool;
     fn CGRequestListenEventAccess() -> bool;
     fn CGPreflightPostEventAccess() -> bool;
+    fn CGRequestPostEventAccess() -> bool;
     fn CGEventKeyboardGetUnicodeString(
         event: CGEventRef,
         max_string_length: usize,
@@ -228,6 +229,14 @@ impl MacosPlatform {
     /// Whether the process may post synthetic events.
     pub fn post_event_access(&self) -> bool {
         unsafe { CGPreflightPostEventAccess() }
+    }
+
+    /// Ask the system for permission to post synthetic events.
+    ///
+    /// Returns the current answer; the user may still need to change it in
+    /// System Settings.
+    pub fn request_post_event_access(&self) -> bool {
+        unsafe { CGRequestPostEventAccess() }
     }
 
     /// Whether the focused element accepts text, when the system knows.

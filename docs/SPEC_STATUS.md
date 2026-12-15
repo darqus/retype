@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 93 · 🟡 2 · 🟠 25 · ❌ 0.
+Total: 120 requirements — ✅ 94 · 🟡 2 · 🟠 24 · ❌ 0.
 
 ## app-integration
 
@@ -107,7 +107,7 @@ Total: 120 requirements — ✅ 93 · 🟡 2 · 🟠 25 · ❌ 0.
 | --- | --- | --- |
 | Keyboard hook latency | 🟠 | Core decision path ~1–3 µs; evdev delivery lag over 278 samples on Xvfb: p50 27 µs, p95 55 µs, p99 69 µs, max 80 µs (`RETYPE_DEBUG=1`). End-to-end p99 on real hardware not measured |
 | Bounded memory | ✅ |  |
-| Idle resource usage | 🟠 | Measured: 0.20% CPU and ~21 MB RSS while idle in an Xvfb session (10 s sample) after backing off the command poll; no battery check. |
+| Idle resource usage | ✅ | 0.20% CPU and ~21 MB RSS while idle in an Xvfb session (10 s sample); the loops block on events instead of busy-polling, and on battery the command poll backs off from 200 ms to 1 s (power state re-read once a minute) |
 | Input ordering and no loss | ✅ | Owned evdev input forwards every event exactly once in order with a bounded held queue; the slow-typing regression passes at 120/300/600 ms. |
 | Watchdog and self-recovery | 🟠 | Replacement-grab watchdog; a dead keyboard reader frees its device so the hotplug watcher reopens it. No supervisor for the whole daemon |
 | Crash isolation | 🟠 | Release builds unwind, so a worker panic no longer aborts the agent, and the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set. No supervisor. |

@@ -2035,6 +2035,56 @@ enum IpcCommand {
 /// How long the daemon waits for a key before checking commands again.
 const COMMAND_POLL: Duration = Duration::from_millis(200);
 
+/// Slower wake-ups while the machine runs on battery.
+const COMMAND_POLL_BATTERY: Duration = Duration::from_millis(1000);
+
+/// How often the battery state is re-read.
+const POWER_CHECK: Duration = Duration::from_secs(60);
+
+/// Whether a power-supply status means the machine runs on battery.
+fn battery_status_is_discharging(status: &str) -> bool {
+    status.trim().eq_ignore_ascii_case("Discharging")
+}
+
+/// Whether any battery is discharging right now.
+fn on_battery() -> bool {
+    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        std::fs::read_to_string(entry.path().join("status"))
+            .is_ok_and(|status| battery_status_is_discharging(&status))
+    })
+}
+
+/// Cached battery state, so the sysfs tree is not read on every wake-up.
+struct PowerState {
+    on_battery: bool,
+    checked: Instant,
+}
+
+impl PowerState {
+    fn new() -> Self {
+        Self {
+            on_battery: on_battery(),
+            checked: Instant::now(),
+        }
+    }
+
+    /// How long to wait before the next command check.
+    fn poll_interval(&mut self) -> Duration {
+        if self.checked.elapsed() >= POWER_CHECK {
+            self.on_battery = on_battery();
+            self.checked = Instant::now();
+        }
+        if self.on_battery {
+            COMMAND_POLL_BATTERY
+        } else {
+            COMMAND_POLL
+        }
+    }
+}
+
 /// Directories holding this user's Retype data.
 fn user_data_paths() -> Vec<PathBuf> {
     let mut paths = Vec::new();
@@ -2773,6 +2823,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     // A run of typed text whose conversion waits for the input to pause, so a
     // replacement never races the next keystroke.
     let mut deferred: Option<Deferred> = None;
+    let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
             return Ok(());
@@ -2865,7 +2916,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 }
             }
         } else {
-            match next_x11_event_timeout(&mut platform, &mut queued, COMMAND_POLL)? {
+            match next_x11_event_timeout(&mut platform, &mut queued, power.poll_interval())? {
                 Some(event) => event,
                 None => continue,
             }
@@ -3660,6 +3711,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
+    let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
             return Ok(());
@@ -3733,7 +3785,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                 }
             }
         } else {
-            match input.next_key_timeout(COMMAND_POLL)? {
+            match input.next_key_timeout(power.poll_interval())? {
                 Some(event) => event,
                 None => continue,
             }
@@ -4886,6 +4938,15 @@ mod tests {
         assert!(!chord("convert-selection").matches(&Key::Pause, false, false, false, false));
         let function: retype_platform::HotkeyChord = "ctrl-shift-f9".parse().expect("valid chord");
         assert!(function.matches(&Key::Function(9), true, false, true, false));
+    }
+
+    #[test]
+    fn battery_status_is_recognized() {
+        assert!(battery_status_is_discharging("Discharging\n"));
+        assert!(battery_status_is_discharging("discharging"));
+        assert!(!battery_status_is_discharging("Charging"));
+        assert!(!battery_status_is_discharging("Full"));
+        assert!(!battery_status_is_discharging(""));
     }
 
     #[test]

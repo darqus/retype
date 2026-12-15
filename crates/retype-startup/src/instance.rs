@@ -1,8 +1,8 @@
 //! Single-instance guard for the agent.
 //!
 //! One agent per user session. Unix binds a socket in the runtime directory;
-//! Windows creates a named mutex. A second launch gets [`InstanceError`]`::`
-//! [`AlreadyRunning`] instead of starting a second daemon.
+//! Windows creates a named mutex. A second launch gets
+//! [`InstanceError::AlreadyRunning`] instead of starting a second daemon.
 
 use std::fmt;
 

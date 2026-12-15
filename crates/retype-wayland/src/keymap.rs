@@ -13,7 +13,9 @@ pub const X11_KEYCODE_OFFSET: u16 = 8;
 /// A key to emit through uinput.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvdevKey {
+    /// evdev key code.
     pub keycode: u16,
+    /// Whether Shift must be held.
     pub shift: bool,
 }
 
@@ -24,12 +26,14 @@ pub struct WaylandKeymap {
 }
 
 impl WaylandKeymap {
+    /// Connect to XWayland's keymap.
     pub fn connect() -> Result<Self> {
         Ok(Self {
             x11: X11Platform::connect()?,
         })
     }
 
+    /// The underlying X11 platform.
     pub fn x11(&self) -> &X11Platform {
         &self.x11
     }

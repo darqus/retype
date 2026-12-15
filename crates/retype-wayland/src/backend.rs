@@ -29,6 +29,7 @@ use crate::keymap::WaylandKeymap;
 use crate::layout_group;
 use crate::modifiers::{ModifierState, TrackedKey};
 
+/// Name of the uinput keyboard, also used to skip it when scanning devices.
 pub const VIRTUAL_DEVICE_NAME: &str = "Retype virtual keyboard";
 /// Maximum raw key events retained while a replacement owns input.
 pub const HELD_KEY_QUEUE_LIMIT: usize = 256;
@@ -77,7 +78,9 @@ const KEY_INSERT: u16 = 110;
 /// A key event as delivered by evdev.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RawKey {
+    /// evdev key code.
     pub keycode: u16,
+    /// 0 release, 1 press, 2 autorepeat.
     pub value: i32,
 }
 

@@ -10,6 +10,7 @@ use unicode_segmentation::UnicodeSegmentation;
 /// What to replace and where.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplacementRequest {
+    /// Layout that the converted text belongs to.
     pub target_layout: String,
     /// Text currently in the field.
     pub typed: String,
@@ -22,29 +23,45 @@ pub struct ReplacementRequest {
 /// Why a replacement was not attempted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SkipReason {
+    /// Secure input is active.
     SecureInput,
     /// Secure-input state could not be determined; fail closed.
     SecureInputUnknown,
+    /// There is nothing to replace.
     EmptyText,
+    /// The conversion would not change the text.
     NoChange,
+    /// The token is longer than the configured bound.
     TooLong,
 }
 
 /// Result of a replacement attempt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReplacementOutcome {
+    /// The text was replaced.
     Replaced,
+    /// Nothing was changed, for the given reason.
     Skipped(SkipReason),
+    /// The target could not be prepared for injection.
     PrepareFailed(PlatformError),
+    /// The active layout could not be read.
     LayoutReadFailed(PlatformError),
+    /// The layout could not be switched.
     LayoutSwitchFailed(PlatformError),
+    /// Deleting the typed text failed.
     DeleteFailed {
+        /// What failed.
         error: PlatformError,
+        /// Whether the original layout was put back.
         layout_restored: bool,
     },
+    /// Typing the replacement failed.
     TypeFailed {
+        /// What failed.
         error: PlatformError,
+        /// Whether the original layout was put back.
         layout_restored: bool,
+        /// Whether the original text was put back.
         text_restored: bool,
     },
 }
@@ -52,6 +69,7 @@ pub enum ReplacementOutcome {
 /// Bounds for the replacement.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReplacementConfig {
+    /// Longest token, in grapheme clusters, that may be replaced.
     pub max_typed_len: usize,
 }
 
@@ -68,10 +86,12 @@ pub struct ReplacementExecutor<'a> {
 }
 
 impl<'a> ReplacementExecutor<'a> {
+    /// Executor for one target with the given bounds.
     pub fn new(target: &'a mut dyn ReplacementTarget, config: ReplacementConfig) -> Self {
         Self { target, config }
     }
 
+    /// Run one replacement, verifying and rolling back where possible.
     pub fn execute(&mut self, request: &ReplacementRequest) -> ReplacementOutcome {
         match self.target.is_secure() {
             Ok(true) => return ReplacementOutcome::Skipped(SkipReason::SecureInput),

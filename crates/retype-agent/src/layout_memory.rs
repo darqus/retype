@@ -25,6 +25,7 @@ impl Default for LayoutMemory {
 }
 
 impl LayoutMemory {
+    /// Memory for at most `capacity` applications (at least one).
     pub fn new(capacity: usize) -> Self {
         Self {
             layouts: HashMap::new(),

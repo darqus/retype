@@ -5,8 +5,11 @@ use crate::text;
 /// Tool applied to clipboard text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardTool {
+    /// Convert between the layout pair.
     Convert,
+    /// Transliterate Russian to Latin or back.
     Transliterate,
+    /// Invert letter case.
     Case,
 }
 

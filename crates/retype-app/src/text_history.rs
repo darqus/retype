@@ -807,6 +807,25 @@ mod tests {
     }
 
     #[test]
+    fn private_files_are_user_only() {
+        let dir =
+            std::env::temp_dir().join(format!("retype-private-history-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("data.txt");
+        write_private(Some(path.clone()), "secret").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "secret");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            let file_mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn dates_are_computed_from_timestamps() {
         assert_eq!(date_string(0), "1970-01-01");
         assert_eq!(date_string(86_400), "1970-01-02");

@@ -138,7 +138,7 @@ Total: 120 requirements — ✅ 99 · 🟡 13 · 🟠 8 · ❌ 0.
 | No typed text in logs | ✅ | Characters are never logged by default; text appears only with the explicit `RETYPE_DEBUG_TEXT` switch. |
 | Data minimization and retention | ✅ | Tokens are dropped after a decision, history is bounded, and disabling clipboard persistence deletes the stored file. |
 | Sensitive input protection | 🟠 | AT-SPI on Linux plus logind LockedHint for the lock screen; UI Automation and `ES_PASSWORD` on Windows; secure input on macOS. Lock state not runtime-tested |
-| Local file protection | 🟠 | Unix: directories 0700 and files 0600 for config, data, and the sound cache (Windows ACLs unverified) |
+| Local file protection | 🟠 | Unix: directories 0700 and files 0600 for config, data, the instance socket, and the sound cache, covered by tests (Windows ACLs unverified, no Windows machine) |
 | Encryption at rest | ✅ | Diary and clipboard history are sealed with Argon2id + ChaCha20-Poly1305 when their password environment variable is set. |
 | Just-in-time permission requests | 🟡 | Linux: `retype wayland` offers to install the input-access rule when it is missing. macOS: explains each permission, opens the Accessibility pane, and prompts for Input Monitoring and event posting before claiming anything works; not runtime-tested |
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |

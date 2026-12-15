@@ -1408,6 +1408,23 @@ rule-off = пример => deny, contains
     }
 
     #[test]
+    fn saved_config_is_private() {
+        let dir = std::env::temp_dir().join(format!("retype-private-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("config.conf");
+        Config::default().save(Some(&path)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            let file_mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn repeated_saves_leave_no_temporary_files() {
         let path =
             std::env::temp_dir().join(format!("retype-repeated-save-{}.conf", std::process::id()));

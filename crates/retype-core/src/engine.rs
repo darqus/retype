@@ -1148,6 +1148,58 @@ mod tests {
     }
 
     #[test]
+    fn fuzzed_input_never_panics_or_overflows() {
+        let mut engine = Engine::new(
+            default_pair(),
+            RuleSet::default(),
+            Detector::default_ru_en(),
+            "en",
+        );
+        let pool: Vec<char> =
+            "abcdefghijklmnopqrstuvwxyzабвгдеёжзийклмнопрстуфхцчшщъыьэюя ,.;:!?-_/@&0123456789"
+                .chars()
+                .collect();
+        let mut seed: u64 = 0x5eed_1234;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize
+        };
+        for _ in 0..50_000 {
+            if next() % 20 < 3 {
+                engine.on_backspace();
+            } else {
+                let c = pool[next() % pool.len()];
+                let _ = engine.on_char(c);
+            }
+            assert!(engine.buffer_len() <= crate::buffer::DEFAULT_MAX_TOKEN);
+        }
+    }
+
+    #[test]
+    fn fuzzed_conversion_never_panics() {
+        let pair = default_pair();
+        let pool: Vec<char> = "abcxyzабвгдеёжзий ,.;!?-_/&0123".chars().collect();
+        let mut seed: u64 = 0xfeed_beef;
+        let mut next = move || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as usize
+        };
+        for _ in 0..5_000 {
+            let len = next() % 64;
+            let text: String = (0..len).map(|_| pool[next() % pool.len()]).collect();
+            for from in ["en", "ru"] {
+                for mode in [ConversionMode::Text, ConversionMode::Strict] {
+                    let _ = pair.convert_from(&text, from, mode);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn set_pair_replaces_the_active_layout_only_when_missing() {
         let mut engine = Engine::new(
             default_pair(),

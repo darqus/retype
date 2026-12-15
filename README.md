@@ -126,11 +126,13 @@ crates/
 ├── retype-startup      # shared autostart (desktop file, LaunchAgent, registry)
 ├── retype-platform     # platform traits and shared types
 ├── retype-linux        # X11 backend, Wayland detection
+├── retype-wayland      # privileged evdev/uinput backend, GlobalShortcuts
 ├── retype-windows      # Windows backend (hook, layout, injection)
+├── retype-macos        # macOS backend (event tap, TIS, CGEvent, AX)
 ├── retype-app          # Linux desktop agent, tray, settings
 ├── retype-app-windows  # thin Windows agent shell
-├── retype-macos        # macOS backend (event tap, TIS, CGEvent, AX)
-└── retype-app-macos    # thin macOS agent shell
+├── retype-app-macos    # thin macOS agent shell
+└── retype-testbed      # developer harness for the input path
 ```
 
 The decision loop is shared: the Linux daemon and the Windows and macOS

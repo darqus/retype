@@ -293,6 +293,8 @@ pub struct X11Platform {
     indicator_drag: Option<(i16, i16, i16, i16)>,
     /// Keep the indicator above other windows.
     indicator_pinned: bool,
+    /// Localize the indicator's accessible name in Russian.
+    indicator_russian: bool,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -362,6 +364,7 @@ impl X11Platform {
             indicator_position: (20, 20),
             indicator_drag: None,
             indicator_pinned: false,
+            indicator_russian: false,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -780,6 +783,11 @@ impl X11Platform {
         }
     }
 
+    /// Localize the indicator's accessible name.
+    pub fn set_indicator_language(&mut self, russian: bool) {
+        self.indicator_russian = russian;
+    }
+
     /// Keep the floating indicator above other windows.
     pub fn set_indicator_pinned(&mut self, pinned: bool) {
         self.indicator_pinned = pinned;
@@ -949,7 +957,13 @@ impl X11Platform {
     /// Publish the indicator state as its window name, so window lists and
     /// assistive tooling can read the layout and the auto-switch state.
     fn set_indicator_name(&self, window: u32, text: &str, auto_switch: bool) -> Result<()> {
-        let state = if auto_switch {
+        let state = if self.indicator_russian {
+            if auto_switch {
+                "автопереключение вкл"
+            } else {
+                "автопереключение выкл"
+            }
+        } else if auto_switch {
             "auto-switch on"
         } else {
             "auto-switch off"

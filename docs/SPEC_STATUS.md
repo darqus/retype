@@ -84,7 +84,7 @@ Total: 120 requirements — ✅ 98 · 🟡 6 · 🟠 16 · ❌ 0.
 | Application menu | ✅ | Auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit |
 | Floating indicator | ✅ |  |
 | Indicator appearance | ✅ | Text or flag style (`indicator-flags`), `indicator-bright`, drag/pin, and a DPI-derived scale (verified 80x32 at 96 dpi, 160x64 at 192 dpi) |
-| Indicator accessibility and localization | 🟠 | `ui-language = en|ru` localizes the tray; the floating indicator publishes `WM_NAME`/`_NET_WM_NAME` but has no AT-SPI object yet. |
+| Indicator accessibility and localization | 🟠 | `ui-language = en|ru` localizes the tray and the floating indicator's published name (`WM_NAME`/`_NET_WM_NAME`, applied live on reload); there is no AT-SPI object yet, so screen readers cannot see it. |
 | Menu reflects real state | ✅ | Auto-switch state and layout label follow XKB state changes. |
 
 ## layout-core

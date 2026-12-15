@@ -14,6 +14,12 @@
 use std::path::Path;
 
 use ring::digest::{digest, SHA256};
+
+/// Public key that signs Retype's update manifests.
+///
+/// The matching private key is kept by the maintainer, never in this
+/// repository. A user can still override it with the `update-key` setting.
+pub const PUBLIC_KEY: &str = "020b2f1c604ba714a57370b2cbc8a33a3d5e983b1f54fe592938add959b7077b";
 use ring::signature::{UnparsedPublicKey, ED25519};
 
 /// A parsed and (optionally) verified update manifest.

@@ -75,6 +75,9 @@ pub enum X11Event {
 struct IndicatorWindow {
     window: Window,
     gc: xproto::Gcontext,
+    font: xproto::Font,
+    width: u16,
+    height: u16,
     text: String,
     auto_switch: bool,
 }
@@ -802,8 +805,13 @@ impl X11Platform {
     /// disconnected display does not hide it.
     fn clamp_indicator(&self, x: i16, y: i16) -> (i16, i16) {
         let screen = &self.conn.setup().roots[self.screen_num];
-        let max_x = i32::from(screen.width_in_pixels).saturating_sub(80).max(0);
-        let max_y = i32::from(screen.height_in_pixels).saturating_sub(32).max(0);
+        let (width, height) = self.indicator_size();
+        let max_x = i32::from(screen.width_in_pixels)
+            .saturating_sub(i32::from(width))
+            .max(0);
+        let max_y = i32::from(screen.height_in_pixels)
+            .saturating_sub(i32::from(height))
+            .max(0);
         (
             i32::from(x).clamp(0, max_x) as i16,
             i32::from(y).clamp(0, max_y) as i16,
@@ -843,10 +851,26 @@ impl X11Platform {
         self.draw_indicator()
     }
 
+    /// Scale factor of the indicator: 1 at 96 dpi, up to 3 on dense screens.
+    fn indicator_scale(&self) -> u16 {
+        let screen = &self.conn.setup().roots[self.screen_num];
+        let width_mm = u32::from(screen.width_in_millimeters).max(1);
+        let dpi = u32::from(screen.width_in_pixels) * 254 / (width_mm * 10);
+        ((f32::from(dpi as u16) / 96.0).round() as u16).clamp(1, 3)
+    }
+
+    /// Width and height of the indicator at the current scale.
+    fn indicator_size(&self) -> (u16, u16) {
+        let scale = self.indicator_scale();
+        (80 * scale, 32 * scale)
+    }
+
     fn create_indicator(&mut self) -> Result<()> {
         let screen = &self.conn.setup().roots[self.screen_num];
         let (x, y) = self.clamp_indicator(self.indicator_position.0, self.indicator_position.1);
         self.indicator_position = (x, y);
+        let (width, height) = self.indicator_size();
+        let scale = self.indicator_scale();
         let window = self.conn.generate_id().map_err(xerr)?;
         let gc = self.conn.generate_id().map_err(xerr)?;
         let font = self.conn.generate_id().map_err(xerr)?;
@@ -857,8 +881,8 @@ impl X11Platform {
                 self.root,
                 x,
                 y,
-                80,
-                32,
+                width,
+                height,
                 0,
                 xproto::WindowClass::INPUT_OUTPUT,
                 x11rb::COPY_FROM_PARENT,
@@ -875,11 +899,21 @@ impl X11Platform {
             .map_err(xerr)?
             .check()
             .map_err(xerr)?;
-        self.conn
-            .open_font(font, b"fixed")
-            .map_err(xerr)?
-            .check()
-            .map_err(xerr)?;
+        // Prefer a pixel size that matches the scale; core X fonts are the
+        // only ones available without extra dependencies.
+        let font_name: &[u8] = match scale {
+            1 => b"fixed",
+            2 => b"10x20",
+            _ => b"12x24",
+        };
+        let opened = self.conn.open_font(font, font_name).map_err(xerr)?.check();
+        if opened.is_err() && scale > 1 {
+            self.conn
+                .open_font(font, b"fixed")
+                .map_err(xerr)?
+                .check()
+                .map_err(xerr)?;
+        }
         self.conn
             .create_gc(
                 gc,
@@ -899,6 +933,9 @@ impl X11Platform {
         self.indicator = Some(IndicatorWindow {
             window,
             gc,
+            font,
+            width,
+            height,
             text: "??".into(),
             auto_switch: true,
         });
@@ -962,6 +999,9 @@ impl X11Platform {
         };
         let window = indicator.window;
         let gc = indicator.gc;
+        let font = indicator.font;
+        let width = indicator.width;
+        let height = indicator.height;
         let text = indicator.text.clone();
         let background = if indicator.auto_switch || self.indicator_bright {
             0x00ff_ffff
@@ -975,14 +1015,33 @@ impl X11Platform {
             )
             .map_err(xerr)?;
         self.conn
-            .clear_area(false, window, 0, 0, 80, 32)
+            .clear_area(false, window, 0, 0, width, height)
             .map_err(xerr)?;
         let _ = self.set_indicator_name(window, &text, indicator.auto_switch);
         if self.indicator_flags {
             self.draw_indicator_flag(window, gc, &text)?;
         } else {
+            // Center the text on its real metrics instead of a fixed offset.
+            let chars: Vec<xproto::Char2b> = text
+                .chars()
+                .map(|c| xproto::Char2b {
+                    byte1: 0,
+                    byte2: c as u8,
+                })
+                .collect();
+            let extents = self
+                .conn
+                .query_text_extents(font, &chars)
+                .map_err(xerr)?
+                .reply()
+                .map_err(xerr)?;
+            let x = ((i32::from(width) - extents.overall_width) / 2).max(0) as i16;
+            let y = ((i32::from(height) + i32::from(extents.font_ascent)
+                - i32::from(extents.font_descent))
+                / 2)
+            .max(0) as i16;
             self.conn
-                .image_text8(window, gc, 34, 21, text.as_bytes())
+                .image_text8(window, gc, x, y, text.as_bytes())
                 .map_err(xerr)?;
         }
         self.conn.flush().map_err(xerr)?;
@@ -991,6 +1050,10 @@ impl X11Platform {
 
     /// Draw a simple country flag for the layout in the indicator window.
     fn draw_indicator_flag(&self, window: u32, gc: u32, text: &str) -> Result<()> {
+        let Some(indicator) = &self.indicator else {
+            return Ok(());
+        };
+        let (width, height) = (indicator.width, indicator.height);
         let fill = |color: u32, x: i16, y: i16, width: u16, height: u16| -> Result<()> {
             self.conn
                 .change_gc(gc, &xproto::ChangeGCAux::new().foreground(color))
@@ -1016,15 +1079,30 @@ impl X11Platform {
         match text {
             // White, blue, red horizontal bands.
             "RU" => {
-                fill(0x00ff_ffff, 0, 0, 80, 11)?;
-                fill(0x0000_00ff, 0, 11, 80, 10)?;
-                fill(0x00ff_0000, 0, 21, 80, 11)?;
+                let band = height / 3;
+                fill(0x00ff_ffff, 0, 0, width, band)?;
+                fill(0x0000_00ff, 0, band as i16, width, band)?;
+                fill(0x00ff_0000, 0, (band * 2) as i16, width, height - band * 2)?;
             }
             // The flag of England: a red cross on white.
             _ => {
-                fill(0x00ff_ffff, 0, 0, 80, 32)?;
-                fill(0x00ff_0000, 34, 0, 12, 32)?;
-                fill(0x00ff_0000, 0, 13, 80, 6)?;
+                fill(0x00ff_ffff, 0, 0, width, height)?;
+                let cross_width = (width / 7).max(4);
+                let cross_height = (height / 6).max(3);
+                fill(
+                    0x00ff_0000,
+                    (width / 2 - cross_width / 2) as i16,
+                    0,
+                    cross_width,
+                    height,
+                )?;
+                fill(
+                    0x00ff_0000,
+                    0,
+                    (height / 2 - cross_height / 2) as i16,
+                    width,
+                    cross_height,
+                )?;
             }
         }
         Ok(())

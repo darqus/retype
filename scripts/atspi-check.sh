@@ -24,7 +24,18 @@ env -u AT_SPI_BUS_ADDRESS -u AT_SPI_BUS \
         exit 1
     fi
     echo "accessibility bus: $a11y"
-    AT_SPI_BUS_ADDRESS=$a11y /usr/libexec/at-spi2-registryd >/dev/null 2>&1 &
+    # The registry daemon lives in different directories per distribution.
+    registryd=""
+    for candidate in /usr/libexec/at-spi2-registryd \
+        /usr/lib/at-spi2-core/at-spi2-registryd; do
+        if [ -x "$candidate" ]; then
+            registryd=$candidate
+            break
+        fi
+    done
+    if [ -n "$registryd" ]; then
+        AT_SPI_BUS_ADDRESS=$a11y "$registryd" >/dev/null 2>&1 &
+    fi
     registry=$!
     sleep 0.5
     cargo test -p retype-linux --lib atspi_indicator -- --ignored --nocapture

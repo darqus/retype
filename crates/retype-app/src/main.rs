@@ -3750,6 +3750,10 @@ fn apply_switch_wayland(
     } = switch;
     if let Some(field) = field_text {
         if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+            if snapshot.read_only {
+                eprintln!("retype: the field is read-only; skipping replacement");
+                return false;
+            }
             if !field_allows(&typed, &snapshot.before_caret) {
                 eprintln!("retype: field does not end with the typed text; skipping replacement");
                 return false;
@@ -3859,6 +3863,10 @@ fn apply_switch(
     } = switch;
     if let Some(field) = field_text {
         if let Some(snapshot) = field.around_caret(320, Duration::from_millis(200)) {
+            if snapshot.read_only {
+                eprintln!("retype: the field is read-only; skipping replacement");
+                return;
+            }
             if !field_allows(&typed, &snapshot.before_caret) {
                 eprintln!("retype: field does not end with the typed text; skipping replacement");
                 return;

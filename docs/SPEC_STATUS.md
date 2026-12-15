@@ -182,7 +182,7 @@ Total: 120 requirements — ✅ 80 · 🟡 2 · 🟠 26 · ❌ 12.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Delete-and-retype replacement | ✅ |  |
-| Preflight editability check | 🟠 | Windows uses UI Automation plus Win32 fallback; live field coverage is platform-dependent. |
+| Preflight editability check | 🟠 | Linux skips an AT-SPI object that reports read-only and checks the text before the caret; Windows uses UI Automation plus Win32 fallback. Live field coverage is platform-dependent |
 | Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
 | Input serialization during replacement | 🟠 | Replacements wait for the triggering key's release and for a typing pause, the pre-grab queue drain is bounded with `poll()`, and direct typing is planned against the compositor's layout group. Full grab-plus-replay ownership on Wayland is deferred (`add-input-ownership`). |
 | Transaction timeout and rollback | ✅ |  |

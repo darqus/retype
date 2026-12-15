@@ -20,6 +20,8 @@ pub struct Snapshot {
     pub before_caret: String,
     pub caret: i32,
     pub count: i32,
+    /// The focused object reports itself as read-only and not editable.
+    pub read_only: bool,
 }
 
 enum Request {
@@ -76,6 +78,20 @@ async fn read(
     let conn = connection.connection();
     let mut current = object.clone();
     for _ in 0..6 {
+        let accessible = current.as_accessible_proxy(conn).await.ok();
+        // Only an explicit read-only (and not editable) state blocks the
+        // replacement; an unknown state keeps the conservative behaviour of
+        // verifying the text instead.
+        let read_only = match &accessible {
+            Some(proxy) => match proxy.get_state().await {
+                Ok(state) => {
+                    state.contains(atspi::State::ReadOnly)
+                        && !state.contains(atspi::State::Editable)
+                }
+                Err(_) => false,
+            },
+            None => false,
+        };
         let built = match TextProxy::builder(conn)
             .destination(current.name.clone())
             .ok()
@@ -94,13 +110,14 @@ async fn read(
                         before_caret,
                         caret,
                         count,
+                        read_only,
                     });
                 }
             }
         }
-        let parent = match current.as_accessible_proxy(conn).await {
-            Ok(accessible) => accessible.parent().await.ok(),
-            Err(_) => None,
+        let parent = match accessible {
+            Some(accessible) => accessible.parent().await.ok(),
+            None => None,
         };
         match parent {
             Some(parent) if parent.path != current.path => current = parent,

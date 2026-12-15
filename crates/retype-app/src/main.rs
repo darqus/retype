@@ -477,6 +477,7 @@ const SETTINGS_SECTIONS: &[&str] = &[
     "Suggestions",
     "Clipboard and diary",
     "Sounds and indicator",
+    "Updates",
     "Troubleshooting",
     "Close",
 ];
@@ -535,6 +536,7 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             }
             "Clipboard and diary" => edit_history(&mut dialogs, &mut config),
             "Sounds and indicator" => edit_feedback(&mut dialogs, &mut config),
+            "Updates" => edit_updates(&mut dialogs, &mut config),
             "Troubleshooting" => edit_troubleshooting(&mut dialogs, &mut config, path),
             _ => return ExitCode::SUCCESS,
         };
@@ -1214,6 +1216,16 @@ fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> 
         changed |= config.set(&key, value).is_ok();
     }
     changed
+}
+
+fn edit_updates(dialogs: &mut dyn SettingsDialogs, _config: &mut Config) -> bool {
+    dialogs.info(&format!(
+        "Retype {VERSION} (build {BUILD})\n\n\
+         There is no automatic updater. To update, build from source or \
+         install a newer package:\n  packaging/linux/install.sh install\n\
+         or install a newer .deb with your package manager."
+    ));
+    false
 }
 
 fn edit_troubleshooting(
@@ -4305,6 +4317,17 @@ mod tests {
         assert!(!present.exists());
         assert!(!missing.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn updates_section_explains_manual_updates() {
+        let mut config = Config::default();
+        let mut dialogs = Scripted::new(vec![]);
+        assert!(!edit_updates(&mut dialogs, &mut config));
+        assert!(dialogs
+            .prompts
+            .iter()
+            .any(|prompt| prompt.contains("no automatic updater")));
     }
 
     #[test]

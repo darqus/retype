@@ -568,6 +568,16 @@ pub(crate) fn handle_app_hotkey(id: &str) -> bool {
     true
 }
 
+/// Restart after the privileged input backend failed.
+///
+/// A fresh process reopens the devices and the virtual keyboard; when the
+/// failure persists it exits instead of looping.
+fn input_connection_lost(error: retype_platform::PlatformError) -> Result<(), Box<dyn Error>> {
+    eprintln!("retype: the input backend failed ({error}); restarting");
+    restart_self();
+    Ok(())
+}
+
 /// Restart after the X server went away.
 ///
 /// A fresh process reconnects; when X is really gone it fails to start and
@@ -2059,9 +2069,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             agent.set_autocorrect(shared_autocorrect);
         }
         let event = if deferred.is_some() {
-            match input.next_key_timeout(REPLACEMENT_IDLE)? {
-                Some(event) => event,
-                None => {
+            match input.next_key_timeout(REPLACEMENT_IDLE) {
+                Ok(Some(event)) => event,
+                Ok(None) => {
                     flush_deferred(
                         &mut input,
                         &secure,
@@ -2072,11 +2082,13 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     );
                     continue;
                 }
+                Err(error) => return input_connection_lost(error),
             }
         } else {
-            match input.next_key_timeout(power.poll_interval())? {
-                Some(event) => event,
-                None => continue,
+            match input.next_key_timeout(power.poll_interval()) {
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
+                Err(error) => return input_connection_lost(error),
             }
         };
         if sound::enabled_for(sound::SoundEvent::KeyPress) {

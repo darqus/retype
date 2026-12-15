@@ -11,9 +11,13 @@ pub const MAX_SELECTION_CHARS: usize = 4096;
 /// Tool applied to the selected text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectionTool {
+    /// Convert between the layout pair.
     Convert,
+    /// Transliterate Russian to Latin or back.
     Transliterate,
+    /// Invert letter case.
     Case,
+    /// Spell a number in Russian words.
     Number,
 }
 

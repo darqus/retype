@@ -11,11 +11,14 @@ use std::time::{Duration, Instant};
 /// A platform-neutral key signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeySignature {
+    /// Platform key code.
     pub code: u32,
+    /// Whether the key went down.
     pub pressed: bool,
 }
 
 impl KeySignature {
+    /// Signature for one key event.
     pub fn new(code: u32, pressed: bool) -> Self {
         Self { code, pressed }
     }
@@ -30,6 +33,7 @@ pub struct SyntheticGuard {
 }
 
 impl SyntheticGuard {
+    /// Guard that forgets armed events after `window`.
     pub fn new(window: Duration) -> Self {
         Self {
             expected: VecDeque::new(),
@@ -49,6 +53,7 @@ impl SyntheticGuard {
         };
     }
 
+    /// Whether injected events are still expected.
     pub fn is_armed(&self) -> bool {
         !self.expected.is_empty()
     }

@@ -11,20 +11,27 @@ use retype_platform::AppContext;
 /// What an exclusion entry matches against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ExclusionKind {
+    /// Match the executable name or path.
     Executable,
+    /// Match a substring of the window title.
     Title,
+    /// Match the folder containing the executable.
     Folder,
 }
 
 /// One exclusion entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExclusionEntry {
+    /// What the entry matches.
     pub kind: ExclusionKind,
+    /// Text or path to match.
     pub pattern: String,
+    /// Whether the entry applies.
     pub enabled: bool,
 }
 
 impl ExclusionEntry {
+    /// Enabled entry matching `pattern` by `kind`.
     pub fn new(kind: ExclusionKind, pattern: impl Into<String>) -> Self {
         Self {
             kind,
@@ -33,11 +40,13 @@ impl ExclusionEntry {
         }
     }
 
+    /// Turn the entry off.
     pub fn disabled(mut self) -> Self {
         self.enabled = false;
         self
     }
 
+    /// Whether this entry matches the application.
     pub fn matches(&self, app: &AppContext) -> bool {
         if !self.enabled || self.pattern.is_empty() {
             return false;
@@ -61,6 +70,7 @@ pub struct ExclusionSet {
 }
 
 impl ExclusionSet {
+    /// Set from the configured entries and the hard/soft mode.
     pub fn new(entries: Vec<ExclusionEntry>, hard: bool) -> Self {
         Self { entries, hard }
     }
@@ -70,14 +80,17 @@ impl ExclusionSet {
         self.hard
     }
 
+    /// The configured entries.
     pub fn entries(&self) -> &[ExclusionEntry] {
         &self.entries
     }
 
+    /// Whether any entry matches the application.
     pub fn is_excluded(&self, app: &AppContext) -> bool {
         self.matching(app).is_some()
     }
 
+    /// The first entry matching the application.
     pub fn matching(&self, app: &AppContext) -> Option<&ExclusionEntry> {
         self.entries.iter().find(|entry| entry.matches(app))
     }

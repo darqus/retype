@@ -47,10 +47,15 @@ impl Script {
 /// A platform-neutral action produced by the agent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AgentAction {
+    /// Nothing to do.
     None,
+    /// Convert the last token and switch the layout.
     Switch {
+        /// Layout to switch to.
         target_language: String,
+        /// Exactly what the user typed, as it should be in the field.
         typed: String,
+        /// What it should become.
         converted: String,
         /// Decided before the word ended; the switch must happen right away.
         early: bool,
@@ -59,11 +64,13 @@ pub enum AgentAction {
     },
     /// Switch the layout without converting text.
     SwitchLayout {
+        /// Layout to switch to.
         target_language: String,
     },
 }
 
 impl AgentAction {
+    /// Whether there is nothing to do.
     pub fn is_none(&self) -> bool {
         matches!(self, AgentAction::None)
     }
@@ -94,10 +101,12 @@ pub struct Agent {
 }
 
 impl Agent {
+    /// Agent with the built-in RU/EN pair and detector.
     pub fn new(exclusions: ExclusionSet) -> Self {
         Self::new_with_detector(exclusions, Detector::default_ru_en())
     }
 
+    /// Agent with a custom detector, for example one using user dictionaries.
     pub fn new_with_detector(exclusions: ExclusionSet, detector: Detector) -> Self {
         Self {
             engine: Engine::new(default_pair(), RuleSet::default(), detector, "en"),
@@ -119,23 +128,28 @@ impl Agent {
         }
     }
 
+    /// Start with automatic switching on or off.
     pub fn with_auto_switch(mut self, enabled: bool) -> Self {
         self.auto_switch = enabled;
         self
     }
 
+    /// Whether automatic switching is on.
     pub fn auto_switch(&self) -> bool {
         self.auto_switch
     }
 
+    /// Whether the focused target is secure input.
     pub fn is_secure(&self) -> bool {
         self.secure
     }
 
+    /// Whether the focused application is excluded.
     pub fn is_excluded(&self) -> bool {
         self.excluded
     }
 
+    /// Turn automatic switching on or off, dropping pending state when off.
     pub fn set_auto_switch(&mut self, enabled: bool) {
         if self.auto_switch && !enabled {
             self.engine.reset();
@@ -144,12 +158,14 @@ impl Agent {
         self.auto_switch = enabled;
     }
 
+    /// Flip automatic switching; returns the new state.
     pub fn toggle_auto_switch(&mut self) -> bool {
         self.auto_switch = !self.auto_switch;
         self.engine.reset();
         self.auto_switch
     }
 
+    /// Mark the focused target as secure input, dropping pending state.
     pub fn set_secure(&mut self, secure: bool) {
         if secure && !self.secure {
             self.engine.reset();
@@ -165,6 +181,7 @@ impl Agent {
         }
     }
 
+    /// Update the foreground application, resetting on a change.
     pub fn set_context(&mut self, app: &AppContext) {
         if self.last_context.as_ref().is_some_and(|last| last != app) {
             self.engine.reset();
@@ -182,6 +199,7 @@ impl Agent {
         self.engine.update_active_layout(language);
     }
 
+    /// Layout the engine believes is active.
     pub fn active_layout(&self) -> &str {
         self.engine.active_layout()
     }
@@ -191,10 +209,12 @@ impl Agent {
         self.engine.reset();
     }
 
+    /// Enable or disable typo correction and snippet expansion.
     pub fn set_autocorrect(&mut self, enabled: bool) {
         self.engine.set_autocorrect(enabled);
     }
 
+    /// Whether autocorrection is enabled.
     pub fn autocorrect(&self) -> bool {
         self.engine.autocorrect()
     }
@@ -205,6 +225,7 @@ impl Agent {
         self.engine.set_early_switch(enabled);
     }
 
+    /// Replace the configured text expansions.
     pub fn set_snippets(&mut self, snippets: SnippetSet) {
         self.engine.set_snippets(snippets);
     }

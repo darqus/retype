@@ -25,6 +25,14 @@ first time. Check with `retype --diagnose` or by watching the file:
 cat "$XDG_RUNTIME_DIR/retype-layout"
 ```
 
+## Test
+
+The pure input-source logic is in `layout.js` and runs without GNOME Shell:
+
+```sh
+node --test packaging/gnome-shell/retype-layout@retype/layout.test.js
+```
+
 ## Notes
 
 - Uses GNOME Shell's internal input-source module, not a public API; a Shell

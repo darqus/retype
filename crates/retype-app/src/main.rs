@@ -2803,6 +2803,23 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                     pending_selection = Some(tool);
                     continue;
                 }
+                if id == "paste-plain" {
+                    let text = retype_linux::clipboard::SystemClipboard::open()
+                        .ok()
+                        .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
+                    match text {
+                        Some(text) if !text.is_empty() => {
+                            if let Err(error) = platform
+                                .prepare_text(&text)
+                                .and_then(|()| platform.send_paste(secure.is_terminal()))
+                            {
+                                eprintln!("retype: cannot paste: {error}");
+                            }
+                        }
+                        _ => notify_user("The clipboard has no text"),
+                    }
+                    continue;
+                }
                 if handle_app_hotkey(&id) {
                     continue;
                 }
@@ -3704,6 +3721,26 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     tool,
                 );
                 refresh_tray_layout(&layout_state, &input);
+                continue;
+            }
+            if id == "paste-plain" {
+                let text = retype_linux::clipboard::SystemClipboard::open()
+                    .ok()
+                    .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
+                match text {
+                    Some(text) if !text.is_empty() => {
+                        input.wait_modifiers_released()?;
+                        input.set_paste_shortcut(if secure.is_terminal() {
+                            PasteShortcut::CtrlShiftV
+                        } else {
+                            config.paste_shortcut
+                        });
+                        if let Err(error) = input.paste_text(&text) {
+                            eprintln!("retype: cannot paste: {error}");
+                        }
+                    }
+                    _ => notify_user("The clipboard has no text"),
+                }
                 continue;
             }
             if handle_app_hotkey(&id) {

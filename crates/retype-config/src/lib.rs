@@ -273,6 +273,7 @@ pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
         ("number-selection", "ctrl-alt-super-n"),
         ("save-selection", "ctrl-super-alt-c"),
         ("expand-snippet", "ctrl-alt-super-e"),
+        ("paste-plain", "ctrl-alt-v"),
         ("open-settings", "ctrl-alt-super-p"),
         ("convert-clipboard", "ctrl-alt-super-x"),
         ("clipboard-history", "ctrl-alt-super-h"),

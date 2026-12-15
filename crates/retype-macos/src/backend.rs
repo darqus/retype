@@ -75,6 +75,10 @@ const K_CG_EVENT_KEY_UP: CGEventType = 11;
 const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: CGEventType = 0xffff_fffe;
 const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: CGEventType = 0xffff_ffff;
 const K_CG_KEYBOARD_EVENT_KEYCODE: CGEventField = 9;
+/// `kCGEventSourceUserData`: a 64-bit field for the event's creator.
+const K_CG_EVENT_SOURCE_USER_DATA: CGEventField = 42;
+/// Marks the events Retype posts itself.
+const INJECTED_EVENT_MAGIC: i64 = 0x5245_5459_5045;
 const K_CG_EVENT_FLAG_MASK_SHIFT: CGEventFlags = 0x0002_0000;
 const K_CG_EVENT_FLAG_MASK_CONTROL: CGEventFlags = 0x0004_0000;
 const K_CG_EVENT_FLAG_MASK_ALTERNATE: CGEventFlags = 0x0008_0000;
@@ -158,6 +162,7 @@ unsafe extern "C" {
     ) -> CFMachPortRef;
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     fn CGEventGetIntegerValueField(event: CGEventRef, field: CGEventField) -> i64;
+    fn CGEventSetIntegerValueField(event: CGEventRef, field: CGEventField, value: i64);
     fn CGEventGetFlags(event: CGEventRef) -> CGEventFlags;
     fn CGPreflightListenEventAccess() -> bool;
     fn CGRequestListenEventAccess() -> bool;
@@ -279,6 +284,7 @@ impl TextInjector for MacosPlatform {
             if event.is_null() {
                 return Err(PlatformError::new("macOS: cannot create keyboard event"));
             }
+            CGEventSetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA, INJECTED_EVENT_MAGIC);
             CGEventKeyboardSetUnicodeString(event, utf16.len(), utf16.as_ptr());
             CGEventPost(K_CG_HID_EVENT_TAP, event);
             CFRelease(event);
@@ -475,6 +481,7 @@ fn post_key(key: CGKeyCode, down: bool) -> Result<()> {
         if event.is_null() {
             return Err(PlatformError::new("macOS: cannot create keyboard event"));
         }
+        CGEventSetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA, INJECTED_EVENT_MAGIC);
         CGEventPost(K_CG_HID_EVENT_TAP, event);
         CFRelease(event);
     }
@@ -583,6 +590,12 @@ unsafe extern "C" fn tap_callback(
 ) -> CGEventRef {
     match type_ {
         K_CG_EVENT_KEY_DOWN | K_CG_EVENT_KEY_UP => {
+            // Never feed Retype's own synthetic keys back into the agent.
+            if CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA)
+                == INJECTED_EVENT_MAGIC
+            {
+                return event;
+            }
             let flags = CGEventGetFlags(event);
             let keycode =
                 CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) as CGKeyCode;

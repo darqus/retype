@@ -2777,6 +2777,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     platform.set_indicator_flags(config.indicator_flags);
     platform.set_indicator_position(config.indicator_x, config.indicator_y);
     platform.set_indicator_pinned(config.indicator_pinned);
+    platform.set_indicator_language(config.ui_language == retype_config::UiLanguage::Ru);
     platform.select_raw_keys()?;
     refresh_tray_layout(&layout_state, &platform);
     if config.indicator {
@@ -2895,6 +2896,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                         platform.set_indicator_flags(config.indicator_flags);
                         platform.set_indicator_position(config.indicator_x, config.indicator_y);
                         platform.set_indicator_pinned(config.indicator_pinned);
+                        platform.set_indicator_language(
+                            config.ui_language == retype_config::UiLanguage::Ru,
+                        );
                         if show_indicator {
                             if let Err(error) =
                                 platform.show_indicator(auto_switch_state.load(Ordering::Relaxed))

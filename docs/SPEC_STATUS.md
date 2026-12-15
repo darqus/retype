@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 22 · ❌ 12.
+Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 24 · ❌ 10.
 
 ## app-integration
 
@@ -127,7 +127,7 @@ Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 22 · ❌ 12.
 | Single instance | ✅ | One agent per session; a second `retype --settings` opens the window in the running daemon over its socket; stale sockets are reclaimed |
 | Command-line interface | ✅ |  |
 | Clean shutdown | ✅ | SIGINT/SIGTERM end the loop so Drop releases the grab, held keys, and the instance socket (verified on Xvfb) |
-| Upgrade and update behavior | ❌ |  |
+| Upgrade and update behavior | 🟠 | `retype update check` (opt-in network), `update verify`, and the settings section; installing is left to the package manager |
 | Packaging per platform | 🟠 | `packaging/linux/build-deb.sh` builds an unsigned `.deb`; installer scripts for each platform; no signed packages |
 
 ## privacy-security
@@ -142,7 +142,7 @@ Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 22 · ❌ 12.
 | Encryption at rest | ✅ | Diary and clipboard history are sealed with Argon2id + ChaCha20-Poly1305 when their password environment variable is set. |
 | Just-in-time permission requests | 🟠 | Linux: `retype wayland` offers to install the input-access rule when it is missing; the macOS prompt flow is not implemented here |
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
-| Update integrity | ❌ | No updater exists yet. |
+| Update integrity | 🟠 | Ed25519-signed manifests and the package SHA-256 are verified; the public key is configured, not embedded |
 | Documented threat model | ✅ | docs/THREAT_MODEL.md lists assets, protected and unprotected threats, and the permission boundary. |
 | Minimal accessibility data use | ✅ | Reads only the focused object's text before the caret, bounded to the typed token plus slack, plus the read-only state; caches nothing |
 

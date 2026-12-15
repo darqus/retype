@@ -51,6 +51,14 @@ mod tests {
     }
 
     #[test]
+    fn roundtrip_keeps_escape_like_text() {
+        // Text that already looks escaped must survive unchanged.
+        for text in ["\\n", "\\\\", "a\\", "\\\\n\\t", "\\\\", "\u{0}x"] {
+            assert_eq!(unescape_field(&escape_field(text)), text, "{text:?}");
+        }
+    }
+
+    #[test]
     fn plain_text_is_unchanged() {
         assert_eq!(escape_field("привет мир"), "привет мир");
         assert_eq!(unescape_field("hello"), "hello");

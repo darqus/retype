@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 88 · 🟡 2 · 🟠 30 · ❌ 0.
+Total: 120 requirements — ✅ 89 · 🟡 2 · 🟠 29 · ❌ 0.
 
 ## app-integration
 
@@ -67,7 +67,7 @@ Total: 120 requirements — ✅ 88 · 🟡 2 · 🟠 30 · ❌ 0.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
-| Default binding table | 🟠 | Toggle, undo, last word, selection tools, save selection, expand snippet, paste as plain text, open settings, convert clipboard, clipboard history, open diary; search-selected-text is missing |
+| Default binding table | ✅ | Every primary action has a default (see `retype config list`); some chords differ from the spec's fallback table |
 | Hotkey customization | 🟠 | Chords editable in the config and the settings window; the Pause/selection actions are fixed. |
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |

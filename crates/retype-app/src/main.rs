@@ -2097,6 +2097,39 @@ fn report_unavailable(action: &str) {
     notify_user(&format!("Nothing to convert for {action}"));
 }
 
+/// Percent-encode text for a URL query.
+fn url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Open the configured search URL for some selected text.
+fn search_for(text: Option<String>, search_url: &str) {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        notify_user("Nothing selected to search");
+        return;
+    };
+    let url = search_url.replace("{query}", &url_encode(text.trim()));
+    if let Err(error) = ProcessCommand::new("xdg-open")
+        .arg(&url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        eprintln!("retype: cannot open {url}: {error}");
+    }
+}
+
 /// Brief, non-blocking message to the user.
 fn notify_user(message: &str) {
     let notified = ProcessCommand::new("notify-send")
@@ -2801,6 +2834,13 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 }
                 if let Some(tool) = selection_tool(&id) {
                     pending_selection = Some(tool);
+                    continue;
+                }
+                if id == "search-selection" {
+                    search_for(
+                        platform.read_primary_selection().unwrap_or(None),
+                        &config.search_url,
+                    );
                     continue;
                 }
                 if id == "paste-plain" {
@@ -3721,6 +3761,15 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     tool,
                 );
                 refresh_tray_layout(&layout_state, &input);
+                continue;
+            }
+            if id == "search-selection" {
+                let text = input.read_primary_selection().unwrap_or(None).or_else(|| {
+                    retype_linux::clipboard::SystemClipboard::open()
+                        .ok()
+                        .and_then(|mut clipboard| clipboard.get_text().ok().flatten())
+                });
+                search_for(text, &config.search_url);
                 continue;
             }
             if id == "paste-plain" {
@@ -4740,6 +4789,16 @@ mod tests {
         assert!(is_convert_hotkey("transliterate-selection"));
         assert!(!is_convert_hotkey("toggle-auto-switch"));
         assert!(!is_convert_hotkey("undo-conversion"));
+    }
+
+    #[test]
+    fn url_encoding_escapes_reserved_characters() {
+        assert_eq!(url_encode("hello world"), "hello+world");
+        assert_eq!(
+            url_encode("привет?"),
+            "%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82%3F"
+        );
+        assert_eq!(url_encode("a-b_c.d~"), "a-b_c.d~");
     }
 
     #[test]

@@ -3747,6 +3747,14 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         if SHUTDOWN.load(Ordering::Relaxed) {
             return Ok(());
         }
+        if input.readers_exhausted() && agent.auto_switch() {
+            // Keep the UI and manual hotkeys, but stop guessing.
+            agent.set_auto_switch(false);
+            auto_switch_state.store(false, Ordering::Relaxed);
+            eprintln!("retype: keyboard input keeps failing; automatic switching is off");
+            notify_user("Keyboard input keeps failing; automatic switching is off");
+            tray::refresh();
+        }
         if let Some(commands) = &commands {
             while let Ok(command) = commands.try_recv() {
                 match command {

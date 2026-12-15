@@ -150,7 +150,7 @@ Total: 120 requirements — ✅ 89 · 🟡 2 · 🟠 29 · ❌ 0.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Settings interface | 🟠 | Sections for every feature area plus Updates and Troubleshooting, and a keyword Search that filters sections; only zenity's built-in keyboard navigation, no per-setting search |
+| Settings interface | 🟠 | Sections for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; keyboard navigation is zenity's GTK default |
 | Versioned configuration | ✅ | `version = N`; older files load with defaults for new keys, newer files are refused and left untouched |
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |

@@ -467,6 +467,8 @@ impl WaylandInput {
             return false;
         };
         for fd in fds.iter() {
+            // SAFETY: `fd` is an open descriptor owned by the vector, and
+            // EVIOCGRAB takes an integer argument rather than a pointer.
             let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
             if result == 0 {
                 grabbed = true;
@@ -499,6 +501,7 @@ impl WaylandInput {
             return;
         };
         for fd in fds.iter() {
+            // SAFETY: as above; releasing takes no pointer argument either.
             unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
         }
     }
@@ -1178,10 +1181,13 @@ fn drain_device(fd: &OwnedFd) {
             events: libc::POLLIN,
             revents: 0,
         };
+        // SAFETY: `pollfd` is a valid local struct and the length is one.
         let ready = unsafe { libc::poll(&mut pollfd, 1, 0) };
         if ready <= 0 {
             break;
         }
+        // SAFETY: `fd` is open and `buffer` is a local array whose length is
+        // passed, so the kernel writes only inside it.
         let read = unsafe { libc::read(fd.as_raw_fd(), buffer.as_mut_ptr().cast(), buffer.len()) };
         if read <= 0 {
             break;
@@ -1204,6 +1210,8 @@ fn take_input_ownership(grab_fds: &Arc<Mutex<Vec<OwnedFd>>>) -> bool {
     }
     let mut grabbed = 0usize;
     for fd in fds.iter() {
+        // SAFETY: `fd` is an open descriptor owned by the vector, and
+        // EVIOCGRAB takes an integer argument.
         if unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) } == 0 {
             drain_device(fd);
             grabbed += 1;
@@ -1214,6 +1222,7 @@ fn take_input_ownership(grab_fds: &Arc<Mutex<Vec<OwnedFd>>>) -> bool {
     }
     // Partial ownership would duplicate some keys, so keep observing instead.
     for fd in fds.iter() {
+        // SAFETY: as above; releasing takes no pointer argument.
         unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
     }
     false
@@ -1239,10 +1248,14 @@ fn spawn_keyboard(
     // A dup shares the open file description, so grabbing through it also
     // holds back the focused app while the reader thread keeps receiving
     // events.
+    // SAFETY: `device` owns the descriptor and outlives the borrow, which is
+    // cloned immediately.
     if let Ok(fd) = unsafe { BorrowedFd::borrow_raw(device.as_raw_fd()) }.try_clone_to_owned() {
         if let Ok(mut fds) = grab_fds.lock() {
             // A keyboard plugged in after startup must join the lifetime grab
             // at once, or its keys would be delivered twice.
+            // SAFETY: `fd` is the owned duplicate and EVIOCGRAB takes an
+            // integer argument.
             if owns_input && unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) } == 0 {
                 drain_device(&fd);
             }

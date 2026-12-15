@@ -140,7 +140,7 @@ Total: 120 requirements — ✅ 75 · 🟡 2 · 🟠 31 · ❌ 12.
 | Sensitive input protection | 🟠 | AT-SPI on Linux plus logind LockedHint for the lock screen; UI Automation and `ES_PASSWORD` on Windows; secure input on macOS. Lock state not runtime-tested |
 | Local file protection | 🟠 |  |
 | Encryption at rest | ✅ | Diary and clipboard history are sealed with Argon2id + ChaCha20-Poly1305 when their password environment variable is set. |
-| Just-in-time permission requests | 🟠 |  |
+| Just-in-time permission requests | 🟠 | Linux: `retype wayland` offers to install the input-access rule when it is missing; the macOS prompt flow is not implemented here |
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
 | Update integrity | ❌ | No updater exists yet. |
 | Documented threat model | ✅ | docs/THREAT_MODEL.md lists assets, protected and unprotected threats, and the permission boundary. |

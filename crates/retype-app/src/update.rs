@@ -125,7 +125,7 @@ pub fn encode_hex(bytes: &[u8]) -> String {
 
 pub fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
     let text = text.trim();
-    if text.len() % 2 != 0 {
+    if !text.len().is_multiple_of(2) {
         return Err("hex value has an odd length".into());
     }
     (0..text.len())

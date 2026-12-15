@@ -157,6 +157,14 @@ impl Agent {
         self.secure = secure;
     }
 
+    /// Replace the exclusion set, for example after a configuration reload.
+    pub fn set_exclusions(&mut self, exclusions: ExclusionSet) {
+        self.exclusions = exclusions;
+        if let Some(app) = &self.last_context {
+            self.excluded = self.exclusions.is_excluded(app);
+        }
+    }
+
     pub fn set_context(&mut self, app: &AppContext) {
         if self.last_context.as_ref().is_some_and(|last| last != app) {
             self.engine.reset();
@@ -836,6 +844,22 @@ mod tests {
         agent.set_context(&excluded_app());
         assert!(agent.is_excluded());
         assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
+    }
+
+    #[test]
+    fn exclusions_can_be_replaced_while_running() {
+        use crate::exclusion::{ExclusionEntry, ExclusionKind};
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_context(&excluded_app());
+        assert!(!agent.is_excluded());
+        agent.set_exclusions(ExclusionSet::new(
+            vec![ExclusionEntry::new(ExclusionKind::Executable, "keeper")],
+            false,
+        ));
+        assert!(agent.is_excluded());
+        // Removing them again takes effect on the same context.
+        agent.set_exclusions(ExclusionSet::default());
+        assert!(!agent.is_excluded());
     }
 
     #[test]

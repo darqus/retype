@@ -2680,8 +2680,8 @@ fn grab_hotkeys(platform: &mut retype_linux::X11Platform, config: &Config) {
 
 /// Apply a freshly loaded configuration to the running agent.
 ///
-/// Backend-owned settings (exclusions, dictionaries, tray visibility)
-/// still need a restart.
+/// Backend-owned settings (dictionaries, tray visibility) still need a
+/// restart.
 fn apply_reloaded_config(
     agent: &mut Agent,
     config: &Config,
@@ -2740,6 +2740,10 @@ fn apply_layout_pair(agent: &mut Agent, config: &Config) {
 }
 
 fn configure_agent(agent: &mut Agent, config: &Config) {
+    agent.set_exclusions(ExclusionSet::new(
+        config.exclusions.clone(),
+        config.hard_exclusions,
+    ));
     agent.set_rules(RuleSet::new(
         config
             .rules
@@ -2809,7 +2813,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     configure_sounds(&config);
     spawn_update_check(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
-    let hotkey_exclusions = exclusions.clone();
+    let mut hotkey_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(
         exclusions,
         dictionaries::detector_for(
@@ -2978,6 +2982,8 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                             &autocorrect_state,
                             &sound_state,
                         );
+                        hotkey_exclusions =
+                            ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
                         grab_hotkeys(&mut platform, &config);
                         let show_indicator = config.indicator && config.floating_indicator;
                         platform.set_indicator_enabled(show_indicator);
@@ -3813,7 +3819,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     configure_sounds(&config);
     spawn_update_check(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
-    let context_exclusions = exclusions.clone();
+    let mut context_exclusions = exclusions.clone();
     let mut agent = Agent::new_with_detector(
         exclusions,
         dictionaries::detector_for(
@@ -3967,6 +3973,8 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                             &autocorrect_state,
                             &sound_state,
                         );
+                        context_exclusions =
+                            ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
                         if debug_enabled() {
                             eprintln!(
                                 "retype: settings reloaded (auto-switch {}, autocorrect {}, sound {})",

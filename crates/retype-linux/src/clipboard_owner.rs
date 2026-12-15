@@ -77,6 +77,7 @@ enum Command {
 }
 
 impl ClipboardService {
+    /// Own the clipboard on a background thread.
     pub fn start() -> Result<Self> {
         let owner = ClipboardOwner::connect()?;
         let (commands, receiver) = mpsc::channel();

@@ -6,6 +6,7 @@ use retype_platform::{Clipboard, PlatformError, Result};
 pub struct SystemClipboard(arboard::Clipboard);
 
 impl SystemClipboard {
+    /// Connect to the X11 clipboard.
     pub fn open() -> Result<Self> {
         arboard::Clipboard::new()
             .map(Self)

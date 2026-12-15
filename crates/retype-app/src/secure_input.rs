@@ -171,16 +171,20 @@ async fn monitor(
             known.store(false, Ordering::Relaxed);
             continue;
         };
-        if let Ok(role) = proxy.get_role().await {
-            known.store(true, Ordering::Relaxed);
-            flag.store(role == Role::PasswordText, Ordering::Relaxed);
-            terminal.store(role == Role::Terminal, Ordering::Relaxed);
-        } else {
+        match proxy.get_role().await {
+            Ok(role) => apply_role(role, &flag, &known, &terminal),
             // A role-query failure is unknown, never an instruction to replace.
-            known.store(false, Ordering::Relaxed);
+            Err(_) => known.store(false, Ordering::Relaxed),
         }
     }
     Ok(())
+}
+
+/// Record what a focused object's role means for input handling.
+fn apply_role(role: Role, flag: &AtomicBool, known: &AtomicBool, terminal: &AtomicBool) {
+    known.store(true, Ordering::Relaxed);
+    flag.store(role == Role::PasswordText, Ordering::Relaxed);
+    terminal.store(role == Role::Terminal, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -193,6 +197,24 @@ mod tests {
         assert_eq!(locked_hint("LockedHint=no\n"), Some(false));
         assert_eq!(locked_hint("LockedHint=maybe\n"), None);
         assert_eq!(locked_hint("ActiveState=active\n"), None);
+    }
+
+    #[test]
+    fn password_role_is_secure_and_terminal_is_not() {
+        let flag = AtomicBool::new(false);
+        let known = AtomicBool::new(false);
+        let terminal = AtomicBool::new(false);
+        apply_role(Role::PasswordText, &flag, &known, &terminal);
+        assert!(known.load(Ordering::Relaxed));
+        assert!(flag.load(Ordering::Relaxed));
+        assert!(!terminal.load(Ordering::Relaxed));
+        apply_role(Role::Terminal, &flag, &known, &terminal);
+        assert!(known.load(Ordering::Relaxed));
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(terminal.load(Ordering::Relaxed));
+        apply_role(Role::PushButton, &flag, &known, &terminal);
+        assert!(!flag.load(Ordering::Relaxed));
+        assert!(!terminal.load(Ordering::Relaxed));
     }
 
     #[test]

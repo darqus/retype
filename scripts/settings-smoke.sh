@@ -3,10 +3,14 @@
 set -u
 # Keep the test off the user's session and accessibility buses.
 unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
-export DISPLAY=:97
+display=:97
+while [ -e "/tmp/.X11-unix/X${display#:}" ]; do
+    display=":$((${display#:} + 1))"
+done
+export DISPLAY=$display
 log=/tmp/opencode/settings-smoke.log
 
-Xvfb :97 -screen 0 1280x800x24 >/dev/null 2>&1 &
+Xvfb "$display" -screen 0 1280x800x24 >/dev/null 2>&1 &
 xvfb=$!
 sleep 1
 

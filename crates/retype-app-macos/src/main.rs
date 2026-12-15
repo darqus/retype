@@ -287,12 +287,15 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
         None | Some("run") => {
-            std::thread::spawn(|| {
-                if let Err(error) = app::run() {
-                    eprintln!("retype: {error}");
-                    std::process::exit(1);
-                }
-            });
+            std::thread::Builder::new()
+                .name("retype-macos-agent".into())
+                .spawn(|| {
+                    if let Err(error) = app::run() {
+                        eprintln!("retype: {error}");
+                        std::process::exit(1);
+                    }
+                })
+                .expect("spawn the agent thread");
             match retype_macos::menu_bar::run() {
                 Ok(()) => Ok(()),
                 Err(error) => Err(std::io::Error::other(error).into()),

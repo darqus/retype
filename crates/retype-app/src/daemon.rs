@@ -808,6 +808,8 @@ extern "C" fn on_shutdown_signal(_: libc::c_int) {
 /// The default handler kills the process without running destructors, which
 /// can leave keys pressed and the instance socket behind.
 pub(crate) fn install_shutdown_handlers() {
+    // SAFETY: the handler only stores an atomic flag, which is
+    // async-signal-safe, and its signature matches libc's handler type.
     unsafe {
         let handler = on_shutdown_signal as *const () as libc::sighandler_t;
         libc::signal(libc::SIGINT, handler);

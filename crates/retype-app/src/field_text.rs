@@ -70,6 +70,14 @@ impl FieldText {
     }
 }
 
+/// Whether a state set means the field refuses edits.
+///
+/// Only an explicit read-only state counts, and only when the object does not
+/// also report itself editable.
+fn is_read_only(state: &atspi::StateSet) -> bool {
+    state.contains(atspi::State::ReadOnly) && !state.contains(atspi::State::Editable)
+}
+
 async fn read(
     connection: &AccessibilityConnection,
     object: &ObjectRef,
@@ -79,15 +87,11 @@ async fn read(
     let mut current = object.clone();
     for _ in 0..6 {
         let accessible = current.as_accessible_proxy(conn).await.ok();
-        // Only an explicit read-only (and not editable) state blocks the
-        // replacement; an unknown state keeps the conservative behaviour of
-        // verifying the text instead.
+        // An unknown state keeps the conservative behaviour of verifying the
+        // text instead.
         let read_only = match &accessible {
             Some(proxy) => match proxy.get_state().await {
-                Ok(state) => {
-                    state.contains(atspi::State::ReadOnly)
-                        && !state.contains(atspi::State::Editable)
-                }
+                Ok(state) => is_read_only(&state),
                 Err(_) => false,
             },
             None => false,
@@ -146,6 +150,17 @@ pub fn effective_typed<'a>(typed: &'a str, field: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_only_needs_the_state_without_editable() {
+        use atspi::{State, StateSet};
+        assert!(is_read_only(&StateSet::new(State::ReadOnly)));
+        assert!(!is_read_only(&StateSet::new(
+            State::ReadOnly | State::Editable
+        )));
+        assert!(!is_read_only(&StateSet::new(State::Editable)));
+        assert!(!is_read_only(&StateSet::new(State::Focusable)));
+    }
 
     #[test]
     fn effective_typed_requires_a_real_tail() {

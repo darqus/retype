@@ -24,7 +24,8 @@ Retype is designed to reduce the following risks:
 - World-readable local data. User configuration and sensitive diary files are
   intended to use user-only file permissions.
 - Unencrypted diary disclosure when a password is configured. Diary writes use
-  Argon2id plus ChaCha20-Poly1305 and an authenticated nonce.
+  Argon2id plus ChaCha20-Poly1305 and an authenticated nonce. Persisted clipboard
+  history uses the same construction when `RETYPE_HISTORY_PASSWORD` is set.
 - Clipboard privacy by default. Clipboard history is memory-only unless the
   user explicitly enables persistence.
 - Unrequested network activity. Retype does not enable telemetry or network
@@ -61,7 +62,9 @@ not available.
 ## Trust and key handling
 
 - Diary passwords are not stored in the application configuration.
-- Persisted clipboard history is not encrypted in the current implementation.
+- Persisted clipboard history is encrypted only when
+  `RETYPE_HISTORY_PASSWORD` is set; otherwise it relies on user-only
+  permissions. The diary is encrypted when `RETYPE_DIARY_PASSWORD` is set.
 - Configuration may contain user rules and exclusions but must not contain typed
   text or secrets.
 - A crash or failed replacement must leave the original text and layout

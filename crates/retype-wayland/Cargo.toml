@@ -7,10 +7,10 @@ license.workspace = true
 description = "Experimental privileged Wayland input backend for Retype"
 
 [dependencies]
-zbus = "5"
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
-evdev = "0.13"
-libc = "0.2"
+zbus.workspace = true
+arboard = { workspace = true, features = ["wayland-data-control"] }
+evdev.workspace = true
+libc.workspace = true
 wl-clipboard-rs = "0.9"
 retype-core = { path = "../retype-core" }
 retype-linux = { path = "../retype-linux" }

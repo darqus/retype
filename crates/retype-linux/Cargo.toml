@@ -7,8 +7,8 @@ license.workspace = true
 description = "Linux backends for Retype (X11 first, Wayland detection)"
 
 [dependencies]
-arboard = { version = "3.7", default-features = false }
+arboard.workspace = true
 retype-core = { path = "../retype-core" }
 retype-platform = { path = "../retype-platform" }
 x11rb = { version = "0.14", features = ["xkb", "xinput", "xtest"] }
-zbus = "5"
+zbus.workspace = true

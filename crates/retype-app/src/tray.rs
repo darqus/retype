@@ -77,7 +77,7 @@ impl RetypeTray {
 
     /// Ask the running daemon to switch layouts through its instance socket.
     fn request_layout(&self, id: &str) {
-        retype_startup::instance::send_command(&format!("switch-layout {id}"));
+        command(&format!("switch-layout {id}"));
     }
 }
 
@@ -253,7 +253,7 @@ impl ksni::Tray for RetypeTray {
                 activate: Box::new(|_| {
                     // The daemon runs the check off the tray thread and
                     // notifies when a newer signed version is available.
-                    retype_startup::instance::send_command("update-check");
+                    command("update-check");
                 }),
                 ..Default::default()
             }
@@ -310,6 +310,15 @@ pub fn refresh() {
 }
 
 /// Start another copy of this binary with the given arguments.
+/// Ask the daemon to run a command, reporting when it cannot.
+fn command(id: &str) -> bool {
+    if retype_startup::instance::send_command(id) {
+        return true;
+    }
+    eprintln!("retype: the daemon did not accept `{id}`");
+    false
+}
+
 fn spawn_self(args: &[&str]) {
     let Ok(exe) = std::env::current_exe() else {
         return;

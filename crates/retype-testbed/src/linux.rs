@@ -254,6 +254,10 @@ fn run_pty(args: &[String]) -> Result<(), String> {
     let mut child = std::process::Command::new("bash")
         .args(["--norc", "--noprofile", "-i"])
         .env("TERM", "xterm")
+        // The caller's prompt hook must not leak into the test shell.
+        .env_remove("PROMPT_COMMAND")
+        .env_remove("BASH_ENV")
+        .env_remove("ENV")
         .stdin(Stdio::from(stdin))
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(

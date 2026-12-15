@@ -7,11 +7,9 @@
 - [x] Update the agent layout, floating indicator, and tray in the daemon loop.
 - [x] Add an ignored X11 integration test for the event.
 - [x] Update `docs/SPEC_STATUS.md`.
-- [ ] Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`.
+- [x] Run `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`.
 
-Blocked in the working tree by unrelated in-progress changes (`clipboard.rs`
-and the clipboard staging code in `X11Platform` do not compile yet). Verified
-in a scratch copy with those temporary errors patched:
-`cargo check -p retype-app`, `cargo test -p retype-linux -p retype-app`, and
-`cargo clippy -p retype-linux -p retype-app --all-targets` report no findings
-from this change.
+The workspace now builds: `cargo test --workspace` (438 tests),
+`cargo clippy --workspace --all-targets -- -D warnings`, and
+`cargo fmt --all --check` are all green, and the ignored X11 test
+`live_group_change_is_reported` passes under Xvfb.

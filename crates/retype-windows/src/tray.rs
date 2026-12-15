@@ -29,6 +29,7 @@ const TRAY_CALLBACK: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP +
 const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_UNDO: usize = 3;
+const MENU_ELEVATE: usize = 4;
 
 /// Start the tray on a background thread.
 pub fn start() -> Result<()> {
@@ -138,9 +139,11 @@ unsafe fn show_menu(window: HWND) {
     }
     let toggle = wide("Toggle auto-switch");
     let undo = wide("Undo last switch");
+    let elevate = wide("Restart as administrator");
     let quit = wide("Quit Retype");
     AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UNDO, undo.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_ELEVATE, elevate.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
 
     let mut point: POINT = mem::zeroed();
@@ -161,6 +164,14 @@ unsafe fn show_menu(window: HWND) {
     match command {
         MENU_TOGGLE => send_action("toggle-auto-switch"),
         MENU_UNDO => send_action("undo-conversion"),
+        MENU_ELEVATE => {
+            if let Err(error) = crate::backend::restart_elevated() {
+                eprintln!("retype: {error}");
+            } else {
+                send_action("quit");
+                PostQuitMessage(0);
+            }
+        }
         MENU_QUIT => {
             send_action("quit");
             PostQuitMessage(0);

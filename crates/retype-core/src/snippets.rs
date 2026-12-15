@@ -7,13 +7,18 @@
 /// One expansion rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snippet {
+    /// Text that is expanded.
     pub trigger: String,
+    /// Expansion; `|` marks the caret position.
     pub replacement: String,
+    /// Whether the trigger's case must match.
     pub case_sensitive: bool,
+    /// Whether the snippet fires.
     pub enabled: bool,
 }
 
 impl Snippet {
+    /// Enabled, case-insensitive snippet.
     pub fn new(trigger: impl Into<String>, replacement: impl Into<String>) -> Self {
         Self {
             trigger: trigger.into(),
@@ -23,6 +28,7 @@ impl Snippet {
         }
     }
 
+    /// Require the trigger to match exactly.
     pub fn case_sensitive(mut self) -> Self {
         self.case_sensitive = true;
         self
@@ -37,7 +43,9 @@ pub const CURSOR_MARKER: char = '|';
 /// The result of a successful match.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Expansion {
+    /// The matched trigger.
     pub trigger: String,
+    /// Final replacement text, without the cursor marker.
     pub replacement: String,
     /// Characters between the caret and the end of `replacement`.
     pub cursor_from_end: Option<usize>,
@@ -50,18 +58,22 @@ pub struct SnippetSet {
 }
 
 impl SnippetSet {
+    /// Set from the given snippets.
     pub fn new(snippets: Vec<Snippet>) -> Self {
         Self { snippets }
     }
 
+    /// Whether there are no snippets.
     pub fn is_empty(&self) -> bool {
         self.snippets.is_empty()
     }
 
+    /// Add one snippet.
     pub fn push(&mut self, snippet: Snippet) {
         self.snippets.push(snippet);
     }
 
+    /// Expand a completed token, preserving its case.
     pub fn expand(&self, token: &str) -> Option<Expansion> {
         self.expand_as(token, token)
     }

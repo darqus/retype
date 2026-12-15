@@ -10,8 +10,13 @@ use crate::model::{english_model, russian_model, LanguageModel};
 /// Result of a detection.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Decision {
+    /// Keep the text as typed.
     None,
-    Switch { target: usize },
+    /// Convert the token and switch to another layout.
+    Switch {
+        /// Index of the target language in the detector.
+        target: usize,
+    },
 }
 
 /// Tunable thresholds for the detector.
@@ -55,6 +60,7 @@ pub struct Detector {
 }
 
 impl Detector {
+    /// Detector over the given language models.
     pub fn new(models: Vec<LanguageModel>, config: DetectorConfig) -> Self {
         Self { models, config }
     }
@@ -82,10 +88,12 @@ impl Detector {
         )
     }
 
+    /// The thresholds in use.
     pub fn config(&self) -> &DetectorConfig {
         &self.config
     }
 
+    /// The language models in use.
     pub fn models(&self) -> &[LanguageModel] {
         &self.models
     }

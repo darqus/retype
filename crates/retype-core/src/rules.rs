@@ -7,8 +7,11 @@
 /// How a rule pattern is matched against a token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatchMode {
+    /// The whole token must equal the pattern.
     Exact,
+    /// The token must start with the pattern.
     Prefix,
+    /// The pattern must occur in the token.
     Contains,
 }
 
@@ -25,7 +28,9 @@ impl MatchMode {
 /// What a matching rule says about conversion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleAction {
+    /// Convert the token.
     Convert,
+    /// Leave the token as typed.
     DoNotConvert,
 }
 
@@ -41,16 +46,22 @@ impl RuleAction {
 /// One user rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rule {
+    /// Text to match.
     pub pattern: String,
+    /// How the pattern is matched.
     pub mode: MatchMode,
+    /// Whether letter case matters.
     pub case_sensitive: bool,
+    /// What to do on a match.
     pub action: RuleAction,
+    /// Whether the rule applies.
     pub enabled: bool,
     /// Higher values win when all other criteria are equal.
     pub priority: i32,
 }
 
 impl Rule {
+    /// Enabled rule with case-insensitive matching and priority 0.
     pub fn new(pattern: impl Into<String>, mode: MatchMode, action: RuleAction) -> Self {
         Self {
             pattern: pattern.into(),
@@ -62,16 +73,19 @@ impl Rule {
         }
     }
 
+    /// Make the rule case-sensitive.
     pub fn case_sensitive(mut self) -> Self {
         self.case_sensitive = true;
         self
     }
 
+    /// Set the priority.
     pub fn with_priority(mut self, priority: i32) -> Self {
         self.priority = priority;
         self
     }
 
+    /// Turn the rule off.
     pub fn disabled(mut self) -> Self {
         self.enabled = false;
         self
@@ -106,18 +120,22 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
+    /// Set from the given rules.
     pub fn new(rules: Vec<Rule>) -> Self {
         Self { rules }
     }
 
+    /// The rules in order.
     pub fn rules(&self) -> &[Rule] {
         &self.rules
     }
 
+    /// Add one rule.
     pub fn push(&mut self, rule: Rule) {
         self.rules.push(rule);
     }
 
+    /// Whether there are no rules.
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
     }

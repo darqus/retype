@@ -18,11 +18,14 @@ pub enum ConversionMode {
 /// One physical key and its two characters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeySlot {
+    /// Character without Shift.
     pub unshifted: char,
+    /// Character with Shift.
     pub shifted: char,
 }
 
 impl KeySlot {
+    /// One key with its two characters.
     pub fn new(unshifted: char, shifted: char) -> Self {
         Self { unshifted, shifted }
     }
@@ -31,14 +34,18 @@ impl KeySlot {
 /// A keyboard layout: an ordered set of key slots plus identity metadata.
 #[derive(Clone, Debug)]
 pub struct Layout {
+    /// Short id such as `en` or a user layout name.
     pub id: String,
+    /// Human-readable name.
     pub name: String,
     /// Language tag used by the detector, for example `en` or `ru`.
     pub language: String,
+    /// Keys in physical order.
     pub keys: Vec<KeySlot>,
 }
 
 impl Layout {
+    /// Layout with the given identity and keys.
     pub fn new(
         id: impl Into<String>,
         name: impl Into<String>,
@@ -80,6 +87,7 @@ impl Layout {
         Self::new(id, name, language, keys)
     }
 
+    /// Number of keys.
     pub fn key_count(&self) -> usize {
         self.keys.len()
     }
@@ -228,13 +236,16 @@ fn convert_with(text: &str, map: &CharMap, mode: ConversionMode) -> String {
 /// Two layouts and precomputed conversion maps in both directions.
 #[derive(Clone, Debug)]
 pub struct LayoutPair {
+    /// First layout.
     pub a: Layout,
+    /// Second layout.
     pub b: Layout,
     a_to_b: CharMap,
     b_to_a: CharMap,
 }
 
 impl LayoutPair {
+    /// Pair two layouts and precompute both conversion maps.
     pub fn new(a: Layout, b: Layout) -> Self {
         let a_to_b = CharMap::between(&a, &b);
         let b_to_a = CharMap::between(&b, &a);
@@ -246,6 +257,7 @@ impl LayoutPair {
         }
     }
 
+    /// Layout with the given id.
     pub fn layout(&self, id: &str) -> Option<&Layout> {
         if self.a.id == id {
             Some(&self.a)
@@ -256,6 +268,7 @@ impl LayoutPair {
         }
     }
 
+    /// The other layout of the pair.
     pub fn other(&self, id: &str) -> Option<&Layout> {
         if self.a.id == id {
             Some(&self.b)

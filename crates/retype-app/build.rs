@@ -1,3 +1,5 @@
+//! Embeds the git revision and dirty state as `RETYPE_BUILD`.
+
 use std::process::Command;
 
 fn main() {

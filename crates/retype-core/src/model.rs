@@ -12,7 +12,9 @@ use std::sync::OnceLock;
 /// A parse error in a model file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelError {
+    /// Line of the model file.
     pub line: usize,
+    /// What is wrong.
     pub message: String,
 }
 
@@ -36,6 +38,7 @@ impl std::error::Error for ModelError {}
 /// A compact language model.
 #[derive(Clone, Debug)]
 pub struct LanguageModel {
+    /// Language id such as `en`.
     pub id: String,
     alphabet: HashSet<char>,
     forbidden_prefixes: Vec<String>,
@@ -144,10 +147,12 @@ impl LanguageModel {
         Ok(model)
     }
 
+    /// Size of the alphabet.
     pub fn alphabet_len(&self) -> usize {
         self.alphabet.len()
     }
 
+    /// Number of dictionary words.
     pub fn word_count(&self) -> usize {
         self.words.len()
     }
@@ -178,6 +183,7 @@ impl LanguageModel {
         })
     }
 
+    /// Whether the dictionary contains the word (case-insensitive).
     pub fn has_word(&self, word: &str) -> bool {
         self.has_word_lower(&word.to_lowercase())
     }
@@ -270,10 +276,12 @@ impl LanguageModel {
         None
     }
 
+    /// Whether a dictionary word starts with the prefix (case-insensitive).
     pub fn has_prefix(&self, prefix: &str) -> bool {
         self.has_prefix_lower(&prefix.to_lowercase())
     }
 
+    /// Whether the prefix is impossible in this language (case-insensitive).
     pub fn has_forbidden_prefix(&self, word: &str) -> bool {
         self.has_forbidden_prefix_lower(&word.to_lowercase())
     }

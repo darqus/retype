@@ -13,11 +13,15 @@ use crate::snippets::{Expansion, SnippetSet};
 /// An action the platform agent should perform.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EngineAction {
+    /// Nothing to do.
     None,
     /// Switch to `target_layout` and replace `typed` with `converted`.
     Switch {
+        /// Layout to switch to.
         target_layout: String,
+        /// Text currently in the field.
         typed: String,
+        /// Text that should replace it.
         converted: String,
         /// Decided before the word ended: the rest of the word will be typed
         /// in the target layout, so the switch has to happen right away.
@@ -28,6 +32,7 @@ pub enum EngineAction {
 }
 
 impl EngineAction {
+    /// Whether there is nothing to do.
     pub fn is_none(&self) -> bool {
         matches!(self, EngineAction::None)
     }
@@ -57,6 +62,8 @@ pub struct Engine {
 }
 
 impl Engine {
+    /// Engine over a layout pair with the given rules, detector, and active
+    /// layout.
     pub fn new(
         pair: LayoutPair,
         rules: RuleSet,
@@ -89,6 +96,7 @@ impl Engine {
         Self::new(pair, RuleSet::default(), Detector::default_ru_en(), active)
     }
 
+    /// The layout pair.
     pub fn pair(&self) -> &LayoutPair {
         &self.pair
     }
@@ -107,45 +115,56 @@ impl Engine {
         self.last_switch.is_some()
     }
 
+    /// Configured user rules.
     pub fn rules(&self) -> &RuleSet {
         &self.rules
     }
 
+    /// Replace the user rules.
     pub fn set_rules(&mut self, rules: RuleSet) {
         self.rules = rules;
     }
 
+    /// The plausibility detector.
     pub fn detector(&self) -> &Detector {
         &self.detector
     }
 
+    /// Layout the engine believes is active.
     pub fn active_layout(&self) -> &str {
         &self.active_layout
     }
 
+    /// Enable or disable typo correction and snippet expansion.
     pub fn set_autocorrect(&mut self, enabled: bool) {
         self.autocorrect = enabled;
     }
+    /// Whether autocorrection is enabled.
     pub fn autocorrect(&self) -> bool {
         self.autocorrect
     }
 
+    /// Allow switching before the word ends.
     pub fn set_early_switch(&mut self, enabled: bool) {
         self.early_switch = enabled;
     }
 
+    /// Whether early switching is allowed.
     pub fn early_switch(&self) -> bool {
         self.early_switch
     }
 
+    /// Replace the text expansions.
     pub fn set_snippets(&mut self, snippets: SnippetSet) {
         self.snippets = snippets;
     }
 
+    /// The text expansions.
     pub fn snippets(&self) -> &SnippetSet {
         &self.snippets
     }
 
+    /// Characters in the current token.
     pub fn buffer_len(&self) -> usize {
         self.buffer.len()
     }

@@ -12,8 +12,11 @@ use crate::escape::{escape_field, unescape_field};
 pub struct DiaryRecord {
     /// Unix timestamp in seconds.
     pub timestamp: u64,
+    /// Foreground application, when known.
     pub application: Option<String>,
+    /// Window title, when known.
     pub window: Option<String>,
+    /// The recorded text.
     pub text: String,
 }
 
@@ -23,7 +26,9 @@ pub const DEFAULT_MIN_WORDS: usize = 2;
 /// Search options exposed by the viewer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SearchOptions {
+    /// Whether case must match.
     pub case_sensitive: bool,
+    /// Whether only whole words match.
     pub whole_word: bool,
 }
 
@@ -48,42 +53,52 @@ impl Default for Diary {
 }
 
 impl Diary {
+    /// Empty, disabled diary.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Whether recording is on.
     pub fn enabled(&self) -> bool {
         self.enabled
     }
 
+    /// Turn recording on or off.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
 
+    /// Words needed before a text is recorded.
     pub fn min_words(&self) -> usize {
         self.min_words
     }
 
+    /// Change the word minimum.
     pub fn set_min_words(&mut self, min_words: usize) {
         self.min_words = min_words;
     }
 
+    /// Age limit in days, when set.
     pub fn retention_days(&self) -> Option<u32> {
         self.retention_days
     }
 
+    /// Set the age limit; `None` keeps everything.
     pub fn set_retention_days(&mut self, days: Option<u32>) {
         self.retention_days = days;
     }
 
+    /// All stored records, oldest first.
     pub fn records(&self) -> &[DiaryRecord] {
         &self.records
     }
 
+    /// Number of records.
     pub fn len(&self) -> usize {
         self.records.len()
     }
 
+    /// Whether nothing is stored.
     pub fn is_empty(&self) -> bool {
         self.records.is_empty()
     }
@@ -121,6 +136,7 @@ impl Diary {
             .retain(|record| now.saturating_sub(record.timestamp) <= max_age);
     }
 
+    /// Records whose text matches the query.
     pub fn search(&self, query: &str, options: SearchOptions) -> Vec<&DiaryRecord> {
         self.records
             .iter()
@@ -128,6 +144,7 @@ impl Diary {
             .collect()
     }
 
+    /// Drop every record.
     pub fn clear(&mut self) {
         self.records.clear();
     }

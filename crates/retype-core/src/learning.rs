@@ -36,6 +36,7 @@ impl Default for Learning {
 }
 
 impl Learning {
+    /// Learning with the given suggestion threshold.
     pub fn new(threshold: usize) -> Self {
         Self {
             counts: BTreeMap::new(),
@@ -45,10 +46,12 @@ impl Learning {
         }
     }
 
+    /// Whether undos are counted.
     pub fn enabled(&self) -> bool {
         self.enabled
     }
 
+    /// Enable or disable counting; disabling forgets the counts.
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
         if !enabled {
@@ -56,10 +59,12 @@ impl Learning {
         }
     }
 
+    /// Undos needed for a suggestion.
     pub fn threshold(&self) -> usize {
         self.threshold
     }
 
+    /// Change the suggestion threshold.
     pub fn set_threshold(&mut self, threshold: usize) {
         self.threshold = threshold.max(1);
     }
@@ -69,6 +74,7 @@ impl Learning {
         self.counts.len()
     }
 
+    /// Forget every count.
     pub fn clear(&mut self) {
         self.counts.clear();
     }

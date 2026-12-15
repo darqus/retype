@@ -105,7 +105,7 @@ Total: 120 requirements — ✅ 84 · 🟡 2 · 🟠 22 · ❌ 12.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Keyboard hook latency | 🟠 | Core benchmark only; no OS hook measurement. |
+| Keyboard hook latency | 🟠 | Core decision path benchmarked at ~1–3 µs; `RETYPE_DEBUG=1` logs the evdev delivery lag (58–126 µs sampled on Xvfb). No p99 on real hardware |
 | Bounded memory | ✅ |  |
 | Idle resource usage | 🟠 | Measured: 0.20% CPU and ~21 MB RSS while idle in an Xvfb session (10 s sample) after backing off the command poll; no battery check. |
 | Input ordering and no loss | ✅ | Owned evdev input forwards every event exactly once in order with a bounded held queue; the slow-typing regression passes at 120/300/600 ms. |

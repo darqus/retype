@@ -532,28 +532,32 @@ fn serve(state: Arc<Mutex<IndicatorState>>, dirty: Arc<AtomicBool>, stop: Arc<At
         Ok(_) => {}
         Err(error) => eprintln!("retype: cannot embed on the accessibility bus: {error}"),
     }
+    let mut published = String::new();
     while !stop.load(Ordering::Relaxed) {
         if dirty.swap(false, Ordering::Relaxed) {
             let name = state
                 .lock()
                 .map(|state| state.name.clone())
                 .unwrap_or_default();
-            // The event's source is the message sender plus this path, so it
-            // is emitted from the indicator object itself.
-            let body = (
-                "accessible-name",
-                0i32,
-                0i32,
-                zbus::zvariant::Value::from(name.as_str()),
-                HashMap::<String, zbus::zvariant::OwnedValue>::new(),
-            );
-            let _ = connection.emit_signal(
-                None::<&str>,
-                INDICATOR_PATH,
-                "org.a11y.atspi.Event.Object",
-                "PropertyChange",
-                &body,
-            );
+            if name != published {
+                // The event's source is the message sender plus this path, so
+                // it is emitted from the indicator object itself.
+                let body = (
+                    "accessible-name",
+                    0i32,
+                    0i32,
+                    zbus::zvariant::Value::from(name.as_str()),
+                    HashMap::<String, zbus::zvariant::OwnedValue>::new(),
+                );
+                let _ = connection.emit_signal(
+                    None::<&str>,
+                    INDICATOR_PATH,
+                    "org.a11y.atspi.Event.Object",
+                    "PropertyChange",
+                    &body,
+                );
+                published = name;
+            }
         }
         thread::sleep(Duration::from_millis(200));
     }

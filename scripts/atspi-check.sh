@@ -37,8 +37,15 @@ env -u AT_SPI_BUS_ADDRESS -u AT_SPI_BUS \
         AT_SPI_BUS_ADDRESS=$a11y "$registryd" >/dev/null 2>&1 &
     fi
     registry=$!
-    sleep 0.5
-    cargo test -p retype-linux --lib atspi_indicator -- --ignored --nocapture
+    # Wait until the registry actually answers, not a fixed delay.
+    for _ in $(seq 1 50); do
+        if gdbus introspect --address "$a11y" --dest org.a11y.atspi.Registry \
+            --object-path /org/a11y/atspi/accessible/root >/dev/null 2>&1; then
+            break
+        fi
+        sleep 0.1
+    done
+    timeout 300 cargo test -p retype-linux --lib atspi_indicator -- --ignored --nocapture
     status=$?
     kill $registry 2>/dev/null
     exit $status

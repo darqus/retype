@@ -4,9 +4,10 @@
 //! and emits through a virtual keyboard. That is why it requires explicit
 //! device access and why it can see everything, including passwords.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -31,6 +32,9 @@ use crate::modifiers::{ModifierState, TrackedKey};
 pub const VIRTUAL_DEVICE_NAME: &str = "Retype virtual keyboard";
 /// Maximum raw key events retained while a replacement owns input.
 pub const HELD_KEY_QUEUE_LIMIT: usize = 256;
+/// How often a keyboard reader may be restarted within the window.
+const READER_RETRY_LIMIT: usize = 5;
+const READER_RETRY_WINDOW: Duration = Duration::from_secs(60);
 
 // linux/input-event-codes.h
 const KEY_ESC: u16 = 1;
@@ -117,6 +121,8 @@ pub struct WaylandInput {
     paste_override: bool,
     /// Whether an unreachable character may fall back to a clipboard paste.
     unreachable_paste: bool,
+    /// Set when a keyboard reader gave up after repeated failures.
+    readers_exhausted: Arc<AtomicBool>,
 }
 
 impl WaylandInput {
@@ -137,6 +143,7 @@ impl WaylandInput {
         let mut keyboards = 0usize;
         let grab_fds = Arc::new(Mutex::new(Vec::new()));
         let opened = Arc::new(Mutex::new(HashSet::new()));
+        let readers_exhausted = Arc::new(AtomicBool::new(false));
         for (path, device) in evdev::enumerate() {
             if !is_keyboard_device(&device) {
                 continue;
@@ -163,7 +170,13 @@ impl WaylandInput {
         if owns_input {
             eprintln!("retype: owning the input path (keyboards grabbed)");
         }
-        watch_keyboards(sender.clone(), opened, Arc::clone(&grab_fds), owns_input);
+        watch_keyboards(
+            sender.clone(),
+            opened,
+            Arc::clone(&grab_fds),
+            owns_input,
+            Arc::clone(&readers_exhausted),
+        );
 
         let mut virtual_keys: Vec<u16> = keymap
             .x11()
@@ -216,7 +229,16 @@ impl WaylandInput {
             owns_input,
             paste_override: false,
             unreachable_paste: false,
+            readers_exhausted,
         })
+    }
+
+    /// Whether a keyboard reader gave up after repeated failures.
+    ///
+    /// The daemon then turns automatic switching off but keeps running, so
+    /// the tray and settings stay available.
+    pub fn readers_exhausted(&self) -> bool {
+        self.readers_exhausted.load(Ordering::Relaxed)
     }
 
     /// Block until the next translated key event.
@@ -1273,6 +1295,19 @@ fn spawn_keyboard(
 /// How often to look for keyboards plugged in after startup.
 const HOTPLUG_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Whether a keyboard reader may be restarted now, recording the attempt.
+///
+/// Attempts older than the window are forgotten, so a device that worked
+/// for a while gets a fresh budget.
+fn may_restart(attempts: &mut Vec<Instant>, now: Instant) -> bool {
+    attempts.retain(|attempt| now.duration_since(*attempt) < READER_RETRY_WINDOW);
+    if attempts.len() >= READER_RETRY_LIMIT {
+        return false;
+    }
+    attempts.push(now);
+    true
+}
+
 /// Pick up keyboards that appear later, so a new device does not need a
 /// daemon restart. Paths of vanished devices are forgotten so a device that
 /// comes back at the same path is reopened.
@@ -1281,24 +1316,39 @@ fn watch_keyboards(
     opened: Arc<Mutex<HashSet<PathBuf>>>,
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
     owns_input: bool,
+    readers_exhausted: Arc<AtomicBool>,
 ) {
     let _ = thread::Builder::new()
         .name("retype-evdev-watch".into())
-        .spawn(move || loop {
-            thread::sleep(HOTPLUG_INTERVAL);
-            let present: HashSet<PathBuf> = evdev::enumerate().map(|(path, _)| path).collect();
-            if let Ok(mut open) = opened.lock() {
-                open.retain(|path| present.contains(path));
-            }
-            for (path, device) in evdev::enumerate() {
-                if !is_keyboard_device(&device) {
-                    continue;
+        .spawn(move || {
+            let mut attempts: HashMap<PathBuf, Vec<Instant>> = HashMap::new();
+            loop {
+                thread::sleep(HOTPLUG_INTERVAL);
+                let present: HashSet<PathBuf> = evdev::enumerate().map(|(path, _)| path).collect();
+                if let Ok(mut open) = opened.lock() {
+                    open.retain(|path| present.contains(path));
                 }
-                let is_new = opened
-                    .lock()
-                    .map(|mut open| open.insert(path.clone()))
-                    .unwrap_or(false);
-                if is_new {
+                attempts.retain(|path, _| present.contains(path));
+                for (path, device) in evdev::enumerate() {
+                    if !is_keyboard_device(&device) {
+                        continue;
+                    }
+                    let is_new = opened
+                        .lock()
+                        .map(|mut open| open.insert(path.clone()))
+                        .unwrap_or(false);
+                    if !is_new {
+                        continue;
+                    }
+                    let tries = attempts.entry(path.clone()).or_default();
+                    if !may_restart(tries, Instant::now()) {
+                        eprintln!(
+                            "retype: keyboard {} keeps failing; automatic switching is off",
+                            path.display()
+                        );
+                        readers_exhausted.store(true, Ordering::Relaxed);
+                        continue;
+                    }
                     let _ = spawn_keyboard(
                         path,
                         device,
@@ -1325,6 +1375,24 @@ fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reader_restarts_are_bounded_and_expire() {
+        let start = Instant::now();
+        let mut attempts = Vec::new();
+        for step in 0..READER_RETRY_LIMIT {
+            assert!(may_restart(
+                &mut attempts,
+                start + Duration::from_secs(step as u64)
+            ));
+        }
+        assert!(!may_restart(&mut attempts, start + Duration::from_secs(10)));
+        // The window has passed, so the old failures no longer count.
+        assert!(may_restart(
+            &mut attempts,
+            start + READER_RETRY_WINDOW + Duration::from_secs(1)
+        ));
+    }
 
     #[test]
     fn function_keys_map_from_evdev_codes() {

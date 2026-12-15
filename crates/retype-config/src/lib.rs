@@ -1457,6 +1457,40 @@ rule-off = пример => deny, contains
     }
 
     #[test]
+    fn garbage_never_panics() {
+        let mut inputs: Vec<String> = vec![
+            "\u{0}\u{1}\u{2}".into(),
+            "version = 9999999999999999999999".into(),
+            "rule = => ,,,".into(),
+            "hotkey-x = f0".into(),
+            "sound-switch =".into(),
+            "layout-a =".into(),
+            "exclude-title = \u{0}".into(),
+            "key = \u{1F980}\u{1F980}".into(),
+            "version = ".to_string() + &"9".repeat(100_000),
+        ];
+        inputs.push("rule = x => convert, exact\n".repeat(10_000));
+        // Deterministic pseudo-random text.
+        let mut state = 11u64;
+        let mut next = || {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as u32
+        };
+        for _ in 0..500 {
+            let len = next() as usize % 120;
+            let text: String = (0..len)
+                .map(|_| char::from_u32(next() % 0x10ffff).unwrap_or('x'))
+                .collect();
+            inputs.push(text);
+        }
+        for text in inputs {
+            let _ = Config::parse(&text);
+        }
+    }
+
+    #[test]
     fn saved_config_is_private() {
         let dir = std::env::temp_dir().join(format!("retype-private-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);

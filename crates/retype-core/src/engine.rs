@@ -925,6 +925,16 @@ mod tests {
     }
 
     #[test]
+    fn password_like_tokens_are_not_switched() {
+        for token in ["Passw0rd", "Xk9#mP", "s3cr3t", "qwerty123", "abc123"] {
+            let mut engine = Engine::default_ru_en();
+            for c in format!("{token} ").chars() {
+                assert_eq!(engine.on_char(c), EngineAction::None, "{token} at {c:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_hopeless_prefix_switches_before_the_word_ends() {
         let mut engine = Engine::default_ru_en();
         engine.set_early_switch(true);

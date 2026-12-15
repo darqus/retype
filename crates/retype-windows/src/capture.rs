@@ -71,6 +71,10 @@ impl WindowsKeyCapture {
         let join = thread::Builder::new()
             .name("retype-win-hook".into())
             .spawn(move || unsafe {
+                // SAFETY: the hook uses a valid callback and null module
+                // handle for the current thread, the MSG storage is
+                // initialized by the message APIs, and every hook and hotkey
+                // is released below.
                 // Supervise the hook: a message pump that ends on its own is
                 // reinstalled, up to a bounded number of times.
                 let mut restarts = 0usize;
@@ -172,6 +176,8 @@ impl WindowsKeyCapture {
     /// Remove the hook and join the message-pump thread.
     pub fn stop(&mut self) {
         STOP.store(true, Ordering::Relaxed);
+        // SAFETY: the thread id belongs to the hook thread and WM_QUIT
+        // carries no payload.
         unsafe {
             PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0);
         }
@@ -196,6 +202,11 @@ impl Drop for WindowsKeyCapture {
     }
 }
 
+/// Low-level keyboard hook callback.
+///
+/// # Safety
+///
+/// Called by Windows, which passes a valid `lparam` for keyboard messages.
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam as *const KBDLLHOOKSTRUCT);
@@ -277,6 +288,8 @@ fn special_key(vk: u16) -> Option<Key> {
 }
 
 fn char_from_key(vk: u16, scan: u32) -> Option<char> {
+    // SAFETY: all buffers are valid locals passed with their lengths, and the
+    // window and thread ids come from the foreground window.
     unsafe {
         let mut state = [0u8; 256];
         if GetKeyboardState(state.as_mut_ptr()) == 0 {

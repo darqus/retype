@@ -33,6 +33,8 @@ type MsgCStr = unsafe extern "C" fn(Id, Sel, *const c_char) -> Id;
 
 /// Run the menu bar. Blocks until the application exits.
 pub fn run() -> Result<(), String> {
+    // SAFETY: the menu bar only uses Objective-C classes and objects it
+    // creates itself on the main thread.
     unsafe { run_inner() }
 }
 
@@ -144,6 +146,7 @@ unsafe fn class(name: &str) -> Id {
 
 fn selector(name: &str) -> Sel {
     let name = CString::new(name).expect("selector");
+    // SAFETY: the name is NUL-terminated and stays alive for the call.
     unsafe { sel_registerName(name.as_ptr()) }
 }
 

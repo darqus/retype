@@ -54,6 +54,9 @@ impl WindowsPlatform {
                 return Ok(false);
             }
         }
+        // SAFETY: `focus` is a window handle from the foreground thread, the
+        // class buffer is a valid local array with its length, and the style
+        // query only reads window attributes.
         unsafe {
             let mut buffer = [0u16; 256];
             let length = GetClassNameW(focus, buffer.as_mut_ptr(), buffer.len() as i32);
@@ -78,6 +81,8 @@ impl WindowsPlatform {
             return Ok(false);
         }
         let mut pid = 0u32;
+        // SAFETY: `hwnd` comes from GetForegroundWindow and `pid` is a valid
+        // local for the out parameter.
         unsafe {
             GetWindowThreadProcessId(hwnd, &mut pid);
         }
@@ -101,6 +106,8 @@ pub fn restart_elevated() -> Result<()> {
     let exe = std::env::current_exe().map_err(|error| PlatformError::new(error.to_string()))?;
     let exe: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
     let operation = wide("runas");
+    // SAFETY: every pointer is a NUL-terminated wide string (or null) that
+    // outlives the call.
     let result = unsafe {
         ShellExecuteW(
             std::ptr::null_mut(),
@@ -125,6 +132,8 @@ fn wide(value: &str) -> Vec<u16> {
 }
 
 fn process_is_elevated(pid: u32) -> Result<bool> {
+    // SAFETY: the process handle is checked and closed, the token handle is
+    // closed, and the out parameters are valid locals of the expected size.
     unsafe {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if process.is_null() {
@@ -175,6 +184,7 @@ fn layout_info(hkl: HKL) -> LayoutInfo {
 }
 
 fn foreground_window() -> HWND {
+    // SAFETY: the call takes no arguments and returns a borrowed handle.
     unsafe { GetForegroundWindow() }
 }
 
@@ -182,6 +192,8 @@ fn window_title(hwnd: HWND) -> Option<String> {
     if hwnd as usize == 0 {
         return None;
     }
+    // SAFETY: `hwnd` is a valid window handle, and the buffer is sized from
+    // the length the API reports and passed with its capacity.
     unsafe {
         let len = GetWindowTextLengthW(hwnd);
         if len <= 0 {
@@ -201,6 +213,8 @@ fn process_info(hwnd: HWND) -> (Option<PathBuf>, Option<String>) {
     if hwnd as usize == 0 {
         return (None, None);
     }
+    // SAFETY: `hwnd` is valid, the out parameters are locals, and the process
+    // handle is checked and closed below.
     unsafe {
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
@@ -231,6 +245,8 @@ impl AppContextProvider for WindowsPlatform {
         let hwnd = foreground_window();
         let (executable, process_name) = process_info(hwnd);
         let mut process_id = 0u32;
+        // SAFETY: `hwnd` comes from GetForegroundWindow and `process_id` is a
+        // valid local.
         unsafe { GetWindowThreadProcessId(hwnd, &mut process_id) };
         Ok(AppContext {
             executable,
@@ -243,6 +259,8 @@ impl AppContextProvider for WindowsPlatform {
 
 impl LayoutController for WindowsPlatform {
     fn layouts(&self) -> Result<Vec<LayoutInfo>> {
+        // SAFETY: the first call only asks for the count, and the second
+        // writes at most `count` entries into a vector of that size.
         unsafe {
             let count = GetKeyboardLayoutList(0, ptr::null_mut());
             if count <= 0 {
@@ -260,6 +278,8 @@ impl LayoutController for WindowsPlatform {
         if hwnd as usize == 0 {
             return Err(PlatformError::new("no foreground window"));
         }
+        // SAFETY: `hwnd` is valid, the thread id out parameter may be null,
+        // and GetKeyboardLayout accepts any thread id.
         unsafe {
             let thread = GetWindowThreadProcessId(hwnd, ptr::null_mut());
             let hkl = GetKeyboardLayout(thread);
@@ -272,6 +292,8 @@ impl LayoutController for WindowsPlatform {
             .parse()
             .map_err(|_| PlatformError::new(format!("invalid Windows layout id `{id}`")))?;
         let hkl: HKL = raw as HKL;
+        // SAFETY: `hkl` comes from the configured layout id and the window is
+        // checked before the message is posted.
         unsafe {
             ActivateKeyboardLayout(hkl, KLF_ACTIVATE);
             let hwnd = foreground_window();
@@ -348,6 +370,8 @@ impl SecureInputProvider for WindowsPlatform {
         let Some(focus) = focused_window() else {
             return Err(PlatformError::new("Windows: foreground window unavailable"));
         };
+        // SAFETY: `focus` is a valid window handle and the style query only
+        // reads attributes.
         unsafe {
             let style = GetWindowLongW(focus, GWL_STYLE);
             Ok((style & ES_PASSWORD) != 0)
@@ -356,6 +380,8 @@ impl SecureInputProvider for WindowsPlatform {
 }
 
 fn uia_property_bool(node: HUIANODE, property: i32) -> Option<bool> {
+    // SAFETY: `node` is a live UIA node, the VARIANT is initialized before use
+    // and cleared on every path.
     unsafe {
         let mut value: VARIANT = std::mem::zeroed();
         VariantInit(&mut value);
@@ -376,28 +402,34 @@ fn uia_property_bool(node: HUIANODE, property: i32) -> Option<bool> {
 
 fn uia_focus_editable(hwnd: HWND) -> Result<bool> {
     let mut node: HUIANODE = std::ptr::null_mut();
+    // SAFETY: `hwnd` is a valid window handle and `node` is a valid out
+    // parameter; the node is released on every path below.
     let hr = unsafe { UiaNodeFromHandle(hwnd, &mut node) };
     if hr != 0 || node.is_null() {
         return Err(PlatformError::new("UIA focus node unavailable"));
     }
     if let Some(password) = uia_property_bool(node, UIA_IsPasswordPropertyId) {
         if password {
+            // SAFETY: the node was obtained above and is released once here.
             unsafe { UiaNodeRelease(node) };
             return Ok(false);
         }
     }
     if let Some(enabled) = uia_property_bool(node, UIA_IsEnabledPropertyId) {
         if !enabled {
+            // SAFETY: the node was obtained above and is released once here.
             unsafe { UiaNodeRelease(node) };
             return Ok(false);
         }
     }
     if let Some(read_only) = uia_property_bool(node, UIA_ValueIsReadOnlyPropertyId) {
         if read_only {
+            // SAFETY: the node was obtained above and is released once here.
             unsafe { UiaNodeRelease(node) };
             return Ok(false);
         }
     }
+    // SAFETY: the node was obtained above and is released once here.
     unsafe { UiaNodeRelease(node) };
     Ok(true)
 }
@@ -405,6 +437,8 @@ fn uia_focus_editable(hwnd: HWND) -> Result<bool> {
 /// The focused child window of the foreground thread, if any.
 /// Class name of the foreground window.
 fn foreground_class() -> Option<String> {
+    // SAFETY: the window handle is checked and the class buffer is a local
+    // array passed with its length.
     unsafe {
         let window = GetForegroundWindow();
         if window as usize == 0 {
@@ -430,6 +464,8 @@ fn foreground_is_terminal() -> bool {
 }
 
 fn focused_window() -> Option<HWND> {
+    // SAFETY: all out parameters are valid locals, and the thread id comes
+    // from the foreground window.
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd as usize == 0 {
@@ -450,6 +486,8 @@ fn focused_window() -> Option<HWND> {
 }
 
 fn send_input(input: &INPUT) -> Result<()> {
+    // SAFETY: `input` is a valid INPUT and the element count matches the
+    // length passed.
     let sent = unsafe { SendInput(1, input, std::mem::size_of::<INPUT>() as i32) };
     if sent == 1 {
         Ok(())

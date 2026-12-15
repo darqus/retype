@@ -113,6 +113,7 @@ indicator), on the development machine:
 | 60 s synthetic typing soak | 30 conversions, 0 failures, RSS +136 kB, daemon alive |
 | 120 s soak (`scripts/soak.sh 120`) | 232 phrases, every typed space received, RSS stable at ~29 MB, daemon alive |
 | 12 repeated isolated X11 e2e runs | 12/12 ok: `ghbdtn rfr ltkf& ` became `привет как дела? ` every time (`scripts/stress.sh`) |
+| Replacement transaction (60 samples, release) | p50 0.49 ms, p95 2.3 ms, p99 2.4 ms, max 2.6 ms |
 
 The numbers are indicative, not a release gate: the full 24-hour soak and
 burst-input test are still open. `scripts/soak.sh [seconds] [daemon]` keeps one

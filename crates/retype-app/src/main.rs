@@ -4531,6 +4531,7 @@ fn apply_switch_wayland(
         InjectionMode::LayoutSwitch => input.hold_input(),
         InjectionMode::Paste => None,
     };
+    let started = Instant::now();
     let outcome = {
         let mut target = SecuredTarget {
             inner: &mut *input,
@@ -4539,11 +4540,12 @@ fn apply_switch_wayland(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
+    let elapsed = started.elapsed();
     if let Some(before) = hold {
         input.release_input(before);
     }
     if debug_enabled() {
-        eprintln!("retype: outcome: {outcome:?}");
+        eprintln!("retype: outcome: {outcome:?} in {} us", elapsed.as_micros());
     }
     if outcome == ReplacementOutcome::Replaced && config.injection == InjectionMode::Paste {
         // Paste mode does not switch the layout in the executor, but the next
@@ -4609,6 +4611,7 @@ fn apply_switch(
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let layout_before = platform.active_layout().map(|layout| layout.id).ok();
+    let started = Instant::now();
     let outcome = {
         let mut target = SecuredTarget {
             inner: &mut *platform,
@@ -4617,8 +4620,9 @@ fn apply_switch(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
+    let elapsed = started.elapsed();
     if debug_enabled() {
-        eprintln!("retype: outcome: {outcome:?}");
+        eprintln!("retype: outcome: {outcome:?} in {} us", elapsed.as_micros());
     }
     let layout_after = platform.active_layout().map(|layout| layout.id).ok();
     let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);

@@ -568,6 +568,17 @@ pub(crate) fn handle_app_hotkey(id: &str) -> bool {
     true
 }
 
+/// Restart after the X server went away.
+///
+/// A fresh process reconnects; when X is really gone it fails to start and
+/// exits instead of looping. The old process releases the instance socket as
+/// it returns.
+fn x11_connection_lost(error: retype_platform::PlatformError) -> Result<(), Box<dyn Error>> {
+    eprintln!("retype: the X11 connection was lost ({error}); restarting");
+    restart_self();
+    Ok(())
+}
+
 pub(crate) fn restart_self() {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -1067,9 +1078,9 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         }
 
         let event = if deferred.is_some() {
-            match next_x11_event_timeout(&mut platform, &mut queued, REPLACEMENT_IDLE)? {
-                Some(event) => event,
-                None => {
+            match next_x11_event_timeout(&mut platform, &mut queued, REPLACEMENT_IDLE) {
+                Ok(Some(event)) => event,
+                Ok(None) => {
                     flush_x11_deferred(
                         &mut platform,
                         &mut guard,
@@ -1080,11 +1091,13 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     );
                     continue;
                 }
+                Err(error) => return x11_connection_lost(error),
             }
         } else {
-            match next_x11_event_timeout(&mut platform, &mut queued, power.poll_interval())? {
-                Some(event) => event,
-                None => continue,
+            match next_x11_event_timeout(&mut platform, &mut queued, power.poll_interval()) {
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
+                Err(error) => return x11_connection_lost(error),
             }
         };
         if sound::enabled_for(sound::SoundEvent::KeyPress) {

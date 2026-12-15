@@ -139,12 +139,25 @@ unsafe extern "C" {
         attribute: CFStringRef,
         settable: *mut Boolean,
     ) -> AXError;
+    fn AXUIElementSetAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        value: CFTypeRef,
+    ) -> AXError;
+    fn CFStringCreateWithBytes(
+        allocator: CFTypeRef,
+        bytes: *const u8,
+        length: isize,
+        encoding: u32,
+        external: bool,
+    ) -> CFStringRef;
     static kAXFocusedApplicationAttribute: CFStringRef;
     static kAXFocusedWindowAttribute: CFStringRef;
     static kAXFocusedUIElementAttribute: CFStringRef;
     static kAXTitleAttribute: CFStringRef;
     static kAXRoleAttribute: CFStringRef;
     static kAXValueAttribute: CFStringRef;
+    static kAXSelectedTextAttribute: CFStringRef;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -245,26 +258,7 @@ impl MacosPlatform {
     /// proceeds conservatively with the normal transaction rules.
     pub fn focused_is_editable(&self) -> Option<bool> {
         unsafe {
-            let system = AXUIElementCreateSystemWide();
-            if system.is_null() {
-                return None;
-            }
-            let mut element_value: CFTypeRef = std::ptr::null();
-            let error = AXUIElementCopyAttributeValue(
-                system,
-                kAXFocusedUIElementAttribute,
-                &mut element_value,
-            );
-            CFRelease(system);
-            if error != 0
-                || element_value.is_null()
-                || CFGetTypeID(element_value) != AXUIElementGetTypeID()
-            {
-                if !element_value.is_null() {
-                    CFRelease(element_value);
-                }
-                return None;
-            }
+            let element_value = focused_ui_element()?;
             let element = element_value as AXUIElementRef;
 
             let mut role_value: CFTypeRef = std::ptr::null();
@@ -296,6 +290,82 @@ impl MacosPlatform {
             }
         }
     }
+
+    /// Text selected in the focused control.
+    pub fn selected_text(&self) -> Option<String> {
+        unsafe {
+            let element_value = focused_ui_element()?;
+            let element = element_value as AXUIElementRef;
+            let mut text_value: CFTypeRef = std::ptr::null();
+            let error =
+                AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute, &mut text_value);
+            let text = if error == 0
+                && !text_value.is_null()
+                && CFGetTypeID(text_value) == CFStringGetTypeID()
+            {
+                cf_string_to_string(text_value as CFStringRef)
+            } else {
+                None
+            };
+            if !text_value.is_null() {
+                CFRelease(text_value);
+            }
+            CFRelease(element_value);
+            text
+        }
+    }
+
+    /// Replace the focused control's selection with `text`.
+    pub fn set_selected_text(&self, text: &str) -> Result<()> {
+        unsafe {
+            let element_value = focused_ui_element()
+                .ok_or_else(|| PlatformError::new("macOS: no focused control"))?;
+            let element = element_value as AXUIElementRef;
+            let bytes = text.as_bytes();
+            let string = CFStringCreateWithBytes(
+                std::ptr::null(),
+                bytes.as_ptr(),
+                bytes.len() as isize,
+                K_CF_STRING_ENCODING_UTF8,
+                false,
+            );
+            if string.is_null() {
+                CFRelease(element_value);
+                return Err(PlatformError::new("macOS: cannot create the text"));
+            }
+            let error = AXUIElementSetAttributeValue(
+                element,
+                kAXSelectedTextAttribute,
+                string as CFTypeRef,
+            );
+            CFRelease(string);
+            CFRelease(element_value);
+            if error != 0 {
+                return Err(PlatformError::new(format!(
+                    "macOS: cannot replace the selection ({error})"
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
+/// Focused accessible element, owned by the caller.
+unsafe fn focused_ui_element() -> Option<CFTypeRef> {
+    let system = AXUIElementCreateSystemWide();
+    if system.is_null() {
+        return None;
+    }
+    let mut element: CFTypeRef = std::ptr::null();
+    let error = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute, &mut element);
+    CFRelease(system);
+    if error != 0 || element.is_null() || CFGetTypeID(element) != AXUIElementGetTypeID() {
+        if !element.is_null() {
+            CFRelease(element);
+        }
+        return None;
+    }
+    Some(element)
 }
 
 impl LayoutController for MacosPlatform {

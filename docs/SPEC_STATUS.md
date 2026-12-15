@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 99 · 🟡 6 · 🟠 15 · ❌ 0.
+Total: 120 requirements — ✅ 99 · 🟡 11 · 🟠 10 · ❌ 0.
 
 ## app-integration
 
@@ -95,10 +95,10 @@ Total: 120 requirements — ✅ 99 · 🟡 6 · 🟠 15 · ❌ 0.
 | Conversion modes | ✅ |  |
 | Key-position conversion | ✅ |  |
 | Case preservation | ✅ |  |
-| Transliteration | 🟠 | Core, `translit` CLI, and the selection hotkey on Linux; the Windows/macOS shells lack the hotkey |
-| Case inversion | 🟠 | Core, `case` CLI, and the selection hotkey on Linux; the Windows/macOS shells lack the hotkey |
-| Number to words | 🟠 | Core, `number` CLI, and the selection hotkey on Linux; the Windows/macOS shells lack the hotkey |
-| Manual conversion target | 🟠 | CLI on all shells; last-word hotkey on Linux (Pause), Windows (Pause), and macOS (`Ctrl+Alt+Cmd+P`); selection hotkeys on Linux/X11 (layout, translit, case, number) |
+| Transliteration | 🟡 | Core, `translit` CLI, and the selection hotkey on Linux; the macOS shell now reads and replaces the AX selection and the Windows shell copies and retypes the selection. Windows/macOS are not runtime-tested |
+| Case inversion | 🟡 | Core, `case` CLI, and the selection hotkey on Linux; the macOS and Windows shells now handle the selection hotkey too. Not runtime-tested on them |
+| Number to words | 🟡 | Core, `number` CLI, and the selection hotkey on Linux; the macOS and Windows shells now handle the selection hotkey too. Not runtime-tested on them |
+| Manual conversion target | 🟡 | CLI on all shells; last-word hotkey on Linux (Pause), Windows (Pause), and macOS (`Ctrl+Alt+Cmd+P`); selection hotkeys on all three shells (Linux/X11 and Wayland, macOS AX, Windows clipboard+retype), with the non-Linux paths not runtime-tested |
 | Conversion is non-destructive on failure | ✅ |  |
 
 ## performance-reliability
@@ -186,7 +186,7 @@ Total: 120 requirements — ✅ 99 · 🟡 6 · 🟠 15 · ❌ 0.
 | Injected-event guard | 🟡 | Linux (X11 tracks injected keycodes, Wayland excludes the virtual device) and Windows; the macOS tap now drops events tagged with `kCGEventSourceUserData`, but macOS is not runtime-tested |
 | Input serialization during replacement | ✅ | The Wayland backend owns input, holds keys pressed during a replacement in a bounded queue, and replays them in order afterwards (overflow abandons the replay and lets the OS deliver); X11 events queue in the server. Replacements also wait for the triggering key's release and a typing pause |
 | Transaction timeout and rollback | ✅ |  |
-| Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break) and in the Wayland daemon (Shift+Pause or a configured chord); the Windows/macOS shells have no selection tool yet. |
+| Selection conversion through the clipboard | 🟡 | Linux/X11 and the Wayland daemon, plus macOS (AX selected-text read/write) and Windows (Ctrl+C read, typed replacement; terminals are skipped); the Windows/macOS paths are not runtime-tested |
 | Characters not reachable from the active layout | ✅ | Direct typing when reachable; with `unreachable-paste` it pastes instead, otherwise it aborts before deleting |
 | Bounded replacement size | ✅ |  |
 | Secure input refusal | ✅ |  |

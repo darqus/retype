@@ -2318,6 +2318,35 @@ fn open_settings_window() {
         .spawn();
 }
 
+/// Start another copy of this binary with the given arguments.
+fn spawn_self(args: &[&str]) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = ProcessCommand::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Handle hotkeys that act on the application rather than on the text.
+///
+/// Returns whether the id was handled.
+fn handle_app_hotkey(id: &str) -> bool {
+    match id {
+        "open-settings" => open_settings_window(),
+        "convert-clipboard" => {
+            let _ = run_clipboard_command(&["convert".to_string()]);
+        }
+        "clipboard-history" => spawn_self(&["history", "view"]),
+        "open-diary" => spawn_self(&["diary", "view"]),
+        _ => return false,
+    }
+    true
+}
+
 fn restart_self() {
     let Ok(exe) = std::env::current_exe() else {
         return;
@@ -2772,6 +2801,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 }
                 if let Some(tool) = selection_tool(&id) {
                     pending_selection = Some(tool);
+                    continue;
+                }
+                if handle_app_hotkey(&id) {
                     continue;
                 }
                 let hotkey_action = agent.on_hotkey(&id);
@@ -3672,6 +3704,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
                     tool,
                 );
                 refresh_tray_layout(&layout_state, &input);
+                continue;
+            }
+            if handle_app_hotkey(&id) {
                 continue;
             }
             action = agent.on_hotkey(&id);

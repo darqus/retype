@@ -3,7 +3,10 @@
 Define the optional clipboard history and the optional typing diary, including
 capture rules, limits, persistence, encryption, and viewer actions.
 
-> **Status:** Not implemented. Clipboard history and the diary are specified only.
+> **Status:** Implemented on Linux. Opt-in clipboard capture and the diary,
+> bounded and de-duplicated storage, optional encryption at rest, retention
+> limits, CLI viewers, and a settings section. See `docs/SPEC_STATUS.md` for
+> the remaining platform caveats.
 
 ## ADDED Requirements
 

@@ -15,7 +15,7 @@ use retype_agent::{
 };
 use retype_config::suggestions::Suggestions;
 use retype_config::Config;
-use retype_core::layout::LayoutPair;
+use retype_core::layout::{Layout, LayoutPair};
 use retype_core::learning::Suggestion;
 use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
 use retype_linux::session::SessionInfo;
@@ -747,8 +747,29 @@ pub(crate) fn apply_layout_pair(agent: &mut Agent, config: &Config) {
         return;
     };
     if a.id != b.id {
-        agent.set_pair(LayoutPair::new(a, b));
+        if let Some(pair) = pair_layouts(a, b) {
+            agent.set_pair(pair);
+        }
     }
+}
+
+/// Pair two layouts, refusing ones with different key counts.
+///
+/// `LayoutPair` maps keys positionally, so a user layout with another number
+/// of keys would otherwise panic the daemon.
+pub(crate) fn pair_layouts(a: Layout, b: Layout) -> Option<LayoutPair> {
+    if a.key_count() != b.key_count() {
+        eprintln!(
+            "retype: layouts `{}` and `{}` have different key counts ({} and {}); \
+             using the built-in pair",
+            a.id,
+            b.id,
+            a.key_count(),
+            b.key_count()
+        );
+        return None;
+    }
+    Some(LayoutPair::new(a, b))
 }
 
 pub(crate) fn configure_agent(agent: &mut Agent, config: &Config) {
@@ -2771,5 +2792,30 @@ impl<T: TextInjector + ?Sized> TextInjector for SecuredTarget<'_, T> {
 impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
     fn is_secure(&self) -> PlatformResult<bool> {
         self.secure.is_secure()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use retype_core::layout::{KeySlot, Layout};
+
+    fn layout(id: &str, keys: usize) -> Layout {
+        Layout::new(
+            id,
+            id.to_uppercase(),
+            "en",
+            (0..keys).map(|_| KeySlot::new('a', 'A')).collect(),
+        )
+    }
+
+    #[test]
+    fn equal_key_counts_pair() {
+        assert!(pair_layouts(layout("a", 3), layout("b", 3)).is_some());
+    }
+
+    #[test]
+    fn different_key_counts_are_refused() {
+        assert!(pair_layouts(layout("a", 3), layout("b", 4)).is_none());
     }
 }

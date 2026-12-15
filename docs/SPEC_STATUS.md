@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 97 · 🟡 5 · 🟠 18 · ❌ 0.
+Total: 120 requirements — ✅ 97 · 🟡 6 · 🟠 17 · ❌ 0.
 
 ## app-integration
 
@@ -24,7 +24,7 @@ Total: 120 requirements — ✅ 97 · 🟡 5 · 🟠 18 · ❌ 0.
 | Secure input detection | ✅ |  |
 | Password-like content protection | ✅ |  |
 | Elevated target handling on Windows | 🟠 | Detected and explained; does not restart elevated. |
-| Permission state on macOS | 🟠 |  |
+| Permission state on macOS | 🟡 | Accessibility, Input Monitoring, and event-posting access are checked and explained; missing grants refuse automatic features and restart re-checks them. Not runtime-tested |
 | Permission state on Linux | ✅ | `SessionInfo`/`InputAccessStatus` drive the backend choice, `--diagnose` lists capabilities, and Wayland without access runs the documented X11 degraded mode with guidance |
 | Exclusion list management | ✅ | `retype config` and the settings window (Exclusions section) |
 

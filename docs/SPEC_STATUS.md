@@ -142,7 +142,7 @@ Total: 120 requirements — ✅ 99 · 🟡 13 · 🟠 8 · ❌ 0.
 | Encryption at rest | ✅ | Diary and clipboard history are sealed with Argon2id + ChaCha20-Poly1305 when their password environment variable is set. |
 | Just-in-time permission requests | 🟡 | Linux: `retype wayland` offers to install the input-access rule when it is missing. macOS: explains each permission, opens the Accessibility pane, and prompts for Input Monitoring and event posting before claiming anything works; not runtime-tested |
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
-| Update integrity | 🟠 | Ed25519-signed manifests and the package SHA-256 are verified; the public key is configured, not embedded |
+| Update integrity | 🟠 | Ed25519-signed manifests and the package SHA-256 are verified; the public key is configured or embedded at build time (`RETYPE_UPDATE_KEY`), but this build carries no project key |
 | Documented threat model | ✅ | docs/THREAT_MODEL.md lists assets, protected and unprotected threats, and the permission boundary. |
 | Minimal accessibility data use | ✅ | Reads only the focused object's text before the caret, bounded to the typed token plus slack, plus the read-only state; caches nothing |
 

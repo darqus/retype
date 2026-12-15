@@ -2263,11 +2263,23 @@ fn fetch_update_text(url: &str) -> Result<String, String> {
     }
 }
 
-/// The configured 32-byte update public key.
+/// The 32-byte update public key.
+///
+/// The `update-key` setting wins; otherwise a release build can embed the
+/// project key at compile time with `RETYPE_UPDATE_KEY`.
 fn update_key(config: &Config) -> Result<Vec<u8>, String> {
-    let key = update::decode_hex(&config.update_key)?;
+    let configured = config.update_key.trim();
+    let text = if configured.is_empty() {
+        option_env!("RETYPE_UPDATE_KEY").unwrap_or("")
+    } else {
+        configured
+    };
+    if text.is_empty() {
+        return Err("no update key: set `update-key` or build with `RETYPE_UPDATE_KEY`".into());
+    }
+    let key = update::decode_hex(text)?;
     if key.len() != 32 {
-        return Err("`update-key` must be a 32-byte hex Ed25519 public key".into());
+        return Err("the update key must be 32 bytes of hex (Ed25519 public key)".into());
     }
     Ok(key)
 }
@@ -5090,6 +5102,20 @@ mod tests {
         assert!(!chord("convert-selection").matches(&Key::Pause, false, false, false, false));
         let function: retype_platform::HotkeyChord = "ctrl-shift-f9".parse().expect("valid chord");
         assert!(function.matches(&Key::Function(9), true, false, true, false));
+    }
+
+    #[test]
+    fn update_key_is_configured_or_embedded() {
+        let mut config = Config::default();
+        if option_env!("RETYPE_UPDATE_KEY").is_none() {
+            assert!(update_key(&config).is_err());
+        }
+        config.update_key = "00".repeat(32);
+        assert_eq!(update_key(&config).unwrap().len(), 32);
+        config.update_key = "not hex".into();
+        assert!(update_key(&config).is_err());
+        config.update_key = "00".repeat(31);
+        assert!(update_key(&config).is_err());
     }
 
     #[test]

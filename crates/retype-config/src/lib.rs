@@ -298,8 +298,8 @@ pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
     [
         ("toggle-auto-switch", "ctrl-alt-super-k"),
         ("undo-conversion", "ctrl-alt-super-z"),
-        ("transliterate-selection", "ctrl-alt-super-t"),
-        ("case-selection", "ctrl-alt-super-c"),
+        ("transliterate-selection", "alt-super-t"),
+        ("case-selection", "alt-super-x"),
         ("number-selection", "ctrl-alt-super-n"),
         ("save-selection", "ctrl-super-alt-c"),
         ("expand-snippet", "ctrl-alt-super-e"),
@@ -1063,6 +1063,21 @@ fn windows_path(appdata: Option<&OsStr>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_hotkeys_do_not_collide() {
+        // Modifier order does not matter, so compare parsed chords.
+        let mut seen: Vec<(String, HotkeyChord)> = Vec::new();
+        for (id, chord) in default_hotkeys() {
+            let Some(chord) = chord else {
+                continue;
+            };
+            if let Some((other, _)) = seen.iter().find(|(_, seen_chord)| *seen_chord == chord) {
+                panic!("`{id}` uses the same chord as `{other}`: {chord}");
+            }
+            seen.push((id, chord));
+        }
+    }
 
     #[test]
     fn schema_version_round_trips() {

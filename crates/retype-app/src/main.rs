@@ -4101,6 +4101,32 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_layout_word_is_switched_not_corrected() {
+        let detector = dictionaries::detector_for(None, None);
+        let mut agent =
+            Agent::new_with_detector(retype_agent::exclusion::ExclusionSet::default(), detector);
+        agent.set_active_layout("en");
+        let mut action = AgentAction::None;
+        for c in "ghbdtn ".chars() {
+            action = agent.on_key(retype_platform::KeyEvent {
+                key: match c {
+                    ' ' => retype_platform::Key::Space,
+                    _ => retype_platform::Key::Char(c),
+                },
+                pressed: true,
+                ctrl: false,
+                alt: false,
+                shift: false,
+                meta: false,
+            });
+        }
+        assert!(
+            matches!(action, AgentAction::Switch { ref target_language, .. } if target_language == "ru"),
+            "unexpected action: {action:?}"
+        );
+    }
+
+    #[test]
     fn the_daemon_detector_autocorrects_a_typo() {
         let detector = dictionaries::detector_for(None, None);
         let mut agent =

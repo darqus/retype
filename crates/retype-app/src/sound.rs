@@ -147,14 +147,30 @@ fn click_path() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
         .unwrap_or_else(std::env::temp_dir)
         .join("retype");
+    click_path_in(dir)
+}
+
+/// Create the click sound in `dir` if needed. The directory and file are
+/// private to the user.
+fn click_path_in(dir: PathBuf) -> Option<PathBuf> {
     let path = dir.join(format!("switch-{CLICK_VERSION}.wav"));
     if !path.exists() {
         std::fs::create_dir_all(&dir).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+        }
         let wav = click_wav();
         // Write next to the target and rename, so a concurrent reader never
         // sees a half-written file.
         let temp = dir.join(format!("switch-{}.wav", std::process::id()));
         std::fs::write(&temp, wav).ok()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+        }
         std::fs::rename(&temp, &path).ok()?;
     }
     Some(path)
@@ -242,6 +258,26 @@ mod tests {
             .max()
             .unwrap();
         assert!(peak > 1000);
+    }
+
+    #[test]
+    fn the_sound_cache_is_private() {
+        let dir = std::env::temp_dir().join(format!("retype-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = click_path_in(dir.join("retype")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let dir_mode = std::fs::metadata(path.parent().unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            let file_mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+            assert_eq!(file_mode, 0o600);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

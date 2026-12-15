@@ -291,7 +291,14 @@ fn write_private(path: Option<PathBuf>, text: &str) -> Result<(), String> {
             let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
     }
-    let temporary = path.with_extension("tmp");
+    // A unique name: the daemon and a CLI command may write at once, and a
+    // shared temporary would let one clobber the other.
+    static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temporary = path.with_extension(format!(
+        "tmp.{}.{}",
+        std::process::id(),
+        TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     fs::write(&temporary, text).map_err(|error| format!("{}: {error}", temporary.display()))?;
     #[cfg(unix)]
     {

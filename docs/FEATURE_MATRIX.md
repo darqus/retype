@@ -86,13 +86,10 @@ Legend:
 
 ## What is still required for a full Punto equivalent
 
-1. Selection conversion runtime verification on Wayland, Windows, and macOS
-   (Linux/X11 has `Shift+Break`).
-2. Complete settings/UI management for snippets, rules, clipboard history,
-   and the diary.
-3. Expose transliteration, case inversion, and number-to-words as complete
-   shell/UI actions and hotkeys.
-4. Add clipboard persistence encryption and remaining history/diary safeguards.
-5. Complete rules/learning UI.
-6. Multi-language detection beyond the RU/EN pair.
-7. Runtime verification on Windows and macOS.
+1. Runtime verification of the Wayland selection path and of the Windows and
+   macOS shells (they are only type-checked here); the Windows/macOS shells
+   also lack the selection tools.
+2. A 24-hour soak and a burst-input run.
+3. Multi-language detection beyond the RU/EN pair.
+4. Signed packages and installers, and an embedded update public key.
+5. AT-SPI (screen-reader) accessibility for the floating indicator.

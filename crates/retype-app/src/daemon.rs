@@ -824,10 +824,11 @@ extern "C" fn on_shutdown_signal(_: libc::c_int) {
     SHUTDOWN.store(true, Ordering::Relaxed);
 }
 
-/// Turn Ctrl+C and SIGTERM into a normal loop exit.
+/// Turn Ctrl+C, SIGTERM, and SIGHUP into a normal loop exit.
 ///
 /// The default handler kills the process without running destructors, which
-/// can leave keys pressed and the instance socket behind.
+/// can leave keys pressed and the instance socket behind. SIGHUP arrives when
+/// the controlling terminal closes.
 pub(crate) fn install_shutdown_handlers() {
     // SAFETY: the handler only stores an atomic flag, which is
     // async-signal-safe, and its signature matches libc's handler type.
@@ -835,6 +836,7 @@ pub(crate) fn install_shutdown_handlers() {
         let handler = on_shutdown_signal as *const () as libc::sighandler_t;
         libc::signal(libc::SIGINT, handler);
         libc::signal(libc::SIGTERM, handler);
+        libc::signal(libc::SIGHUP, handler);
     }
 }
 

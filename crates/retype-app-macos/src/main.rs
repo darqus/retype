@@ -10,7 +10,7 @@ mod app {
 
     use retype_agent::{
         Agent, AgentAction, ExclusionSet, ReplacementConfig, ReplacementExecutor,
-        ReplacementRequest,
+        ReplacementRequest, SelectionTool,
     };
     use retype_core::{Rule, RuleSet};
     use retype_macos::{MacosKeyCapture, MacosPlatform};
@@ -106,12 +106,17 @@ mod app {
             .into());
         }
         let mut capture = MacosKeyCapture::start()?;
-        for (id, keycode) in [
-            ("toggle-auto-switch", 0x28),
-            ("undo-conversion", 0x06),
-            ("convert-last-word", 0x23),
+        for (id, keycode, ctrl, alt, shift, meta) in [
+            ("toggle-auto-switch", 0x28, true, true, false, true),
+            ("undo-conversion", 0x06, true, true, false, true),
+            ("convert-last-word", 0x23, true, true, false, true),
+            // Selection tools, following the specification's macOS fallbacks.
+            ("convert-selection", 0x07, false, false, true, true),
+            ("case-selection", 0x07, false, true, false, true),
+            ("transliterate-selection", 0x11, false, true, false, true),
+            ("number-selection", 0x2D, true, true, false, true),
         ] {
-            if let Err(error) = capture.register_hotkey(id, keycode, true, true, false, true) {
+            if let Err(error) = capture.register_hotkey(id, keycode, ctrl, alt, shift, meta) {
                 eprintln!("retype: hotkey `{id}` is unavailable: {error}");
             }
         }
@@ -150,6 +155,26 @@ mod app {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
                 InputEvent::Hotkey(id) => {
+                    if let Some(tool) = SelectionTool::from_hotkey(&id) {
+                        let selection = platform.selected_text();
+                        let from = platform
+                            .active_layout()
+                            .ok()
+                            .and_then(|layout| layout.language);
+                        match selection {
+                            Some(selection) => match tool.apply(&selection, from.as_deref()) {
+                                Ok(Some(converted)) => {
+                                    if let Err(error) = platform.set_selected_text(&converted) {
+                                        eprintln!("retype: {error}");
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(error) => eprintln!("retype: {error}"),
+                            },
+                            None => eprintln!("retype: no selected text"),
+                        }
+                        continue;
+                    }
                     if let AgentAction::Switch {
                         target_language,
                         typed,

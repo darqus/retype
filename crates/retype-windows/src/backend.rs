@@ -24,7 +24,7 @@ use windows_sys::Win32::UI::Accessibility::{
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL, INPUT,
     INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KLF_ACTIVATE,
-    VIRTUAL_KEY, VK_BACK, VK_LEFT,
+    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LEFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowTextLengthW,
@@ -247,6 +247,42 @@ impl LayoutController for WindowsPlatform {
     }
 }
 
+impl WindowsPlatform {
+    /// Copy and return the focused control's selection.
+    ///
+    /// The clipboard is the only portable way to read a selection on
+    /// Windows; it is restored afterwards. Terminals are skipped because
+    /// Ctrl+C would interrupt the running command.
+    pub fn copy_selection(&mut self) -> Option<String> {
+        if foreground_is_terminal() {
+            return None;
+        }
+        let mut clipboard = arboard::Clipboard::new().ok()?;
+        let previous = clipboard.get_text().ok();
+        send_chord(VK_CONTROL, b'C' as VIRTUAL_KEY).ok()?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        let mut selected = None;
+        while std::time::Instant::now() < deadline {
+            if let Ok(text) = clipboard.get_text() {
+                if !text.is_empty() && Some(&text) != previous.as_ref() {
+                    selected = Some(text);
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        match previous {
+            Some(previous) => {
+                let _ = clipboard.set_text(previous);
+            }
+            None => {
+                let _ = clipboard.clear();
+            }
+        }
+        selected
+    }
+}
+
 impl TextInjector for WindowsPlatform {
     fn type_text(&mut self, text: &str) -> Result<()> {
         for unit in text.encode_utf16() {
@@ -331,6 +367,32 @@ fn uia_focus_editable(hwnd: HWND) -> Result<bool> {
 }
 
 /// The focused child window of the foreground thread, if any.
+/// Class name of the foreground window.
+fn foreground_class() -> Option<String> {
+    unsafe {
+        let window = GetForegroundWindow();
+        if window as usize == 0 {
+            return None;
+        }
+        let mut buffer = [0u16; 256];
+        let length = GetClassNameW(window, buffer.as_mut_ptr(), buffer.len() as i32);
+        (length > 0).then(|| String::from_utf16_lossy(&buffer[..length as usize]))
+    }
+}
+
+/// Whether the foreground window is a terminal, where Ctrl+C interrupts.
+fn foreground_is_terminal() -> bool {
+    matches!(
+        foreground_class().as_deref(),
+        Some(
+            "ConsoleWindowClass"
+                | "CASCADIA_HOSTING_WINDOW_CLASS"
+                | "mintty"
+                | "gnome-terminal-server"
+        )
+    )
+}
+
 fn focused_window() -> Option<HWND> {
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -366,6 +428,13 @@ fn send_unicode(unit: u16, key_up: bool) -> Result<()> {
         flags |= KEYEVENTF_KEYUP;
     }
     send_input(&key_input(0, unit, flags))
+}
+
+/// Press a modifier, tap a key, and release the modifier.
+fn send_chord(modifier: VIRTUAL_KEY, key: VIRTUAL_KEY) -> Result<()> {
+    send_input(&key_input(modifier, 0, 0))?;
+    send_virtual_key(key)?;
+    send_input(&key_input(modifier, 0, KEYEVENTF_KEYUP))
 }
 
 fn send_virtual_key(key: VIRTUAL_KEY) -> Result<()> {

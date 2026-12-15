@@ -10,14 +10,16 @@ mod app {
 
     use retype_agent::{
         Agent, AgentAction, ExclusionSet, ReplacementConfig, ReplacementExecutor,
-        ReplacementRequest,
+        ReplacementRequest, SelectionTool,
     };
     use retype_core::{Rule, RuleSet};
     use retype_platform::{
         AppContextProvider, InputEvent, Key, KeyCapture, LayoutController, SecureInputProvider,
+        TextInjector,
     };
     use retype_windows::{
-        WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_WIN,
+        WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT,
+        HOTKEY_MOD_WIN,
     };
 
     pub fn diagnose() -> Result<(), Box<dyn Error>> {
@@ -95,6 +97,27 @@ mod app {
                 0,
                 0x13,
             ),
+            // Selection tools, following the specification's Windows fallbacks.
+            (
+                "convert-selection".to_string(),
+                HOTKEY_MOD_WIN | HOTKEY_MOD_SHIFT,
+                'X' as u32,
+            ),
+            (
+                "case-selection".to_string(),
+                HOTKEY_MOD_WIN | HOTKEY_MOD_ALT,
+                'X' as u32,
+            ),
+            (
+                "transliterate-selection".to_string(),
+                HOTKEY_MOD_WIN | HOTKEY_MOD_ALT,
+                'T' as u32,
+            ),
+            (
+                "number-selection".to_string(),
+                HOTKEY_MOD_WIN | HOTKEY_MOD_ALT | HOTKEY_MOD_CTRL,
+                'N' as u32,
+            ),
         ];
         let mut capture = WindowsKeyCapture::start_with_hotkeys(hotkeys)?;
         if let Err(error) = retype_windows::start_tray() {
@@ -139,6 +162,27 @@ mod app {
                 InputEvent::Hotkey(id) => {
                     if id == "quit" {
                         return Ok(());
+                    }
+                    if let Some(tool) = SelectionTool::from_hotkey(&id) {
+                        let selection = platform.copy_selection();
+                        let from = platform
+                            .active_layout()
+                            .ok()
+                            .and_then(|layout| layout.language);
+                        match selection {
+                            Some(selection) => match tool.apply(&selection, from.as_deref()) {
+                                Ok(Some(converted)) => {
+                                    // Typing over the selection replaces it.
+                                    if let Err(error) = platform.type_text(&converted) {
+                                        eprintln!("retype: {error}");
+                                    }
+                                }
+                                Ok(None) => {}
+                                Err(error) => eprintln!("retype: {error}"),
+                            },
+                            None => eprintln!("retype: no selected text"),
+                        }
+                        continue;
                     }
                     if let AgentAction::Switch {
                         target_language,

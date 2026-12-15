@@ -3,20 +3,30 @@
 /// A key that changes modifier state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrackedKey {
+    /// Shift.
     Shift,
+    /// Control.
     Ctrl,
+    /// Alt.
     Alt,
+    /// Super/Windows/Command.
     Meta,
+    /// Caps Lock.
     CapsLock,
 }
 
 /// Current modifier state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ModifierState {
+    /// Shift is held or latched.
     pub shift: bool,
+    /// Control is held.
     pub ctrl: bool,
+    /// Alt is held.
     pub alt: bool,
+    /// Super is held.
     pub meta: bool,
+    /// Caps Lock is on.
     pub caps_lock: bool,
 }
 
@@ -32,6 +42,7 @@ const KEY_RIGHTMETA: u16 = 126;
 const KEY_CAPSLOCK: u16 = 58;
 
 impl ModifierState {
+    /// Modifier a key code controls, if any.
     pub fn tracked(keycode: u16) -> Option<TrackedKey> {
         match keycode {
             KEY_LEFTSHIFT | KEY_RIGHTSHIFT => Some(TrackedKey::Shift),

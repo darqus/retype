@@ -7,11 +7,14 @@ use std::path::Path;
 /// Whether the process can read input devices and write uinput.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputAccess {
+    /// Whether keyboards under `/dev/input` can be read.
     pub input_devices: bool,
+    /// Whether `/dev/uinput` can be opened.
     pub uinput: bool,
 }
 
 impl InputAccess {
+    /// Check what this process is allowed to open.
     pub fn detect() -> Self {
         Self {
             input_devices: can_read_input(),
@@ -19,6 +22,7 @@ impl InputAccess {
         }
     }
 
+    /// Whether both device accesses are granted.
     pub fn is_ready(&self) -> bool {
         self.input_devices && self.uinput
     }
@@ -44,6 +48,7 @@ impl InputAccess {
 /// An access error with user guidance.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AccessError {
+    /// Explanation including the commands that grant access.
     pub message: String,
 }
 

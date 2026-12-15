@@ -1416,6 +1416,25 @@ rule-off = пример => deny, contains
     }
 
     #[test]
+    fn every_emitted_key_is_readable_and_settable() {
+        let mut config = Config::default();
+        for line in Config::default().to_text().lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let key = key.trim();
+            let value = value.trim();
+            assert!(
+                config.get(key).is_some(),
+                "{key} is written but not readable"
+            );
+            config
+                .set(key, value)
+                .unwrap_or_else(|error| panic!("{key} is written but not settable: {error}"));
+        }
+    }
+
+    #[test]
     fn text_round_trips() {
         let mut config = Config::default();
         config.set("hard-exclusions", "true").unwrap();

@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 90 · 🟡 2 · 🟠 28 · ❌ 0.
+Total: 120 requirements — ✅ 91 · 🟡 2 · 🟠 27 · ❌ 0.
 
 ## app-integration
 
@@ -155,7 +155,7 @@ Total: 120 requirements — ✅ 90 · 🟡 2 · 🟠 28 · ❌ 0.
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |
 | Corrupt configuration recovery | ✅ | Unparsable file moved to `config.conf.corrupt-<timestamp>` and reported |
-| Apply and save semantics | 🟠 | Edits stay in memory until the window closes, closing discards them, and saving reloads the running daemon (`retype reload`) with an optional restart. The floating indicator still needs the restart. |
+| Apply and save semantics | ✅ | Edits stay in memory until the window closes, closing discards them, and saving reloads the running daemon (`retype reload`): agent settings, hotkeys (X11 regrabs), and the floating indicator apply live; the window then offers a restart for backend-owned settings |
 | Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |

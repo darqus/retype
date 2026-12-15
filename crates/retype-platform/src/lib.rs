@@ -7,21 +7,25 @@
 use std::fmt;
 use std::path::PathBuf;
 
+/// Result of a platform operation.
 pub type Result<T> = std::result::Result<T, PlatformError>;
 
 /// An error from a platform backend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformError {
+    /// What went wrong.
     pub message: String,
 }
 
 impl PlatformError {
+    /// Error with the given message.
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
         }
     }
 
+    /// Error for a feature this platform does not provide.
     pub fn unsupported(what: &str) -> Self {
         Self::new(format!("{what} is not supported on this platform"))
     }
@@ -44,7 +48,9 @@ impl From<std::io::Error> for PlatformError {
 /// A keyboard layout as reported by the OS.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayoutInfo {
+    /// Backend-specific id accepted by [`LayoutController::set_layout`].
     pub id: String,
+    /// Human-readable layout name.
     pub name: String,
     /// BCP-47-style language tag when the backend can determine it.
     pub language: Option<String>,
@@ -53,68 +59,99 @@ pub struct LayoutInfo {
 /// A modifier key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modifier {
+    /// Control.
     Ctrl,
+    /// Alt/Option.
     Alt,
+    /// Shift.
     Shift,
+    /// Super/Windows/Command.
     Meta,
+    /// Caps Lock.
     CapsLock,
 }
 
 /// A platform-neutral key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
+    /// A printable character.
     Char(char),
+    /// Backspace.
     Backspace,
+    /// Enter/Return.
     Enter,
+    /// Tab.
     Tab,
+    /// Escape.
     Escape,
+    /// Space.
     Space,
+    /// Pause/Break.
     Pause,
     /// A function key, `Function(1)` is F1.
     Function(u8),
+    /// Left arrow.
     ArrowLeft,
+    /// Right arrow.
     ArrowRight,
+    /// Up arrow.
     ArrowUp,
+    /// Down arrow.
     ArrowDown,
+    /// A modifier key.
     Modifier(Modifier),
     /// Left Shift, so a bare tap can select one layout of the pair.
     ShiftLeft,
     /// Right Shift, so a bare tap can select the other layout.
     ShiftRight,
+    /// A key the backend does not model.
     Other,
 }
 
 /// A key event with the modifiers that were active.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KeyEvent {
+    /// Which key.
     pub key: Key,
+    /// Whether it went down.
     pub pressed: bool,
+    /// Control was held.
     pub ctrl: bool,
+    /// Alt was held.
     pub alt: bool,
+    /// Shift was held.
     pub shift: bool,
+    /// Super was held.
     pub meta: bool,
 }
 
 /// The foreground application.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AppContext {
+    /// Full path of the executable, when known.
     pub executable: Option<PathBuf>,
+    /// Executable file name, when known.
     pub process_name: Option<String>,
     /// Process id of the foreground application, when the platform knows it.
     pub process_id: Option<u32>,
+    /// Title of the focused window, when known.
     pub window_title: Option<String>,
 }
 
 /// The chord used to paste staged text.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PasteShortcut {
+    /// Ctrl+V.
     #[default]
     CtrlV,
+    /// Ctrl+Shift+V, the usual terminal paste.
     CtrlShiftV,
+    /// Shift+Insert.
     ShiftInsert,
 }
 
 impl PasteShortcut {
+    /// Configuration spelling.
     pub fn as_str(self) -> &'static str {
         match self {
             PasteShortcut::CtrlV => "ctrl-v",
@@ -150,6 +187,7 @@ pub enum InjectionMode {
 }
 
 impl InjectionMode {
+    /// Configuration spelling.
     pub fn as_str(self) -> &'static str {
         match self {
             InjectionMode::Paste => "paste",
@@ -234,14 +272,20 @@ impl fmt::Display for HotkeyKey {
 /// `ctrl`/`control`, `alt`, `shift`, and `super`/`meta`/`win`/`cmd`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HotkeyChord {
+    /// The key itself.
     pub key: HotkeyKey,
+    /// Control is part of the chord.
     pub ctrl: bool,
+    /// Alt is part of the chord.
     pub alt: bool,
+    /// Shift is part of the chord.
     pub shift: bool,
+    /// Super is part of the chord.
     pub meta: bool,
 }
 
 impl HotkeyChord {
+    /// Chord from one key and its modifier flags.
     pub const fn new(key: HotkeyKey, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Self {
         Self {
             key,
@@ -308,13 +352,17 @@ impl std::str::FromStr for HotkeyChord {
 /// The compositor shortcut used to switch keyboard layouts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LayoutSwitchShortcut {
+    /// Super+Space.
     #[default]
     SuperSpace,
+    /// Alt+Shift.
     AltShift,
+    /// Ctrl+Alt+K.
     CtrlAltK,
 }
 
 impl LayoutSwitchShortcut {
+    /// Configuration spelling.
     pub fn as_str(self) -> &'static str {
         match self {
             LayoutSwitchShortcut::SuperSpace => "super-space",
@@ -343,20 +391,27 @@ impl std::str::FromStr for LayoutSwitchShortcut {
 /// A platform-neutral input event delivered by a backend.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
+    /// A key press or release.
     Key(KeyEvent),
+    /// A grabbed hotkey fired, with its action id.
     Hotkey(String),
+    /// The floating indicator was clicked.
     IndicatorClicked,
 }
 
 /// Capture input events from the OS.
 pub trait KeyCapture {
+    /// Block until the next input event.
     fn next_input(&mut self) -> Result<InputEvent>;
 }
 
 /// Read and change the OS keyboard layout.
 pub trait LayoutController {
+    /// Installed layouts, in the backend's order.
     fn layouts(&self) -> Result<Vec<LayoutInfo>>;
+    /// Layout of the focused application.
     fn active_layout(&self) -> Result<LayoutInfo>;
+    /// Activate a layout by [`LayoutInfo::id`].
     fn set_layout(&mut self, id: &str) -> Result<()>;
 }
 
@@ -370,7 +425,9 @@ pub trait TextInjector {
         Ok(())
     }
 
+    /// Type text into the focused application.
     fn type_text(&mut self, text: &str) -> Result<()>;
+    /// Delete `count` characters before the caret.
     fn send_backspaces(&mut self, count: usize) -> Result<()>;
 
     /// Move the caret left by `count` positions, if the backend can.
@@ -386,7 +443,9 @@ pub trait TextInjector {
 pub trait Clipboard {
     /// Current text, or `None` when the clipboard holds no text.
     fn get_text(&mut self) -> Result<Option<String>>;
+    /// Replace the clipboard with text.
     fn set_text(&mut self, text: &str) -> Result<()>;
+    /// Empty the clipboard.
     fn clear(&mut self) -> Result<()>;
 }
 
@@ -429,11 +488,13 @@ pub fn restore_clipboard(
 
 /// Identify the foreground application.
 pub trait AppContextProvider {
+    /// The application with keyboard focus.
     fn foreground(&self) -> Result<AppContext>;
 }
 
 /// Report whether the OS is in a secure-input state.
 pub trait SecureInputProvider {
+    /// Whether secure input (a password field or the lock screen) is active.
     fn is_secure(&self) -> Result<bool>;
 }
 
@@ -446,13 +507,17 @@ impl<T: LayoutController + TextInjector + SecureInputProvider> ReplacementTarget
 pub mod testing {
     use super::*;
 
+    /// In-memory layout controller.
     #[derive(Clone, Debug, Default)]
     pub struct FakeLayout {
+        /// Installed layouts.
         pub layouts: Vec<LayoutInfo>,
+        /// Id of the active one.
         pub active: String,
     }
 
     impl FakeLayout {
+        /// Fake with the given layouts and active id.
         pub fn new(
             layouts: impl IntoIterator<Item = LayoutInfo>,
             active: impl Into<String>,
@@ -487,9 +552,12 @@ pub mod testing {
         }
     }
 
+    /// Injector that records what it was asked to type.
     #[derive(Clone, Debug, Default)]
     pub struct RecordingInjector {
+        /// Everything typed so far.
         pub text: String,
+        /// Number of backspaces sent.
         pub backspaces: usize,
     }
 
@@ -505,8 +573,10 @@ pub mod testing {
         }
     }
 
+    /// Foreground provider returning a fixed context.
     #[derive(Clone, Debug, Default)]
     pub struct FakeAppContext {
+        /// Context returned by [`AppContextProvider::foreground`].
         pub foreground: AppContext,
     }
 
@@ -516,8 +586,10 @@ pub mod testing {
         }
     }
 
+    /// Secure-input provider returning a fixed answer.
     #[derive(Clone, Debug, Default)]
     pub struct FakeSecureInput {
+        /// Value returned by [`SecureInputProvider::is_secure`].
         pub secure: bool,
     }
 
@@ -531,12 +603,16 @@ pub mod testing {
     /// such as an image.
     #[derive(Clone, Debug, Default)]
     pub struct FakeClipboard {
+        /// Current clipboard text.
         pub text: Option<String>,
+        /// Make reads fail.
         pub fail_read: bool,
+        /// Make writes fail.
         pub fail_write: bool,
     }
 
     impl FakeClipboard {
+        /// Clipboard holding `text`.
         pub fn with_text(text: impl Into<String>) -> Self {
             Self {
                 text: Some(text.into()),

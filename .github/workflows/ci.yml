@@ -20,6 +20,27 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  linux-e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install the test harness
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xterm xdotool x11-xkb-utils at-spi2-core dbus
+      - run: cargo build -p retype-app -p retype-testbed
+      - name: Live X11 backend tests
+        run: |
+          xvfb-run -a bash -c 'setxkbmap -layout us,ru && cargo test -p retype-linux --lib -- --ignored --test-threads=1'
+      - name: Slow-typing end-to-end test
+        run: cargo test -p retype-testbed --test x11_slow_typing -- --ignored
+      - name: Accessibility bridge test
+        run: scripts/atspi-check.sh
+      - name: GlobalShortcuts portal test
+        run: scripts/portal-check.sh
+
   windows:
     runs-on: windows-latest
     steps:

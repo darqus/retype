@@ -28,6 +28,7 @@ impl Suggestions {
         }
     }
 
+    /// Read the suggestions from one file, or start empty.
     pub fn load_at(path: PathBuf) -> Self {
         let items = fs::read_to_string(&path)
             .map(|text| parse(&text))
@@ -38,10 +39,12 @@ impl Suggestions {
         }
     }
 
+    /// The suggested tokens.
     pub fn items(&self) -> &[String] {
         &self.items
     }
 
+    /// Whether nothing is suggested.
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

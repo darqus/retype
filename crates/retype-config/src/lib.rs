@@ -41,6 +41,7 @@ impl SoundSettings {
         "keypress",
     ];
 
+    /// Chosen sound for an event id (`off`, `click`, `beep`, or a WAV path).
     pub fn get(&self, event: &str) -> String {
         self.events
             .iter()
@@ -85,12 +86,15 @@ fn default_sound(event: &str) -> &'static str {
 /// Language of the user interface.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum UiLanguage {
+    /// English.
     #[default]
     En,
+    /// Russian.
     Ru,
 }
 
 impl UiLanguage {
+    /// `en` or `ru`.
     pub fn as_str(self) -> &'static str {
         match self {
             UiLanguage::En => "en",
@@ -114,30 +118,45 @@ impl std::str::FromStr for UiLanguage {
 /// One configured text-expansion snippet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnippetEntry {
+    /// Text that is expanded.
     pub trigger: String,
+    /// Expansion; `|` marks the caret position.
     pub replacement: String,
+    /// Whether the snippet fires.
     pub enabled: bool,
 }
 
 /// One persisted user conversion rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleEntry {
+    /// Text the rule matches.
     pub pattern: String,
+    /// How the pattern is matched (exact, prefix, contains).
     pub mode: MatchMode,
+    /// Convert or leave the token alone.
     pub action: RuleAction,
+    /// Whether letter case matters.
     pub case_sensitive: bool,
+    /// Higher priorities are evaluated first.
     pub priority: i32,
+    /// Whether the rule applies.
     pub enabled: bool,
 }
 
 /// Runtime configuration.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
+    /// Switch the layout automatically when a word looks wrong.
     pub auto_switch: bool,
+    /// Never touch excluded applications, even for hotkeys.
     pub hard_exclusions: bool,
+    /// Chord used to paste staged text.
     pub paste_shortcut: PasteShortcut,
+    /// How converted text is delivered.
     pub injection: InjectionMode,
+    /// Shortcut that switches the layout on this desktop.
     pub layout_switch: LayoutSwitchShortcut,
+    /// Master sound toggle.
     pub sound: bool,
     /// Sound choices per feedback event.
     pub sounds: SoundSettings,
@@ -163,11 +182,13 @@ pub struct Config {
     pub indicator_flags: bool,
     /// Floating indicator position.
     pub indicator_x: i16,
+    /// Floating indicator Y position.
     pub indicator_y: i16,
     /// Keep the floating indicator above other windows.
     pub indicator_pinned: bool,
     /// Optional floating X11 layout indicator.
     pub floating_indicator: bool,
+    /// Correct typos and snippets automatically.
     pub autocorrect: bool,
     /// Optional custom English dictionary (.dic or plain word list).
     pub dictionary_en: Option<String>,
@@ -175,14 +196,19 @@ pub struct Config {
     pub dictionary_ru: Option<String>,
     /// Layout ids used as the conversion pair.
     pub layout_a: String,
+    /// Second layout of the conversion pair.
     pub layout_b: String,
     /// Restore the last layout used in each running application.
     pub per_app_layout: bool,
+    /// Configured text expansions.
     pub snippets: Vec<SnippetEntry>,
+    /// Applications that are left alone.
     pub exclusions: Vec<ExclusionEntry>,
     /// Opt-in clipboard history.
     pub clipboard_history: bool,
+    /// Maximum clipboard entries kept.
     pub clipboard_capacity: usize,
+    /// Maximum characters per clipboard entry.
     pub clipboard_max_entry: usize,
     /// Keep the clipboard history on disk instead of memory only.
     pub clipboard_persist: bool,
@@ -192,6 +218,7 @@ pub struct Config {
     pub diary_clipboard: bool,
     /// Record in excluded applications too.
     pub diary_in_excluded: bool,
+    /// Words needed before a diary line is recorded.
     pub diary_min_words: usize,
     /// Delete diary records older than this many days; 0 disables it.
     pub diary_retention_days: u32,
@@ -293,7 +320,9 @@ pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
 /// A configuration error. `line` is `None` for I/O errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigError {
+    /// Line of the configuration file, when the error is about its content.
     pub line: Option<usize>,
+    /// What went wrong.
     pub message: String,
 }
 
@@ -325,6 +354,7 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 impl Config {
+    /// Parse the configuration file format, rejecting invalid values.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let mut config = Self::default();
         for (index, raw) in text.lines().enumerate() {

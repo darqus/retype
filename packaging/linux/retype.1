@@ -1,0 +1,248 @@
+.TH RETYPE 1 "December 2026" "Retype 0.1.0" "User Commands"
+.SH NAME
+retype \- keyboard layout switcher
+.SH SYNOPSIS
+.B retype
+[\fIrun\fR] [\fB\-\-config\fR \fIPATH\fR]
+.br
+.B retype
+\fBx11\fR [\fB\-\-config\fR \fIPATH\fR]
+.br
+.B retype
+\fBwayland\fR [\fB\-\-config\fR \fIPATH\fR]
+.br
+.B retype
+\fB\-\-diagnose\fR [\fB\-\-config\fR \fIPATH\fR]
+.br
+.B retype
+\fB\-\-settings\fR [\fB\-\-config\fR \fIPATH\fR]
+.br
+.B retype
+\fBconvert\fR \fIen|ru\fR \fITEXT\fR
+.br
+.B retype
+\fBdetect\fR \fIen|ru\fR \fITEXT\fR
+.br
+.B retype
+\fBtranslit\fR \fIru|en\fR \fITEXT\fR
+.br
+.B retype
+\fBcase\fR \fITEXT\fR
+.br
+.B retype
+\fBnumber\fR \fINUMBER|N\-M\fR
+.br
+.B retype
+\fBclipboard\fR \fIconvert|translit|case\fR
+.br
+.B retype
+\fBhistory\fR \fIlist|view|clear|copy <n>|pick|convert <n>\fR
+.br
+.B retype
+\fBdiary\fR \fIlist|view|search <query>|pick|save <n>|export <path>|clear\fR
+.br
+.B retype
+\fBconfig\fR \fIlist|get <key>|set <key> <value>|export [path]|import <path>|reset\fR
+.br
+.B retype
+\fBrules\fR \fI[list]|add|remove|enable|disable\fR
+.br
+.B retype
+\fBsnippets\fR \fI[list]|add|remove|enable|disable\fR
+.br
+.B retype
+\fBsuggestions\fR \fI[list]|accept <word>|dismiss <word>\fR
+.br
+.B retype
+\fBinput-access\fR \fIstatus|rules|request|revoke\fR
+.br
+.B retype
+\fBlayout\fR \fInext|<id>\fR
+.br
+.B retype
+\fBreload\fR
+.br
+.B retype
+\fBlayouts\fR \fIlist\fR
+.br
+.B retype
+\fBupdate\fR \fIcheck|verify <manifest> <file>|keygen <key-file>|sign <manifest> <key-file>\fR
+.br
+.B retype
+\fBdata\fR \fIstatus|delete\fR
+.br
+.B retype
+\fB\-\-autostart-enable\fR | \fB\-\-autostart-disable\fR | \fB\-\-autostart-status\fR
+.br
+.B retype
+\fB\-\-version\fR | \fB\-\-help\fR
+.SH DESCRIPTION
+.B retype
+watches what you type and fixes words typed in the wrong keyboard layout,
+for example turning
+.I ghbdtn
+into
+.IR привет .
+It can also switch the layout back for you.
+.PP
+On X11 it runs as a normal desktop agent. On Wayland it can use a privileged
+backend that reads keyboards through
+.I evdev
+and injects through
+.IR uinput ,
+which requires explicit device access. Without that access it can bind
+hotkeys through the compositor's GlobalShortcuts portal, with automatic
+switching unavailable.
+.SH COMMANDS
+.TP
+.B run
+Start the agent (the default). In a Wayland session with input access it uses
+the privileged backend, otherwise X11/XWayland.
+.TP
+.B x11
+Force the X11 backend.
+.TP
+.B wayland
+Force the privileged evdev/uinput backend. Without input access it falls back
+to the GlobalShortcuts portal.
+.TP
+.B convert \fIen|ru\fR \fITEXT\fR
+Convert text between layouts.
+.TP
+.B detect \fIen|ru\fR \fITEXT\fR
+Decide whether text should switch, and report the decision.
+.TP
+.B translit \fIru|en\fR \fITEXT\fR
+Transliterate Russian to Latin or back.
+.TP
+.B case \fITEXT\fR
+Invert the case of the text.
+.TP
+.B number \fINUMBER|N\-M\fR
+Spell a number (or a range) in Russian words.
+.TP
+.B clipboard \fIconvert|translit|case\fR
+Transform the clipboard text in place.
+.TP
+.B history \fIlist|view|clear|copy <n>|pick|convert <n>\fR
+Inspect or act on the clipboard history.
+.TP
+.B diary \fIlist|view|search <query>|pick|save <n>|export <path>|clear\fR
+Inspect or export the typing diary.
+.TP
+.B config \fIlist|get|set|export|import|reset\fR
+Read or change settings.
+.TP
+.B rules \fI[list]|add|remove|enable|disable\fR
+Manage conversion rules.
+.TP
+.B snippets \fI[list]|add|remove|enable|disable\fR
+Manage text expansions.
+.TP
+.B suggestions \fI[list]|accept|dismiss\fR
+Keep or drop rules learned from repeated undo.
+.TP
+.B input-access \fIstatus|rules|request|revoke\fR
+Inspect, request, or revoke Wayland input access.
+.TP
+.B layout \fInext|<id>\fR
+Switch the running daemon's layout.
+.TP
+.B reload
+Re-read the configuration in the running daemon.
+.TP
+.B layouts list
+List built-in and user layout definitions.
+.TP
+.B update \fIcheck|verify|keygen|sign\fR
+Check the signed update manifest, verify a downloaded package, or manage
+signing keys.
+.TP
+.B data \fIstatus|delete\fR
+Inspect or delete all local Retype data.
+.TP
+.B \-\-diagnose
+Print the session, layouts, configuration, and backend capabilities.
+.TP
+.B \-\-settings
+Open the desktop settings window.
+.TP
+.B \-\-autostart-enable, \-\-autostart-disable, \-\-autostart-status
+Manage starting Retype at login.
+.SH OPTIONS
+.TP
+.B \-\-config \fIPATH\fR
+Use another configuration file.
+.SH CONFIGURATION
+The configuration is a text file with one
+.I key = value
+per line;
+.B #
+starts a comment. The default path is
+.I $XDG_CONFIG_HOME/retype/config.conf
+(or
+.IR ~/.config/retype/config.conf ).
+.PP
+Frequently used keys:
+.PP
+.nf
+  auto-switch = true
+  hard-exclusions = false
+  injection = layout-switch
+  paste-shortcut = ctrl-v
+  layout-switch = super-space
+  rule = внж => deny, exact, sensitive, priority=10
+  exclude-exe = keeper
+  exclude-title = Банк
+  hotkey-convert-last-word = pause
+.fi
+.PP
+Run
+.B retype config list
+for every key and its current value.
+.SH FILES
+.TP
+.I ~/.config/retype/config.conf
+User configuration.
+.TP
+.I ~/.local/share/retype/
+Clipboard history, diary, and suggestions.
+.TP
+.I ~/.cache/retype/
+Generated sound cache.
+.TP
+.I ~/.config/autostart/retype.desktop
+Login autostart entry, when enabled.
+.TP
+.I $XDG_RUNTIME_DIR/retype.sock
+Instance socket used by the running daemon.
+.TP
+.I $XDG_RUNTIME_DIR/retype-layout
+Exact layout group, written by the optional GNOME Shell extension.
+.SH ENVIRONMENT
+.TP
+.B RETYPE_DIARY_PASSWORD
+Password used to encrypt the diary and persisted history.
+.TP
+.B RETYPE_DEBUG
+Print debug information, including key categories and timings.
+.TP
+.B RETYPE_DEBUG_TEXT
+Also log typed text. Never use this on a machine with private data.
+.TP
+.B RETYPE_UPDATE_KEY
+Public Ed25519 key embedded at build time for update verification.
+.TP
+.B XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, XDG_RUNTIME_DIR
+Standard directories for configuration, data, cache, and runtime files.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+Failure, for example invalid arguments, a missing file, or a failed check.
+.SH SEE ALSO
+.BR xdotool (1),
+.BR setxkbmap (1),
+.BR systemctl (1)

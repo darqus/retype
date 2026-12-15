@@ -21,6 +21,8 @@ install_files() {
         "$DATA_DIR/applications/retype.desktop"
     install -Dm644 "$ROOT/packaging/linux/retype.svg" \
         "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
+    install -Dm644 "$ROOT/packaging/linux/retype.1" \
+        "$DATA_DIR/man/man1/retype.1"
     # A supervisor unit is installed but never enabled or started here.
     install -Dm644 "$ROOT/packaging/linux/retype.service" \
         "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/retype.service"
@@ -61,6 +63,7 @@ uninstall_files() {
     rm -f "$BIN_DIR/retype"
     rm -f "$DATA_DIR/applications/retype.desktop"
     rm -f "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
+    rm -f "$DATA_DIR/man/man1/retype.1"
     rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/retype.service"
     echo "Removed the binary, desktop entry, and icon."
     echo "Kept configuration and input-access rules."

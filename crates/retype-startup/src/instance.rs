@@ -116,8 +116,13 @@ mod imp {
         if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
             return PathBuf::from(dir).join("retype.sock");
         }
+        // The shared temporary directory is writable by others, so the
+        // socket lives in a private subdirectory instead of a predictable
+        // file name.
         let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
-        std::env::temp_dir().join(format!("retype-{user}.sock"))
+        std::env::temp_dir()
+            .join(format!("retype-{user}"))
+            .join("retype.sock")
     }
 
     fn acquire_at(path: &Path) -> Result<Guard, InstanceError> {
@@ -145,6 +150,8 @@ mod imp {
     fn bind(path: &Path) -> io::Result<UnixListener> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
+            // Keep the directory private so the socket cannot be replaced.
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
         }
         let listener = UnixListener::bind(path)?;
         // The socket reveals nothing, but keep it private to the user.

@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 79 · 🟡 2 · 🟠 27 · ❌ 12.
+Total: 120 requirements — ✅ 80 · 🟡 2 · 🟠 26 · ❌ 12.
 
 ## app-integration
 
@@ -126,7 +126,7 @@ Total: 120 requirements — ✅ 79 · 🟡 2 · 🟠 27 · ❌ 12.
 | Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend, runtime-exercised in a GNOME/XWayland session. The exact per-window layout comes from a small GNOME Shell extension (`$XDG_RUNTIME_DIR/retype-layout`); `mru-sources` is only a fallback. Layout-switch is the default; paste remains available. |
 | Single instance | ✅ | One agent per session; a second `retype --settings` opens the window in the running daemon over its socket; stale sockets are reclaimed |
 | Command-line interface | ✅ |  |
-| Clean shutdown | 🟠 | Drop-based hook cleanup and Ctrl+C; no full lifecycle test. |
+| Clean shutdown | ✅ | SIGINT/SIGTERM end the loop so Drop releases the grab, held keys, and the instance socket (verified on Xvfb) |
 | Upgrade and update behavior | ❌ |  |
 | Packaging per platform | 🟠 | `packaging/linux/build-deb.sh` builds an unsigned `.deb`; installer scripts for each platform; no signed packages |
 

@@ -2207,11 +2207,31 @@ fn offer_suggestion(suggestion: &Suggestion) {
     );
 }
 
+/// Set by the signal handler; the daemon loops return so `Drop` runs.
+static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_shutdown_signal(_: libc::c_int) {
+    SHUTDOWN.store(true, Ordering::Relaxed);
+}
+
+/// Turn Ctrl+C and SIGTERM into a normal loop exit.
+///
+/// The default handler kills the process without running destructors, which
+/// can leave keys pressed and the instance socket behind.
+fn install_shutdown_handlers() {
+    unsafe {
+        let handler = on_shutdown_signal as *const () as libc::sighandler_t;
+        libc::signal(libc::SIGINT, handler);
+        libc::signal(libc::SIGTERM, handler);
+    }
+}
+
 fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let Some(instance) = claim_instance()? else {
         return Ok(());
     };
     let commands = instance.command_listener().map(start_ipc_commands);
+    install_shutdown_handlers();
     let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -2368,6 +2388,9 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     // replacement never races the next keystroke.
     let mut deferred: Option<Deferred> = None;
     loop {
+        if SHUTDOWN.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         if let Some(commands) = &commands {
             while let Ok(command) = commands.try_recv() {
                 match command {
@@ -3073,6 +3096,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         return Ok(());
     };
     let commands = instance.command_listener().map(start_ipc_commands);
+    install_shutdown_handlers();
     let config = load_runtime_config(config_path);
     configure_sounds(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
@@ -3190,6 +3214,9 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
     loop {
+        if SHUTDOWN.load(Ordering::Relaxed) {
+            return Ok(());
+        }
         if let Some(commands) = &commands {
             while let Ok(command) = commands.try_recv() {
                 match command {

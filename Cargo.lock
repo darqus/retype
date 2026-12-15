@@ -1091,6 +1091,7 @@ dependencies = [
  "atspi",
  "futures-lite",
  "ksni",
+ "libc",
  "retype-agent",
  "retype-config",
  "retype-core",

@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 97 · 🟡 6 · 🟠 17 · ❌ 0.
+Total: 120 requirements — ✅ 98 · 🟡 6 · 🟠 16 · ❌ 0.
 
 ## app-integration
 
@@ -109,8 +109,8 @@ Total: 120 requirements — ✅ 97 · 🟡 6 · 🟠 17 · ❌ 0.
 | Bounded memory | ✅ |  |
 | Idle resource usage | ✅ | 0.20% CPU and ~21 MB RSS while idle in an Xvfb session (10 s sample); the loops block on events instead of busy-polling, and on battery the command poll backs off from 200 ms to 1 s (power state re-read once a minute) |
 | Input ordering and no loss | ✅ | Owned evdev input forwards every event exactly once in order with a bounded held queue; the slow-typing regression passes at 120/300/600 ms. |
-| Watchdog and self-recovery | 🟠 | Replacement-grab watchdog; a dead keyboard reader frees its device so the hotplug watcher reopens it. No supervisor for the whole daemon |
-| Crash isolation | 🟠 | Release builds unwind, so a worker panic no longer aborts the agent, and the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set. No supervisor. |
+| Watchdog and self-recovery | 🟠 | Replacement-grab watchdog; a dead keyboard reader frees its device so the hotplug watcher reopens it, and `packaging/linux/retype.service` restarts a crashed daemon with a bounded retry. There is no in-process supervisor that disables automatic features while keeping the UI after repeated hook failures |
+| Crash isolation | ✅ | Release builds unwind, so a worker panic no longer aborts the agent; the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set; config, history, and diary writes are atomic (temp file + rename) and are only persisted after a successful replacement. The optional systemd unit supervises the process |
 | Startup time | ✅ | Daemon ready in 124 ms (release, Xvfb, loaded machine) including tray registration (budget 1 s); the settings window is interactive in 222–234 ms over three runs (budget 500 ms) |
 | Soak and stress verification | 🟠 | 60 s soak with stable memory and 12 repeated isolated e2e runs passed; the 24 h soak is still open. |
 | Cross-platform verification | 🟠 | `cargo check` passes for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` after the shared-crate changes; runtime on those systems is untested |

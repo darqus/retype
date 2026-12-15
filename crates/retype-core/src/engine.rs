@@ -927,6 +927,21 @@ mod tests {
     }
 
     #[test]
+    fn a_single_character_never_switches() {
+        for early in [false, true] {
+            for c in "abcdefghijklmnopqrstuvwxyzабвгдеёжзийклмнопрстуфхцчшщъыьэюя".chars()
+            {
+                let mut engine = Engine::default_ru_en();
+                engine.set_early_switch(early);
+                assert!(
+                    engine.on_char(c).is_none(),
+                    "switched on {c:?} (early {early})"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_plausible_prefix_waits() {
         let mut engine = Engine::default_ru_en();
         engine.set_early_switch(true);

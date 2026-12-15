@@ -1,6 +1,6 @@
 # Requirement status
 
-Status snapshot: 2026-12-14.
+Status snapshot: 2026-12-15.
 
 Line-by-line status for every requirement in
 `openspec/changes/add-retype-desktop-switcher/specs/`.
@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 95 · 🟡 2 · 🟠 23 · ❌ 0.
+Total: 120 requirements — ✅ 96 · 🟡 3 · 🟠 21 · ❌ 0.
 
 ## app-integration
 
@@ -35,7 +35,7 @@ Total: 120 requirements — ✅ 95 · 🟡 2 · 🟠 23 · ❌ 0.
 | Token buffering | ✅ |  |
 | Layout pair restriction | ✅ |  |
 | Plausibility-based detection | ✅ |  |
-| Early and deferred decisions | 🟠 | Detector and engine decide early on a hopeless prefix; the daemon applies it only in layout-switch mode with an exact layout source, so paste mode still waits for a boundary. |
+| Early and deferred decisions | ✅ | The engine switches early on a hopeless prefix only when the daemon can switch the layout immediately (layout-switch mode with the exact layout source); weak evidence waits for a boundary, and a one-character token never switches |
 | Conservative token shapes | ✅ |  |
 | Case and surrounding text preservation | ✅ |  |
 | Switch execution order | ✅ |  |
@@ -183,7 +183,7 @@ Total: 120 requirements — ✅ 95 · 🟡 2 · 🟠 23 · ❌ 0.
 | --- | --- | --- |
 | Delete-and-retype replacement | ✅ |  |
 | Preflight editability check | 🟠 | Linux skips an AT-SPI object that reports read-only and checks the text before the caret; Windows uses UI Automation plus Win32 fallback. Live field coverage is platform-dependent |
-| Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
+| Injected-event guard | 🟡 | Linux (X11 tracks injected keycodes, Wayland excludes the virtual device) and Windows; the macOS tap now drops events tagged with `kCGEventSourceUserData`, but macOS is not runtime-tested |
 | Input serialization during replacement | ✅ | The Wayland backend owns input, holds keys pressed during a replacement in a bounded queue, and replays them in order afterwards (overflow abandons the replay and lets the OS deliver); X11 events queue in the server. Replacements also wait for the triggering key's release and a typing pause |
 | Transaction timeout and rollback | ✅ |  |
 | Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |

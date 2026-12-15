@@ -2566,7 +2566,12 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                 }
             );
         }
-        let action = agent.on_key(event);
+        // Escape right after a switch cancels it, until more text arrives.
+        let action = if key == Key::Escape && agent.can_undo() {
+            agent.on_hotkey("undo-conversion")
+        } else {
+            agent.on_key(event)
+        };
         if diary.enabled() && feed_diary(&key, &action, &mut diary_capture, &mut diary) {
             let _ = text_history::save_diary(&diary);
         }
@@ -3305,7 +3310,12 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             if debug_enabled() {
                 eprintln!("retype: key {}", key_label(&event.key));
             }
-            action = agent.on_key(event);
+            action = if event.key == Key::Escape && agent.can_undo() {
+                // Escape right after a switch cancels it.
+                agent.on_hotkey("undo-conversion")
+            } else {
+                agent.on_key(event)
+            };
         }
 
         if diary.enabled() && feed_diary(&key, &action, &mut diary_capture, &mut diary) {

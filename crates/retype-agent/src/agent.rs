@@ -236,6 +236,11 @@ impl Agent {
         self.engine.set_pair(pair);
     }
 
+    /// Whether Escape would undo the last switch right now.
+    pub fn can_undo(&self) -> bool {
+        self.engine.can_undo()
+    }
+
     /// Suppress hotkey actions while automatic switching is off.
     pub fn set_ignore_hotkeys_when_paused(&mut self, enabled: bool) {
         self.ignore_hotkeys_when_paused = enabled;
@@ -614,6 +619,27 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn escape_undoes_the_last_switch_until_more_text() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert!(matches!(
+            typed(&mut agent, "ghbdtn "),
+            AgentAction::Switch { .. }
+        ));
+        assert!(agent.can_undo());
+        assert_eq!(
+            agent.on_hotkey("undo-conversion"),
+            AgentAction::Switch {
+                target_language: "en".into(),
+                typed: "привет ".into(),
+                converted: "ghbdtn ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+        assert!(!agent.can_undo());
     }
 
     #[test]

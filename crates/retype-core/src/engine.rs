@@ -102,6 +102,11 @@ impl Engine {
         self.buffer.reset();
     }
 
+    /// Whether the last switch can still be undone (nothing was typed since).
+    pub fn can_undo(&self) -> bool {
+        self.last_switch.is_some()
+    }
+
     pub fn rules(&self) -> &RuleSet {
         &self.rules
     }

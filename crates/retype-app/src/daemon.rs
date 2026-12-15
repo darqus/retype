@@ -1,0 +1,2773 @@
+//! The running agent: input loops, hotkeys, IPC, and the shared state.
+//!
+//! Both the X11 loop and the privileged Wayland loop live here, plus the
+//! portal-only mode used when input access is denied.
+
+use super::{
+    commands::{confirm, run_clipboard_command},
+    dictionaries, field_text, input_access, secure_input, sound, text_history, tray, update, BUILD,
+    VERSION,
+};
+use retype_agent::SelectionTool;
+use retype_agent::{
+    Agent, AgentAction, ExclusionSet, KeySignature, LayoutMemory, ReplacementConfig,
+    ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
+};
+use retype_config::suggestions::Suggestions;
+use retype_config::Config;
+use retype_core::layout::LayoutPair;
+use retype_core::learning::Suggestion;
+use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
+use retype_linux::session::SessionInfo;
+use retype_linux::{X11Event, X11Platform};
+use retype_platform::{
+    AppContextProvider, Clipboard as _, InjectionMode, Key, LayoutController, LayoutInfo,
+    PasteShortcut, Result as PlatformResult, SecureInputProvider, TextInjector,
+};
+use retype_wayland::WaylandInput;
+use std::collections::VecDeque;
+use std::error::Error;
+use std::path::PathBuf;
+use std::process::{Command as ProcessCommand, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Take the single-instance lock, or stop quietly when another agent runs.
+pub(crate) fn claim_instance(
+) -> Result<Option<retype_startup::instance::InstanceGuard>, Box<dyn Error>> {
+    match retype_startup::instance::InstanceGuard::acquire() {
+        Ok(guard) => Ok(Some(guard)),
+        Err(retype_startup::instance::InstanceError::AlreadyRunning) => {
+            eprintln!("retype: another instance is already running");
+            Ok(None)
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// A command sent to the running daemon over its instance socket.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum IpcCommand {
+    /// Switch to the layout with this id.
+    SwitchLayout(String),
+    /// Stop cleanly, releasing the grab and any held key.
+    Quit,
+    /// Quit and start a fresh daemon with the same arguments.
+    Restart,
+    /// Re-read the configuration and apply the hot-reloadable settings.
+    Reload,
+    /// Check for a newer version in the background.
+    UpdateCheck,
+    /// Open the settings window as a child of the running daemon.
+    Settings,
+}
+
+/// How long the daemon waits for a key before checking commands again.
+pub(crate) const COMMAND_POLL: Duration = Duration::from_millis(200);
+
+/// Slower wake-ups while the machine runs on battery.
+pub(crate) const COMMAND_POLL_BATTERY: Duration = Duration::from_millis(1000);
+
+/// How often the battery state is re-read.
+pub(crate) const POWER_CHECK: Duration = Duration::from_secs(60);
+
+/// Whether a power-supply status means the machine runs on battery.
+pub(crate) fn battery_status_is_discharging(status: &str) -> bool {
+    status.trim().eq_ignore_ascii_case("Discharging")
+}
+
+/// Whether any battery is discharging right now.
+pub(crate) fn on_battery() -> bool {
+    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        std::fs::read_to_string(entry.path().join("status"))
+            .is_ok_and(|status| battery_status_is_discharging(&status))
+    })
+}
+
+/// Cached battery state, so the sysfs tree is not read on every wake-up.
+pub(crate) struct PowerState {
+    on_battery: bool,
+    checked: Instant,
+}
+
+impl PowerState {
+    fn new() -> Self {
+        Self {
+            on_battery: on_battery(),
+            checked: Instant::now(),
+        }
+    }
+
+    /// How long to wait before the next command check.
+    fn poll_interval(&mut self) -> Duration {
+        if self.checked.elapsed() >= POWER_CHECK {
+            self.on_battery = on_battery();
+            self.checked = Instant::now();
+        }
+        if self.on_battery {
+            COMMAND_POLL_BATTERY
+        } else {
+            COMMAND_POLL
+        }
+    }
+}
+
+/// Directories holding this user's Retype data.
+pub(crate) fn user_data_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(config) = retype_config::default_path() {
+        if let Some(dir) = config.parent() {
+            paths.push(dir.to_path_buf());
+        }
+    }
+    if let Some(dir) = retype_config::data_dir() {
+        paths.push(dir);
+    }
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
+    if let Some(cache) = cache {
+        paths.push(cache.join("retype"));
+    }
+    paths
+}
+
+/// Remove the given data directories. Returns false on a real error.
+pub(crate) fn remove_user_data(paths: &[PathBuf]) -> bool {
+    let mut ok = true;
+    for path in paths {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => println!("removed: {}", path.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("retype: {}: {error}", path.display());
+                ok = false;
+            }
+        }
+    }
+    ok
+}
+
+/// `retype data status|delete`
+pub(crate) fn run_data_command(args: &[String]) -> ExitCode {
+    let paths = user_data_paths();
+    match args.first().map(String::as_str) {
+        Some("status") => {
+            for path in &paths {
+                let state = if path.exists() { "present" } else { "absent" };
+                println!("{state}: {}", path.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Some("delete") | None => {
+            if !confirm(args, "Delete all Retype data (settings, history, diary)?") {
+                return ExitCode::SUCCESS;
+            }
+            if remove_user_data(&paths) {
+                println!("settings return to defaults on the next start");
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown data action `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Whether a hotkey is a text-conversion action that can have nothing to do.
+pub(crate) fn is_convert_hotkey(id: &str) -> bool {
+    id.starts_with("convert") || id.contains("selection")
+}
+
+/// Briefly say that a hotkey had nothing to convert, without blocking input.
+pub(crate) fn report_unavailable(action: &str) {
+    notify_user(&format!("Nothing to convert for {action}"));
+}
+
+/// Percent-encode text for a URL query.
+pub(crate) fn url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Open the configured search URL for some selected text.
+pub(crate) fn search_for(text: Option<String>, search_url: &str) {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        notify_user("Nothing selected to search");
+        return;
+    };
+    let url = search_url.replace("{query}", &url_encode(text.trim()));
+    if let Err(error) = ProcessCommand::new("xdg-open")
+        .arg(&url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        eprintln!("retype: cannot open {url}: {error}");
+    }
+}
+
+/// Brief, non-blocking message to the user.
+pub(crate) fn notify_user(message: &str) {
+    let notified = ProcessCommand::new("notify-send")
+        .args(["--app-name=Retype", "--expire-time=1500", "Retype", message])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok();
+    if !notified {
+        sound::play(sound::SoundEvent::Cancelled);
+    }
+}
+
+/// Record selected text in the diary.
+///
+/// Returns false when there is nothing to save or the diary is disabled.
+pub(crate) fn record_selection(
+    diary: &mut retype_core::diary::Diary,
+    selection: Option<String>,
+    application: Option<&str>,
+    window: Option<&str>,
+) -> bool {
+    let Some(text) = selection.filter(|text| !text.trim().is_empty()) else {
+        return false;
+    };
+    if !diary.enabled() {
+        return false;
+    }
+    diary.record(text_history::now_secs(), application, window, &text);
+    true
+}
+
+/// Read an update manifest from a local path or an http(s) URL.
+pub(crate) fn fetch_update_text(url: &str) -> Result<String, String> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        let output = ProcessCommand::new("curl")
+            .args(["-fsSL", url])
+            .output()
+            .map_err(|error| format!("cannot run curl: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "cannot fetch {url}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        std::fs::read_to_string(url).map_err(|error| format!("{url}: {error}"))
+    }
+}
+
+/// The 32-byte update public key.
+///
+/// The embedded project key is used unless the `update-key` setting overrides
+/// it (for testing a fork's own key, for example).
+pub(crate) fn update_key(config: &Config) -> Result<Vec<u8>, String> {
+    let configured = config.update_key.trim();
+    let text = if configured.is_empty() {
+        update::PUBLIC_KEY
+    } else {
+        configured
+    };
+    let key = update::decode_hex(text)?;
+    if key.len() != 32 {
+        return Err("the update key must be 32 bytes of hex (Ed25519 public key)".into());
+    }
+    Ok(key)
+}
+
+/// What an update check found.
+pub(crate) enum UpdateStatus {
+    /// Update checks are disabled in the configuration.
+    Disabled,
+    UpToDate,
+    /// A newer signed version is available.
+    Available {
+        version: String,
+        url: String,
+    },
+}
+
+/// Check the signed update manifest for a newer version.
+pub(crate) fn check_for_update(config: &Config) -> Result<UpdateStatus, String> {
+    if !config.update_check {
+        return Ok(UpdateStatus::Disabled);
+    }
+    if config.update_url.trim().is_empty() {
+        return Err("`update-url` is empty".into());
+    }
+    let text = fetch_update_text(config.update_url.trim())?;
+    let manifest = update::Manifest::parse(&text)
+        .map_err(|error| format!("invalid update manifest: {error}"))?;
+    manifest.verify(&update_key(config)?)?;
+    if update::is_newer(&manifest.version, VERSION) {
+        Ok(UpdateStatus::Available {
+            version: manifest.version,
+            url: manifest.url,
+        })
+    } else {
+        Ok(UpdateStatus::UpToDate)
+    }
+}
+
+/// Check for an update in the background and notify the user.
+pub(crate) fn spawn_update_check(config: &Config) {
+    if !config.update_check {
+        return;
+    }
+    let config = config.clone();
+    let _ = std::thread::Builder::new()
+        .name("retype-update".into())
+        .spawn(move || match check_for_update(&config) {
+            Ok(UpdateStatus::Available { version, url }) => {
+                notify_user(&format!("Retype {version} is available: {url}"));
+            }
+            Ok(UpdateStatus::Disabled | UpdateStatus::UpToDate) => {}
+            Err(error) => eprintln!("retype: update check failed: {error}"),
+        });
+}
+
+/// `retype update check|verify`
+pub(crate) fn run_update_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let config = Config::load(path).unwrap_or_default();
+    match args.first().map(String::as_str) {
+        Some("check") | None => {
+            match check_for_update(&config) {
+                Ok(UpdateStatus::Disabled) => {
+                    println!("update checks are disabled (set `update-check = true`)")
+                }
+                Ok(UpdateStatus::UpToDate) => println!("up to date ({VERSION})"),
+                Ok(UpdateStatus::Available { version, url }) => {
+                    println!("update available: {VERSION} -> {version} ({url})");
+                    println!(
+                        "after downloading, verify it with `retype update verify <manifest> <file>`"
+                    );
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Some("verify") => {
+            let (Some(manifest_path), Some(file)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `update verify` needs a manifest path and a downloaded file");
+                return ExitCode::FAILURE;
+            };
+            let text = match std::fs::read_to_string(manifest_path) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {manifest_path}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let manifest = match update::Manifest::parse(&text) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    eprintln!("retype: invalid update manifest: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let key = match update_key(&config) {
+                Ok(key) => key,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Err(error) = manifest.verify(&key) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            let digest = match update::file_sha256(std::path::Path::new(file)) {
+                Ok(digest) => digest,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if digest != manifest.sha256 {
+                eprintln!("retype: checksum mismatch: the file is not the signed package");
+                return ExitCode::FAILURE;
+            }
+            println!(
+                "verified: {file} matches {} {}",
+                manifest.version, manifest.sha256
+            );
+            ExitCode::SUCCESS
+        }
+        Some("keygen") => {
+            let Some(key_path) = args.get(1) else {
+                eprintln!("retype: `update keygen` needs a path for the private key");
+                return ExitCode::FAILURE;
+            };
+            let (public, private) = match update::generate_keypair() {
+                Ok(pair) => pair,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let written = std::fs::write(key_path, format!("{private}\n")).and_then(|()| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600))?;
+                }
+                Ok(())
+            });
+            if let Err(error) = written {
+                eprintln!("retype: {key_path}: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!("private key: {key_path} (keep it off this machine's backups)");
+            println!("public key:  {public}");
+            println!("embed it with RETYPE_UPDATE_KEY at build time or set `update-key`");
+            ExitCode::SUCCESS
+        }
+        Some("sign") => {
+            let (Some(manifest_path), Some(key_path)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `update sign` needs a manifest path and a key file");
+                return ExitCode::FAILURE;
+            };
+            let text = match std::fs::read_to_string(manifest_path) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {manifest_path}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let key = match std::fs::read_to_string(key_path) {
+                Ok(key) => key,
+                Err(error) => {
+                    eprintln!("retype: {key_path}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            match update::sign_manifest(&text, &key) {
+                Ok(signed) => {
+                    print!("{signed}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown update action `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// List the built-in and user layout definitions.
+pub(crate) fn run_layouts_command(args: &[String]) -> ExitCode {
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            let (layouts, errors) = retype_config::layouts::load_layouts();
+            for layout in layouts {
+                println!(
+                    "{}: {} [{}] ({} keys)",
+                    layout.id,
+                    layout.name,
+                    layout.language,
+                    layout.key_count()
+                );
+            }
+            for error in errors {
+                eprintln!("retype: {error}");
+            }
+            if let Some(dir) = retype_config::layouts::layouts_dir() {
+                println!("layout files: {}", dir.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("retype: unknown layouts action `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Switch the layout of the running daemon through its instance socket.
+pub(crate) fn run_layout_command(args: &[String]) -> ExitCode {
+    let Some(target) = args.first() else {
+        eprintln!("retype: layout needs `next` or a layout id");
+        return ExitCode::FAILURE;
+    };
+    if retype_startup::instance::send_command(&format!("switch-layout {target}")) {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!("retype: no running instance accepted the layout switch");
+        ExitCode::FAILURE
+    }
+}
+
+/// Start a fresh daemon with the same arguments once the old one exits.
+/// Open the settings window in a child process, so the daemon keeps running.
+pub(crate) fn open_settings_window() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = ProcessCommand::new(exe)
+        .arg("--settings")
+        .env("RETYPE_SETTINGS_DIRECT", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Start another copy of this binary with the given arguments.
+pub(crate) fn spawn_self(args: &[&str]) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let _ = ProcessCommand::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Handle hotkeys that act on the application rather than on the text.
+///
+/// Returns whether the id was handled.
+pub(crate) fn handle_app_hotkey(id: &str) -> bool {
+    match id {
+        "open-settings" => open_settings_window(),
+        "convert-clipboard" => {
+            let _ = run_clipboard_command(&["convert".to_string()]);
+        }
+        "clipboard-history" => spawn_self(&["history", "view"]),
+        "open-diary" => spawn_self(&["diary", "view"]),
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn restart_self() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    // The new daemon needs the instance socket, which the old one releases
+    // only when it returns: wait briefly, then exec.
+    let _ = ProcessCommand::new("sh")
+        .arg("-c")
+        .arg("sleep 0.5; exec \"$@\"")
+        .arg("sh")
+        .arg(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+/// Resolve `next` against the installed layouts; any other request is an id.
+pub(crate) fn resolve_layout_request(
+    platform: &impl LayoutController,
+    requested: &str,
+) -> Option<String> {
+    if requested != "next" {
+        return Some(requested.to_string());
+    }
+    let active = platform.active_layout().ok()?;
+    platform
+        .layouts()
+        .ok()?
+        .into_iter()
+        .find(|layout| layout.id != active.id)
+        .map(|layout| layout.id)
+}
+
+pub(crate) fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
+    let line = line.trim();
+    match line {
+        "quit" => return Some(IpcCommand::Quit),
+        "restart" => return Some(IpcCommand::Restart),
+        "reload" => return Some(IpcCommand::Reload),
+        "update-check" => return Some(IpcCommand::UpdateCheck),
+        "settings" => return Some(IpcCommand::Settings),
+        _ => {}
+    }
+    let id = line.strip_prefix("switch-layout ")?.trim();
+    (!id.is_empty()).then(|| IpcCommand::SwitchLayout(id.to_string()))
+}
+
+/// Accept command connections on the instance socket.
+#[cfg(unix)]
+pub(crate) fn start_ipc_commands(
+    listener: std::os::unix::net::UnixListener,
+) -> std::sync::mpsc::Receiver<IpcCommand> {
+    use std::io::{BufRead, BufReader};
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let _ = std::thread::Builder::new()
+        .name("retype-ipc".into())
+        .spawn(move || {
+            // The instance socket is non-blocking for the acquire check.
+            let _ = listener.set_nonblocking(false);
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else {
+                    continue;
+                };
+                // A client that connects and never writes must not wedge the
+                // thread that also serves the settings and quit commands.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                let mut line = String::new();
+                if BufReader::new(&mut stream).read_line(&mut line).is_ok() {
+                    if let Some(command) = parse_ipc_command(&line) {
+                        if sender.send(command).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+    receiver
+}
+
+/// Runtime startup must keep working when one local setting is corrupt.
+pub(crate) fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
+    let (config, error, backup) = Config::load_recovering(path);
+    if let Some(error) = error {
+        match backup {
+            Some(backup) => eprintln!(
+                "retype: invalid configuration ({error}); using defaults, \
+                 original kept at {}",
+                backup.display()
+            ),
+            None => eprintln!("retype: {error}; using defaults and leaving the file untouched"),
+        }
+    }
+    config
+}
+
+/// Apply the settings that shape the shared agent.
+/// Grab every configured hotkey, replacing the previous grabs.
+pub(crate) fn grab_hotkeys(platform: &mut retype_linux::X11Platform, config: &Config) {
+    if let Err(error) = platform.unregister_all_hotkeys() {
+        eprintln!("retype: cannot release the old hotkeys: {error}");
+    }
+    for (id, chord) in &config.hotkeys {
+        let Some(chord) = chord else {
+            continue;
+        };
+        if let Err(error) = platform.register_hotkey_chord(
+            id.clone(),
+            chord.key,
+            chord.ctrl,
+            chord.alt,
+            chord.shift,
+            chord.meta,
+        ) {
+            eprintln!("retype: hotkey `{id}` is unavailable: {error}");
+        }
+    }
+}
+
+/// Apply a freshly loaded configuration to the running agent.
+///
+/// Backend-owned settings (dictionaries, tray visibility) still need a
+/// restart.
+pub(crate) fn apply_reloaded_config(
+    agent: &mut Agent,
+    config: &Config,
+    auto_switch: &AtomicBool,
+    autocorrect: &AtomicBool,
+    sound: &AtomicBool,
+) {
+    configure_agent(agent, config);
+    auto_switch.store(config.auto_switch, Ordering::Relaxed);
+    autocorrect.store(config.autocorrect, Ordering::Relaxed);
+    sound.store(config.sound, Ordering::Relaxed);
+    configure_sounds(config);
+}
+
+/// Push the configured per-event sound choices into the sound module.
+pub(crate) fn configure_sounds(config: &Config) {
+    sound::set_enabled(config.sound);
+    for id in retype_config::SoundSettings::EVENTS {
+        if let Some(event) = sound::SoundEvent::from_id(id) {
+            sound::set_event(event, &config.sounds.get(id));
+        }
+    }
+}
+
+/// Play the feedback sounds for a completed replacement.
+pub(crate) fn play_feedback(target_language: &str, layout_changed: bool) {
+    if !layout_changed {
+        sound::play(sound::SoundEvent::Typo);
+        return;
+    }
+    sound::play(sound::SoundEvent::Switch);
+    match target_language {
+        "ru" => sound::play(sound::SoundEvent::ToRu),
+        "en" => sound::play(sound::SoundEvent::ToEn),
+        _ => {}
+    }
+}
+
+/// Use the configured layout pair when both layouts are available.
+pub(crate) fn apply_layout_pair(agent: &mut Agent, config: &Config) {
+    let (layouts, errors) = retype_config::layouts::load_layouts();
+    for error in errors {
+        eprintln!("retype: {error}");
+    }
+    let find = |id: &str| layouts.iter().find(|layout| layout.id == id).cloned();
+    let (Some(a), Some(b)) = (find(&config.layout_a), find(&config.layout_b)) else {
+        eprintln!(
+            "retype: layout pair `{}`/`{}` not found; using the built-in pair",
+            config.layout_a, config.layout_b
+        );
+        return;
+    };
+    if a.id != b.id {
+        agent.set_pair(LayoutPair::new(a, b));
+    }
+}
+
+pub(crate) fn configure_agent(agent: &mut Agent, config: &Config) {
+    agent.set_exclusions(ExclusionSet::new(
+        config.exclusions.clone(),
+        config.hard_exclusions,
+    ));
+    agent.set_rules(RuleSet::new(
+        config
+            .rules
+            .iter()
+            .map(|rule| {
+                let mut entry = Rule::new(rule.pattern.clone(), rule.mode, rule.action)
+                    .with_priority(rule.priority);
+                if rule.case_sensitive {
+                    entry = entry.case_sensitive();
+                }
+                if !rule.enabled {
+                    entry = entry.disabled();
+                }
+                entry
+            })
+            .collect(),
+    ));
+    agent.set_no_switch(&config.no_switch);
+    agent.set_learning(config.learn_suggestions, config.learn_threshold);
+    agent.set_short_press(
+        config.short_press_switch,
+        Duration::from_millis(config.short_press_ms),
+    );
+    agent.set_shift_switch(config.shift_switch);
+    agent.set_ignore_hotkeys_when_paused(config.ignore_hotkeys_paused);
+}
+
+/// Remember a rule suggestion and tell the user how to accept it.
+pub(crate) fn offer_suggestion(suggestion: &Suggestion) {
+    let mut list = Suggestions::load();
+    if list.add(&suggestion.token) {
+        let _ = list.save();
+    }
+    eprintln!(
+        "retype: suggestion: `{}` keeps switching; run `retype suggestions accept {}` \
+         to stop switching it",
+        suggestion.token, suggestion.token
+    );
+}
+
+/// Set by the signal handler; the daemon loops return so `Drop` runs.
+pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn on_shutdown_signal(_: libc::c_int) {
+    SHUTDOWN.store(true, Ordering::Relaxed);
+}
+
+/// Turn Ctrl+C and SIGTERM into a normal loop exit.
+///
+/// The default handler kills the process without running destructors, which
+/// can leave keys pressed and the instance socket behind.
+pub(crate) fn install_shutdown_handlers() {
+    unsafe {
+        let handler = on_shutdown_signal as *const () as libc::sighandler_t;
+        libc::signal(libc::SIGINT, handler);
+        libc::signal(libc::SIGTERM, handler);
+    }
+}
+
+pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let Some(instance) = claim_instance()? else {
+        return Ok(());
+    };
+    let commands = instance.command_listener().map(start_ipc_commands);
+    install_shutdown_handlers();
+    let mut config = load_runtime_config(config_path);
+    configure_sounds(&config);
+    spawn_update_check(&config);
+    let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+    let mut hotkey_exclusions = exclusions.clone();
+    let mut agent = Agent::new_with_detector(
+        exclusions,
+        dictionaries::detector_for(
+            config.dictionary_en.as_deref(),
+            config.dictionary_ru.as_deref(),
+        ),
+    )
+    .with_auto_switch(config.auto_switch);
+    agent.set_autocorrect(config.autocorrect);
+    agent.set_snippets(SnippetSet::new(
+        config
+            .snippets
+            .iter()
+            .map(|snippet| {
+                let mut entry = Snippet::new(snippet.trigger.clone(), snippet.replacement.clone());
+                entry.enabled = snippet.enabled;
+                entry
+            })
+            .collect(),
+    ));
+    configure_agent(&mut agent, &config);
+    apply_layout_pair(&mut agent, &config);
+    let mut layout_memory = LayoutMemory::default();
+    let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
+    let sound_state = Arc::new(AtomicBool::new(config.sound));
+    let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
+    let layout_state = Arc::new(Mutex::new(String::from("?")));
+
+    let session = SessionInfo::detect();
+    eprintln!("retype {VERSION} (build {BUILD}): {}", session.summary());
+    if !session.has_x11() {
+        return Err("no X11 display available".into());
+    }
+    if !session.supports_global_input() {
+        eprintln!("warning: Wayland session; only X11 clients can be handled through XWayland");
+        let access = input_access::InputAccessStatus::detect();
+        if access.is_ready() {
+            eprintln!(
+                "note: input access is granted, but the experimental evdev backend is not implemented yet"
+            );
+        } else {
+            eprintln!(
+                "retype: Wayland input access is not granted; auto-switch for native Wayland apps is unavailable"
+            );
+            eprintln!(
+                "       run `retype input-access request` to grant access explicitly (polkit prompt)"
+            );
+        }
+    }
+
+    let mut platform = X11Platform::connect()?;
+    platform.set_indicator_enabled(config.indicator);
+    platform.set_indicator_bright(config.indicator_bright);
+    platform.set_indicator_flags(config.indicator_flags);
+    platform.set_indicator_position(config.indicator_x, config.indicator_y);
+    platform.set_indicator_pinned(config.indicator_pinned);
+    platform.set_indicator_language(config.ui_language == retype_config::UiLanguage::Ru);
+    platform.select_raw_keys()?;
+    refresh_tray_layout(&layout_state, &platform);
+    if config.indicator {
+        let layouts: Vec<(String, String)> = platform
+            .layouts()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|layout| {
+                let label = layout.language.unwrap_or(layout.name).to_uppercase();
+                (layout.id, label)
+            })
+            .collect();
+        if let Err(error) = tray::spawn(
+            Arc::clone(&auto_switch_state),
+            Arc::clone(&sound_state),
+            Arc::clone(&autocorrect_state),
+            Arc::clone(&layout_state),
+            layouts,
+            config.ui_language,
+        ) {
+            eprintln!("retype: tray unavailable: {error}");
+        }
+    }
+    grab_hotkeys(&mut platform, &config);
+    if config.floating_indicator {
+        if let Err(error) = platform.show_indicator(agent.auto_switch()) {
+            eprintln!("retype: indicator unavailable: {error}");
+        }
+    }
+
+    if let Some(language) = language_for_group(&platform, platform.active_group()?) {
+        agent.set_active_layout(&language);
+    }
+    let secure = secure_input::start_monitor();
+    let field_text = field_text::FieldText::start(secure.focused_slot());
+
+    let mut diary = text_history::load_diary();
+    diary.set_enabled(config.diary);
+    diary.set_min_words(config.diary_min_words);
+    diary.set_retention_days(
+        (config.diary_retention_days > 0).then_some(config.diary_retention_days),
+    );
+    diary.retain(text_history::now_secs());
+    let mut diary_capture = text_history::DiaryCapture::default();
+    let capture_pause = Arc::new(AtomicU64::new(0));
+    let clipboard_events = (config.diary && config.diary_clipboard).then(|| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        text_history::spawn_clipboard_events(sender, secure.clone(), Arc::clone(&capture_pause));
+        receiver
+    });
+    let history = Arc::new(Mutex::new(text_history::load_history(&config)));
+    if !config.clipboard_persist {
+        text_history::remove_history_file(text_history::history_path());
+    }
+    if config.clipboard_history {
+        text_history::spawn_clipboard_capture(
+            Arc::clone(&history),
+            secure.clone(),
+            Arc::clone(&capture_pause),
+            config.clipboard_persist,
+        );
+    }
+    let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+    let mut pending_selection: Option<SelectionTool> = None;
+    let mut last_context_check = Instant::now() - Duration::from_secs(1);
+    eprintln!(
+        "ready; auto-switch: {}; exclusions: {}; press Ctrl+C to stop",
+        if agent.auto_switch() { "on" } else { "off" },
+        config.exclusions.len()
+    );
+
+    let mut queued: VecDeque<X11Event> = VecDeque::new();
+    // A run of typed text whose conversion waits for the input to pause, so a
+    // replacement never races the next keystroke.
+    let mut deferred: Option<Deferred> = None;
+    let mut power = PowerState::new();
+    loop {
+        if SHUTDOWN.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if let Some(commands) = &commands {
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    IpcCommand::SwitchLayout(requested) => {
+                        if let Some(id) = resolve_layout_request(&platform, &requested) {
+                            match platform.set_layout(&id) {
+                                Ok(()) => {}
+                                Err(error) => {
+                                    eprintln!("retype: could not switch layout: {error}")
+                                }
+                            }
+                        }
+                        refresh_tray_layout(&layout_state, &platform);
+                        tray::refresh();
+                    }
+                    IpcCommand::Quit => return Ok(()),
+                    IpcCommand::Restart => {
+                        restart_self();
+                        return Ok(());
+                    }
+                    IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::UpdateCheck => spawn_update_check(&config),
+                    IpcCommand::Reload => {
+                        config = load_runtime_config(config_path);
+                        apply_reloaded_config(
+                            &mut agent,
+                            &config,
+                            &auto_switch_state,
+                            &autocorrect_state,
+                            &sound_state,
+                        );
+                        hotkey_exclusions =
+                            ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+                        grab_hotkeys(&mut platform, &config);
+                        let show_indicator = config.indicator && config.floating_indicator;
+                        platform.set_indicator_enabled(show_indicator);
+                        platform.set_indicator_bright(config.indicator_bright);
+                        platform.set_indicator_flags(config.indicator_flags);
+                        platform.set_indicator_position(config.indicator_x, config.indicator_y);
+                        platform.set_indicator_pinned(config.indicator_pinned);
+                        platform.set_indicator_language(
+                            config.ui_language == retype_config::UiLanguage::Ru,
+                        );
+                        if show_indicator {
+                            if let Err(error) =
+                                platform.show_indicator(auto_switch_state.load(Ordering::Relaxed))
+                            {
+                                eprintln!("retype: indicator unavailable: {error}");
+                            }
+                        }
+                        if debug_enabled() {
+                            eprintln!(
+                                "retype: settings reloaded (auto-switch {}, autocorrect {}, sound {})",
+                                config.auto_switch, config.autocorrect, config.sound
+                            );
+                        }
+                        tray::refresh();
+                    }
+                }
+            }
+        }
+        if let Some(events) = &clipboard_events {
+            while let Ok(text) = events.try_recv() {
+                if diary.record(text_history::now_secs(), None, None, &text) {
+                    let _ = text_history::save_diary(&diary);
+                }
+            }
+        }
+        let shared = auto_switch_state.load(Ordering::Relaxed);
+        if shared != agent.auto_switch() {
+            agent.set_auto_switch(shared);
+            let _ = platform.update_indicator(shared);
+        }
+        let shared_autocorrect = autocorrect_state.load(Ordering::Relaxed);
+        if shared_autocorrect != agent.autocorrect() {
+            agent.set_autocorrect(shared_autocorrect);
+        }
+
+        let event = if deferred.is_some() {
+            match next_x11_event_timeout(&mut platform, &mut queued, REPLACEMENT_IDLE)? {
+                Some(event) => event,
+                None => {
+                    flush_x11_deferred(
+                        &mut platform,
+                        &mut guard,
+                        &secure,
+                        &capture_pause,
+                        field_text.as_ref(),
+                        &mut deferred,
+                    );
+                    continue;
+                }
+            }
+        } else {
+            match next_x11_event_timeout(&mut platform, &mut queued, power.poll_interval())? {
+                Some(event) => event,
+                None => continue,
+            }
+        };
+        if sound::enabled_for(sound::SoundEvent::KeyPress) {
+            sound::play(sound::SoundEvent::KeyPress);
+        }
+        let raw = match event {
+            X11Event::Key(raw) => raw,
+            X11Event::Hotkey(id) => {
+                if debug_enabled() {
+                    eprintln!("retype: hotkey {id}");
+                }
+                if id == "save-selection" {
+                    let app = platform.foreground().ok();
+                    let selection = platform.read_primary_selection().unwrap_or(None);
+                    let saved = record_selection(
+                        &mut diary,
+                        selection,
+                        app.as_ref().and_then(|app| app.process_name.as_deref()),
+                        app.as_ref().and_then(|app| app.window_title.as_deref()),
+                    );
+                    if saved {
+                        if let Err(error) = text_history::save_diary(&diary) {
+                            eprintln!("retype: {error}");
+                        }
+                    } else {
+                        notify_user("Nothing to save: select text and enable the diary");
+                    }
+                    continue;
+                }
+                if let Some(tool) = SelectionTool::from_hotkey(&id) {
+                    pending_selection = Some(tool);
+                    continue;
+                }
+                if id == "search-selection" {
+                    search_for(
+                        platform.read_primary_selection().unwrap_or(None),
+                        &config.search_url,
+                    );
+                    continue;
+                }
+                if id == "paste-plain" {
+                    let text = retype_linux::clipboard::SystemClipboard::open()
+                        .ok()
+                        .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
+                    match text {
+                        Some(text) if !text.is_empty() => {
+                            if let Err(error) = platform
+                                .prepare_text(&text)
+                                .and_then(|()| platform.send_paste(secure.is_terminal()))
+                            {
+                                eprintln!("retype: cannot paste: {error}");
+                            }
+                        }
+                        _ => notify_user("The clipboard has no text"),
+                    }
+                    continue;
+                }
+                if handle_app_hotkey(&id) {
+                    continue;
+                }
+                let hotkey_action = agent.on_hotkey(&id);
+                if hotkey_action.is_none() && is_convert_hotkey(&id) {
+                    report_unavailable(&id);
+                }
+                if let AgentAction::Switch {
+                    target_language,
+                    typed,
+                    converted,
+                    cursor_from_end,
+                    ..
+                } = hotkey_action
+                {
+                    // The manual action covers the same text.
+                    deferred = None;
+                    apply_switch(
+                        &mut platform,
+                        &mut guard,
+                        &secure,
+                        &capture_pause,
+                        field_text.as_ref(),
+                        PendingSwitch {
+                            target_language,
+                            typed,
+                            converted,
+                            cursor_from_end,
+                        },
+                    );
+                }
+                if let Some(suggestion) = agent.take_suggestion() {
+                    offer_suggestion(&suggestion);
+                }
+                auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
+                tray::refresh();
+                continue;
+            }
+            X11Event::IndicatorClicked => {
+                let auto = agent.auto_switch();
+                handle_indicator_click(&mut platform, &mut agent, auto);
+                refresh_tray_layout(&layout_state, &platform);
+                continue;
+            }
+            X11Event::IndicatorMoved(x, y) => {
+                config.indicator_x = x;
+                config.indicator_y = y;
+                if let Err(error) = config.save(config_path) {
+                    eprintln!("retype: cannot save the indicator position: {error}");
+                }
+                continue;
+            }
+            X11Event::IndicatorPinned(pinned) => {
+                config.indicator_pinned = pinned;
+                if let Err(error) = config.save(config_path) {
+                    eprintln!("retype: cannot save the indicator pin state: {error}");
+                }
+                continue;
+            }
+            X11Event::LayoutChanged(group) => {
+                if let Some(language) = language_for_group(&platform, group) {
+                    if debug_enabled() {
+                        eprintln!("retype: layout changed to {language:?}");
+                    }
+                    agent.set_active_layout(&language);
+                }
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
+                continue;
+            }
+        };
+
+        if last_context_check.elapsed() >= Duration::from_millis(250) {
+            last_context_check = Instant::now();
+            if let Ok(app) = platform.foreground() {
+                if debug_enabled() {
+                    eprintln!(
+                        "retype: foreground exe={:?} title_present={}",
+                        app.executable,
+                        app.window_title.is_some()
+                    );
+                }
+                diary_capture.set_context(
+                    app.executable.as_deref().and_then(|path| path.to_str()),
+                    app.window_title.as_deref(),
+                );
+                agent.set_context(&app);
+                restore_app_layout(&config, &mut layout_memory, app.process_id, &mut platform);
+            }
+        }
+
+        if let Some(tool) = pending_selection {
+            let event = platform.translate(raw);
+            if event.key == Key::Escape {
+                pending_selection = None;
+            } else if !event.ctrl && !event.alt && !event.shift && !event.meta {
+                pending_selection = None;
+                convert_selected_text(&mut platform, &secure, &hotkey_exclusions, tool);
+            }
+            continue;
+        }
+
+        if guard.should_drop(
+            KeySignature::new(raw.keycode as u32, raw.pressed),
+            Instant::now(),
+        ) {
+            if debug_enabled() {
+                eprintln!(
+                    "retype: guard dropped key {} {} (still armed: {})",
+                    raw.keycode,
+                    if raw.pressed { "down" } else { "up" },
+                    guard.is_armed()
+                );
+            }
+            continue;
+        }
+        platform.track_key(raw);
+
+        let event = platform.translate(raw);
+        let shared = auto_switch_state.load(Ordering::Relaxed);
+        if shared != agent.auto_switch() {
+            agent.set_auto_switch(shared);
+            let _ = platform.update_indicator(shared);
+        }
+        agent.set_secure(secure.get());
+
+        // Only presses change the text: X11 delivers releases too.
+        if event.pressed {
+            if event.ctrl || event.alt || event.meta {
+                // A modified key can edit more than the mirror shows
+                // (Ctrl+Backspace deletes a word), so the mirror is unusable.
+                deferred = None;
+            } else if let Some(pending) = deferred.as_mut() {
+                match &event.key {
+                    Key::Char(c) => pending.push(*c),
+                    Key::Space => pending.push(' '),
+                    Key::Backspace => pending.backspace(),
+                    Key::Enter
+                    | Key::Tab
+                    | Key::ArrowLeft
+                    | Key::ArrowRight
+                    | Key::ArrowUp
+                    | Key::ArrowDown
+                    | Key::Escape => deferred = None,
+                    _ => {}
+                }
+            }
+        }
+
+        if needs_layout_sync(&event.key) {
+            let auto = agent.auto_switch();
+            sync_layout(&mut platform, &mut agent, auto, &layout_state);
+        }
+
+        let key = event.key.clone();
+        if debug_enabled() {
+            eprintln!(
+                "retype: key={} shift={} char={:?}",
+                key_label(&key),
+                event.shift,
+                match &key {
+                    Key::Char(c) => Some(*c),
+                    _ => None,
+                }
+            );
+        }
+        // Escape right after a switch cancels it, until more text arrives.
+        let action = if key == Key::Escape && agent.can_undo() {
+            agent.on_hotkey("undo-conversion")
+        } else {
+            agent.on_key(event)
+        };
+        if diary.enabled()
+            && (!agent.is_excluded() || config.diary_in_excluded)
+            && feed_diary(&key, &action, &mut diary_capture, &mut diary)
+        {
+            let _ = text_history::save_diary(&diary);
+        }
+
+        if let AgentAction::SwitchLayout { target_language } = &action {
+            if debug_enabled() {
+                eprintln!("retype: short press -> {target_language}");
+            }
+            if let Some(layout) = group_for_language(&platform, target_language) {
+                if let Err(error) = platform.set_layout(&layout) {
+                    eprintln!("retype: could not switch layout: {error}");
+                }
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
+            }
+        }
+        if let AgentAction::Switch {
+            target_language,
+            typed,
+            converted,
+            cursor_from_end,
+            ..
+        } = action
+        {
+            let at_boundary = match deferred.as_mut() {
+                Some(pending) => {
+                    pending.apply(&target_language, &typed, &converted, cursor_from_end);
+                    pending.tail.is_empty()
+                }
+                None => {
+                    deferred = Some(Deferred::new(
+                        target_language,
+                        &typed,
+                        &converted,
+                        cursor_from_end,
+                    ));
+                    true
+                }
+            };
+            // At a boundary there is nothing unconverted after the word, so
+            // the replacement is exact. Run it as soon as the key that ended
+            // the word comes up, instead of waiting for the next pause.
+            if at_boundary && x11_wait_for_release(&mut platform, &mut queued, raw.keycode) {
+                flush_x11_deferred(
+                    &mut platform,
+                    &mut guard,
+                    &secure,
+                    &capture_pause,
+                    field_text.as_ref(),
+                    &mut deferred,
+                );
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
+            }
+        }
+    }
+}
+
+/// Run without input access: hotkeys come from the GlobalShortcuts portal.
+///
+/// Automatic switching needs key capture and is reported as unavailable. The
+/// tray, settings, layout switching through XWayland, and clipboard actions
+/// keep working.
+pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let Some(instance) = claim_instance()? else {
+        return Ok(());
+    };
+    let commands = instance.command_listener().map(start_ipc_commands);
+    install_shutdown_handlers();
+    let mut config = load_runtime_config(config_path);
+    configure_sounds(&config);
+    spawn_update_check(&config);
+
+    let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+    let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
+    configure_agent(&mut agent, &config);
+    apply_layout_pair(&mut agent, &config);
+    let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
+    let sound_state = Arc::new(AtomicBool::new(config.sound));
+    let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
+    let layout_state = Arc::new(Mutex::new(String::from("?")));
+
+    // Layouts and switching still work through XWayland when it is present.
+    let mut x11 = retype_linux::X11Platform::connect().ok();
+    if let Some(platform) = &x11 {
+        if let Ok(active) = platform.active_layout() {
+            if let Some(language) = active.language {
+                agent.set_active_layout(&language);
+            }
+        }
+        refresh_tray_layout(&layout_state, platform);
+    }
+    let layouts: Vec<(String, String)> = x11
+        .as_ref()
+        .and_then(|platform| platform.layouts().ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|layout| {
+            let label = layout.language.unwrap_or(layout.name).to_uppercase();
+            (layout.id, label)
+        })
+        .collect();
+    if config.indicator {
+        if let Err(error) = tray::spawn(
+            Arc::clone(&auto_switch_state),
+            Arc::clone(&sound_state),
+            Arc::clone(&autocorrect_state),
+            Arc::clone(&layout_state),
+            layouts,
+            config.ui_language,
+        ) {
+            eprintln!("retype: tray unavailable: {error}");
+        }
+    }
+
+    let shortcuts: Vec<(String, String)> = config
+        .hotkeys
+        .iter()
+        .filter_map(|(id, chord)| {
+            chord.map(|chord| (id.clone(), format!("Retype: {id} ({chord})")))
+        })
+        .collect();
+    let portal = retype_wayland::portal::GlobalShortcuts::connect(&shortcuts)
+        .map_err(|error| -> Box<dyn Error> { Box::new(error) })?;
+
+    eprintln!(
+        "retype {VERSION}: no input access; hotkeys use the GlobalShortcuts portal \
+         and automatic switching is unavailable"
+    );
+
+    let mut power = PowerState::new();
+    loop {
+        if SHUTDOWN.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if let Some(commands) = &commands {
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    IpcCommand::SwitchLayout(requested) => {
+                        if let Some(platform) = &mut x11 {
+                            if let Some(id) = resolve_layout_request(platform, &requested) {
+                                if let Err(error) = platform.set_layout(&id) {
+                                    eprintln!("retype: could not switch layout: {error}");
+                                }
+                            }
+                            refresh_tray_layout(&layout_state, platform);
+                        }
+                        tray::refresh();
+                    }
+                    IpcCommand::Quit => return Ok(()),
+                    IpcCommand::Restart => {
+                        restart_self();
+                        return Ok(());
+                    }
+                    IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::UpdateCheck => spawn_update_check(&config),
+                    IpcCommand::Reload => {
+                        config = load_runtime_config(config_path);
+                        apply_reloaded_config(
+                            &mut agent,
+                            &config,
+                            &auto_switch_state,
+                            &autocorrect_state,
+                            &sound_state,
+                        );
+                        tray::refresh();
+                    }
+                }
+            }
+        }
+        let Some(id) = portal.next_activation_timeout(power.poll_interval()) else {
+            continue;
+        };
+        if SelectionTool::from_hotkey(&id).is_some() {
+            notify_user("Selection conversion needs input access");
+            continue;
+        }
+        if handle_app_hotkey(&id) {
+            continue;
+        }
+        match agent.on_hotkey(&id) {
+            AgentAction::None => {}
+            _ => notify_user("This action needs input access"),
+        }
+        auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
+        tray::refresh();
+    }
+}
+
+/// Next X11 event, or `None` when `timeout` passes with no event.
+///
+/// The connection has no timeout of its own here, so poll in small steps:
+/// 5 ms is far below a typing pause and costs nothing while idle.
+pub(crate) fn next_x11_event_timeout(
+    platform: &mut X11Platform,
+    queued: &mut VecDeque<X11Event>,
+    timeout: Duration,
+) -> PlatformResult<Option<X11Event>> {
+    if let Some(event) = queued.pop_front() {
+        return Ok(Some(event));
+    }
+    if let Some(event) = platform.poll_event()? {
+        return Ok(Some(event));
+    }
+    let deadline = Instant::now() + timeout;
+    // Back off while nothing happens: the poll is a syscall, and an idle
+    // daemon does not need 200 of them per second. The first checks stay
+    // fast so typing is not delayed.
+    let mut pause = Duration::from_millis(2);
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        thread::sleep(remaining.min(pause));
+        pause = (pause * 2).min(Duration::from_millis(20));
+        if let Some(event) = platform.poll_event()? {
+            return Ok(Some(event));
+        }
+    }
+}
+
+/// Wait for the key that ended the token to come up.
+///
+/// A press injected for a key that is still held is swallowed by the X
+/// server, so the last character of the replacement would never arrive.
+/// Returns false as soon as newer input arrives: that run is mirrored first
+/// and the idle wait takes over.
+pub(crate) fn x11_wait_for_release(
+    platform: &mut X11Platform,
+    queued: &mut VecDeque<X11Event>,
+    trigger: u8,
+) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(1000);
+    loop {
+        while let Ok(Some(event)) = platform.poll_event() {
+            if !push_deferred_event(queued, event) {
+                eprintln!("retype: deferred X11 event queue overflow; replacement abandoned");
+                return false;
+            }
+        }
+        let mut released = false;
+        for event in queued.iter() {
+            match event {
+                X11Event::Key(raw) => {
+                    // The main loop tracks these again when it reads them;
+                    // tracking is idempotent and keeps the held set current.
+                    platform.track_key(*raw);
+                    if raw.keycode == trigger {
+                        released |= !raw.pressed;
+                    } else if raw.pressed {
+                        return false;
+                    }
+                }
+                X11Event::Hotkey(_) => return false,
+                _ => {}
+            }
+        }
+        if released && !platform.key_held() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Apply a deferred X11 replacement once the input is idle and no key is held.
+///
+/// A press injected for a key that is still held is swallowed by the X
+/// server, so the last character of the replacement would never arrive.
+pub(crate) fn flush_x11_deferred(
+    platform: &mut X11Platform,
+    guard: &mut SyntheticGuard,
+    secure: &secure_input::SharedSecureInput,
+    capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
+    deferred: &mut Option<Deferred>,
+) {
+    let Some(pending) = deferred.take() else {
+        return;
+    };
+    if !pending.valid {
+        return;
+    }
+    // The unconverted tail was typed as it is and is already in the field.
+    // The next run has to start from it, otherwise its backspace count no
+    // longer matches what is before the caret.
+    let resume = (!pending.tail.is_empty())
+        .then(|| Deferred::resume(pending.target_language.clone(), pending.tail.clone()));
+    if pending.raw.is_empty() || pending.raw == pending.converted {
+        *deferred = resume;
+        return;
+    }
+    // Direct typing cannot reproduce the tail: it was typed in the previous
+    // layout, and typing it again in the target one would change it. Wait for
+    // the next conversion to cover it.
+    if !pending.tail.is_empty() {
+        *deferred = Some(pending);
+        return;
+    }
+    if platform.key_held() {
+        // Wait for the release: the next event re-arms the idle wait.
+        *deferred = Some(pending);
+        return;
+    }
+    if debug_enabled() {
+        eprintln!(
+            "retype: deferred replacement {} -> {} chars",
+            pending.raw.chars().count(),
+            pending.converted.chars().count()
+        );
+    }
+    apply_switch(
+        platform,
+        guard,
+        secure,
+        capture_pause,
+        field_text,
+        PendingSwitch {
+            target_language: pending.target_language,
+            typed: pending.raw,
+            converted: pending.converted,
+            cursor_from_end: pending.cursor_from_end,
+        },
+    );
+}
+
+/// Apply a tool to the selection, or return `None` to do nothing.
+pub(crate) fn converted_selection(
+    tool: SelectionTool,
+    selection: Option<String>,
+    from: Option<String>,
+) -> Option<String> {
+    let selection = selection?;
+    match tool.apply(&selection, from.as_deref()) {
+        Ok(converted) => converted,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            None
+        }
+    }
+}
+
+/// Forcibly convert the selected text to the other layout and paste it back.
+pub(crate) fn convert_selected_text(
+    platform: &mut X11Platform,
+    secure: &secure_input::SharedSecureInput,
+    exclusions: &ExclusionSet,
+    tool: SelectionTool,
+) {
+    if secure.get() {
+        return;
+    }
+    if exclusions.hard() {
+        if let Ok(app) = platform.foreground() {
+            if exclusions.is_excluded(&app) {
+                return;
+            }
+        }
+    }
+    let selection = match platform.read_primary_selection() {
+        Ok(selection) => selection,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return;
+        }
+    };
+    let from = platform
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    if let Some(converted) = converted_selection(tool, selection, from) {
+        match platform.replace_selection(&converted, secure.is_terminal()) {
+            Ok(()) => sound::play(sound::SoundEvent::Selection),
+            Err(error) => eprintln!("retype: cannot replace selection: {error}"),
+        }
+    }
+}
+
+/// Wayland variant of [`convert_selected_text`].
+pub(crate) fn convert_selected_text_wayland(
+    input: &mut WaylandInput,
+    secure: &secure_input::SharedSecureInput,
+    exclusions: &ExclusionSet,
+    config: &Config,
+    tool: SelectionTool,
+) {
+    if secure.get() {
+        return;
+    }
+    if exclusions.hard() {
+        if let Ok(app) = input.foreground() {
+            if exclusions.is_excluded(&app) {
+                return;
+            }
+        }
+    }
+    let selection = match input.read_primary_selection() {
+        Ok(selection) => selection,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return;
+        }
+    };
+    let from = input
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    if let Some(converted) = converted_selection(tool, selection, from) {
+        input.set_paste_shortcut(if secure.is_terminal() {
+            PasteShortcut::CtrlShiftV
+        } else {
+            config.paste_shortcut
+        });
+        match input.replace_selection(&converted) {
+            Ok(()) => sound::play(sound::SoundEvent::Selection),
+            Err(error) => eprintln!("retype: cannot replace selection: {error}"),
+        }
+    }
+}
+
+pub(crate) fn handle_indicator_click(
+    platform: &mut X11Platform,
+    agent: &mut Agent,
+    auto_switch: bool,
+) {
+    let Ok(group) = platform.active_group() else {
+        return;
+    };
+    let count = platform.layouts().map(|layouts| layouts.len()).unwrap_or(0);
+    if count == 0 {
+        return;
+    }
+    let next = (group + 1) % count;
+    if platform.set_group(next).is_ok() {
+        if let Some(language) = language_for_group(platform, next) {
+            agent.set_active_layout(&language);
+        }
+        let _ = platform.update_indicator(auto_switch);
+    }
+}
+
+pub(crate) fn sync_layout(
+    platform: &mut X11Platform,
+    agent: &mut Agent,
+    auto_switch: bool,
+    layout_state: &Arc<Mutex<String>>,
+) {
+    if let Ok(group) = platform.refresh_group() {
+        if let Some(language) = language_for_group(platform, group) {
+            if debug_enabled() {
+                eprintln!("retype: layout synced to {language:?}");
+            }
+            agent.set_active_layout(&language);
+        }
+        let _ = platform.update_indicator(auto_switch);
+        refresh_tray_layout(layout_state, platform);
+    }
+}
+
+pub(crate) fn refresh_tray_layout(state: &Arc<Mutex<String>>, platform: &impl LayoutController) {
+    if let Ok(layout) = platform.active_layout() {
+        let label = layout.language.unwrap_or(layout.name).to_uppercase();
+        let changed = if let Ok(mut current) = state.lock() {
+            let changed = *current != label;
+            *current = label;
+            changed
+        } else {
+            false
+        };
+        if changed {
+            tray::refresh();
+        }
+    }
+}
+
+/// Whether this key ends a token or changes context, so the active layout
+/// must be refreshed before the agent evaluates it.
+pub(crate) fn needs_layout_sync(key: &Key) -> bool {
+    match key {
+        Key::Space | Key::Enter | Key::Tab => true,
+        Key::Char(c) => retype_core::buffer::is_token_terminator(*c),
+        _ => false,
+    }
+}
+
+pub(crate) fn language_for_group(platform: &impl LayoutController, group: usize) -> Option<String> {
+    platform.layouts().ok()?.get(group)?.language.clone()
+}
+
+pub(crate) fn group_for_language(
+    platform: &impl LayoutController,
+    language: &str,
+) -> Option<String> {
+    platform
+        .layouts()
+        .ok()?
+        .into_iter()
+        .find(|layout| layout.language.as_deref() == Some(language))
+        .map(|layout| layout.id)
+}
+
+/// Restore the layout remembered for the newly focused application.
+pub(crate) fn restore_app_layout<L: LayoutController>(
+    config: &Config,
+    memory: &mut LayoutMemory,
+    process_id: Option<u32>,
+    platform: &mut L,
+) {
+    if !config.per_app_layout {
+        return;
+    }
+    let Some(process_id) = process_id else {
+        return;
+    };
+    if memory.is_current(process_id) {
+        return;
+    }
+    let Ok(active) = platform.active_layout() else {
+        return;
+    };
+    if let Some(remembered) = memory.focus(process_id, &active.id) {
+        if remembered != active.id {
+            let _ = platform.set_layout(&remembered);
+        }
+    }
+}
+
+pub(crate) fn debug_enabled() -> bool {
+    std::env::var_os("RETYPE_DEBUG").is_some()
+}
+
+pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
+    let Some(instance) = claim_instance()? else {
+        return Ok(());
+    };
+    let commands = instance.command_listener().map(start_ipc_commands);
+    install_shutdown_handlers();
+    let mut config = load_runtime_config(config_path);
+    configure_sounds(&config);
+    spawn_update_check(&config);
+    let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+    let mut context_exclusions = exclusions.clone();
+    let mut agent = Agent::new_with_detector(
+        exclusions,
+        dictionaries::detector_for(
+            config.dictionary_en.as_deref(),
+            config.dictionary_ru.as_deref(),
+        ),
+    )
+    .with_auto_switch(config.auto_switch);
+    agent.set_autocorrect(config.autocorrect);
+    agent.set_snippets(SnippetSet::new(
+        config
+            .snippets
+            .iter()
+            .map(|snippet| {
+                let mut entry = Snippet::new(snippet.trigger.clone(), snippet.replacement.clone());
+                entry.enabled = snippet.enabled;
+                entry
+            })
+            .collect(),
+    ));
+    configure_agent(&mut agent, &config);
+    apply_layout_pair(&mut agent, &config);
+    let mut layout_memory = LayoutMemory::default();
+    let auto_switch_state = Arc::new(AtomicBool::new(agent.auto_switch()));
+    let sound_state = Arc::new(AtomicBool::new(config.sound));
+    let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
+    let layout_state = Arc::new(Mutex::new(String::from("?")));
+    let mut input = WaylandInput::open()?;
+    input.set_paste_shortcut(config.paste_shortcut);
+    input.set_injection_mode(config.injection);
+    input.set_layout_switch(config.layout_switch);
+    input.set_unreachable_paste(config.unreachable_paste);
+    let layouts: Vec<(String, String)> = input
+        .layouts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|layout| {
+            let label = layout.language.unwrap_or(layout.name).to_uppercase();
+            (layout.id, label)
+        })
+        .collect();
+    if config.indicator {
+        if let Err(error) = tray::spawn(
+            Arc::clone(&auto_switch_state),
+            Arc::clone(&sound_state),
+            Arc::clone(&autocorrect_state),
+            Arc::clone(&layout_state),
+            layouts,
+            config.ui_language,
+        ) {
+            eprintln!("retype: tray unavailable: {error}");
+        }
+    }
+    let secure = secure_input::start_monitor();
+    let field_text = field_text::FieldText::start(secure.focused_slot());
+
+    let mut diary = text_history::load_diary();
+    diary.set_enabled(config.diary);
+    diary.set_min_words(config.diary_min_words);
+    diary.set_retention_days(
+        (config.diary_retention_days > 0).then_some(config.diary_retention_days),
+    );
+    diary.retain(text_history::now_secs());
+    let mut diary_capture = text_history::DiaryCapture::default();
+    let capture_pause = Arc::new(AtomicU64::new(0));
+    let clipboard_events = (config.diary && config.diary_clipboard).then(|| {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        text_history::spawn_clipboard_events(sender, secure.clone(), Arc::clone(&capture_pause));
+        receiver
+    });
+    let history = Arc::new(Mutex::new(text_history::load_history(&config)));
+    if !config.clipboard_persist {
+        text_history::remove_history_file(text_history::history_path());
+    }
+    if config.clipboard_history {
+        text_history::spawn_clipboard_capture(
+            Arc::clone(&history),
+            secure.clone(),
+            Arc::clone(&capture_pause),
+            config.clipboard_persist,
+        );
+    }
+
+    if let Ok(active) = input.active_layout() {
+        if let Some(language) = active.language {
+            agent.set_active_layout(&language);
+        }
+    }
+    refresh_tray_layout(&layout_state, &input);
+    eprintln!("retype {VERSION} (build {BUILD}): privileged Wayland input (evdev/uinput)");
+    eprintln!(
+        "warning: this mode can observe every keystroke; \
+         revoke access with `retype input-access revoke`"
+    );
+    if debug_enabled() {
+        eprintln!(
+            "retype: debug on; injection: {}, paste: {}, layout-switch: {}",
+            config.injection.as_str(),
+            config.paste_shortcut.as_str(),
+            config.layout_switch.as_str()
+        );
+    }
+
+    // Early decisions need the layout to change before the next key, and the
+    // switch is only confirmed with the exact layout from the Shell extension.
+    agent.set_early_switch(
+        config.injection == InjectionMode::LayoutSwitch
+            && retype_wayland::layout_group::exact_source_available(),
+    );
+    let mut last_context_check = Instant::now() - Duration::from_secs(1);
+    let mut excluded = false;
+    let mut deferred: Option<Deferred> = None;
+    let mut power = PowerState::new();
+    loop {
+        if SHUTDOWN.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        if input.readers_exhausted() && agent.auto_switch() {
+            // Keep the UI and manual hotkeys, but stop guessing.
+            agent.set_auto_switch(false);
+            auto_switch_state.store(false, Ordering::Relaxed);
+            eprintln!("retype: keyboard input keeps failing; automatic switching is off");
+            notify_user("Keyboard input keeps failing; automatic switching is off");
+            tray::refresh();
+        }
+        if let Some(commands) = &commands {
+            while let Ok(command) = commands.try_recv() {
+                match command {
+                    IpcCommand::SwitchLayout(requested) => {
+                        if let Some(id) = resolve_layout_request(&input, &requested) {
+                            if let Err(error) = input.switch_layout(&id) {
+                                eprintln!("retype: could not switch layout: {error}");
+                            }
+                        }
+                        refresh_tray_layout(&layout_state, &input);
+                        tray::refresh();
+                    }
+                    IpcCommand::Quit => return Ok(()),
+                    IpcCommand::Restart => {
+                        restart_self();
+                        return Ok(());
+                    }
+                    IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::UpdateCheck => spawn_update_check(&config),
+                    IpcCommand::Reload => {
+                        config = load_runtime_config(config_path);
+                        apply_reloaded_config(
+                            &mut agent,
+                            &config,
+                            &auto_switch_state,
+                            &autocorrect_state,
+                            &sound_state,
+                        );
+                        context_exclusions =
+                            ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+                        if debug_enabled() {
+                            eprintln!(
+                                "retype: settings reloaded (auto-switch {}, autocorrect {}, sound {})",
+                                config.auto_switch, config.autocorrect, config.sound
+                            );
+                        }
+                        tray::refresh();
+                    }
+                }
+            }
+        }
+        if let Some(events) = &clipboard_events {
+            while let Ok(text) = events.try_recv() {
+                if diary.record(text_history::now_secs(), None, None, &text) {
+                    let _ = text_history::save_diary(&diary);
+                }
+            }
+        }
+        let shared = auto_switch_state.load(Ordering::Relaxed);
+        if shared != agent.auto_switch() {
+            agent.set_auto_switch(shared);
+        }
+        let shared_autocorrect = autocorrect_state.load(Ordering::Relaxed);
+        if shared_autocorrect != agent.autocorrect() {
+            agent.set_autocorrect(shared_autocorrect);
+        }
+        let event = if deferred.is_some() {
+            match input.next_key_timeout(REPLACEMENT_IDLE)? {
+                Some(event) => event,
+                None => {
+                    flush_deferred(
+                        &mut input,
+                        &secure,
+                        &config,
+                        &capture_pause,
+                        field_text.as_ref(),
+                        &mut deferred,
+                    );
+                    continue;
+                }
+            }
+        } else {
+            match input.next_key_timeout(power.poll_interval())? {
+                Some(event) => event,
+                None => continue,
+            }
+        };
+        if sound::enabled_for(sound::SoundEvent::KeyPress) {
+            sound::play(sound::SoundEvent::KeyPress);
+        }
+
+        if last_context_check.elapsed() >= Duration::from_millis(250) {
+            last_context_check = Instant::now();
+            match input.foreground() {
+                Ok(app) => {
+                    excluded = context_exclusions.is_excluded(&app);
+                    if excluded {
+                        agent.reset();
+                        diary_capture.reset();
+                        layout_memory.clear();
+                    } else {
+                        diary_capture.set_context(
+                            app.executable.as_deref().and_then(|path| path.to_str()),
+                            app.window_title.as_deref(),
+                        );
+                        restore_app_layout(&config, &mut layout_memory, app.process_id, &mut input);
+                    }
+                }
+                Err(_) => excluded = false,
+            }
+        }
+        if excluded {
+            if config.diary_in_excluded
+                && diary.enabled()
+                && feed_diary(
+                    &event.key,
+                    &AgentAction::None,
+                    &mut diary_capture,
+                    &mut diary,
+                )
+            {
+                let _ = text_history::save_diary(&diary);
+            }
+            deferred = None;
+            continue;
+        }
+
+        agent.set_secure(secure.get());
+        if secure.get() {
+            diary_capture.reset();
+            deferred = None;
+            continue;
+        }
+
+        if event.ctrl || event.alt || event.meta {
+            // A modified key can edit more than the mirror shows
+            // (Ctrl+Backspace deletes a word), so the mirror is unusable.
+            deferred = None;
+        } else if let Some(pending) = deferred.as_mut() {
+            match &event.key {
+                Key::Char(c) => pending.push(*c),
+                Key::Space => pending.push(' '),
+                Key::Backspace => pending.backspace(),
+                Key::Enter
+                | Key::Tab
+                | Key::ArrowLeft
+                | Key::ArrowRight
+                | Key::ArrowUp
+                | Key::ArrowDown
+                | Key::Escape => deferred = None,
+                _ => {}
+            }
+        }
+
+        let key = event.key.clone();
+        let action;
+        let chord = config.hotkeys.iter().find_map(|(id, chord)| {
+            let chord = (*chord)?;
+            chord
+                .matches(&event.key, event.ctrl, event.alt, event.shift, event.meta)
+                .then(|| id.clone())
+        });
+        if let Some(id) = chord {
+            if id == "save-selection" {
+                let app = input.foreground().ok();
+                let selection = input.read_primary_selection().unwrap_or(None);
+                let saved = record_selection(
+                    &mut diary,
+                    selection,
+                    app.as_ref().and_then(|app| app.process_name.as_deref()),
+                    app.as_ref().and_then(|app| app.window_title.as_deref()),
+                );
+                if saved {
+                    if let Err(error) = text_history::save_diary(&diary) {
+                        eprintln!("retype: {error}");
+                    }
+                } else {
+                    notify_user("Nothing to save: select text and enable the diary");
+                }
+                continue;
+            }
+            if let Some(tool) = SelectionTool::from_hotkey(&id) {
+                // Wait for the chord's modifiers so the paste is clean.
+                input.wait_modifiers_released()?;
+                convert_selected_text_wayland(
+                    &mut input,
+                    &secure,
+                    &context_exclusions,
+                    &config,
+                    tool,
+                );
+                refresh_tray_layout(&layout_state, &input);
+                continue;
+            }
+            if id == "search-selection" {
+                let text = input.read_primary_selection().unwrap_or(None).or_else(|| {
+                    retype_linux::clipboard::SystemClipboard::open()
+                        .ok()
+                        .and_then(|mut clipboard| clipboard.get_text().ok().flatten())
+                });
+                search_for(text, &config.search_url);
+                continue;
+            }
+            if id == "paste-plain" {
+                let text = retype_linux::clipboard::SystemClipboard::open()
+                    .ok()
+                    .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
+                match text {
+                    Some(text) if !text.is_empty() => {
+                        input.wait_modifiers_released()?;
+                        input.set_paste_shortcut(if secure.is_terminal() {
+                            PasteShortcut::CtrlShiftV
+                        } else {
+                            config.paste_shortcut
+                        });
+                        if let Err(error) = input.paste_text(&text) {
+                            eprintln!("retype: cannot paste: {error}");
+                        }
+                    }
+                    _ => notify_user("The clipboard has no text"),
+                }
+                continue;
+            }
+            if handle_app_hotkey(&id) {
+                continue;
+            }
+            action = agent.on_hotkey(&id);
+            if action.is_none() && is_convert_hotkey(&id) {
+                report_unavailable(&id);
+            }
+            if let Some(suggestion) = agent.take_suggestion() {
+                offer_suggestion(&suggestion);
+            }
+            auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
+            refresh_tray_layout(&layout_state, &input);
+        } else {
+            let shared = auto_switch_state.load(Ordering::Relaxed);
+            if shared != agent.auto_switch() {
+                agent.set_auto_switch(shared);
+            }
+
+            if needs_layout_sync(&event.key) {
+                if let Ok(active) = input.active_layout() {
+                    if let Some(language) = active.language {
+                        if debug_enabled() {
+                            eprintln!("retype: layout synced to {language:?}");
+                        }
+                        agent.set_active_layout(&language);
+                    }
+                }
+                refresh_tray_layout(&layout_state, &input);
+            }
+
+            if debug_enabled() {
+                eprintln!("retype: key {}", key_label(&event.key));
+            }
+            action = if event.key == Key::Escape && agent.can_undo() {
+                // Escape right after a switch cancels it.
+                agent.on_hotkey("undo-conversion")
+            } else {
+                agent.on_key(event)
+            };
+        }
+
+        if diary.enabled()
+            && (!agent.is_excluded() || config.diary_in_excluded)
+            && feed_diary(&key, &action, &mut diary_capture, &mut diary)
+        {
+            let _ = text_history::save_diary(&diary);
+        }
+
+        if let AgentAction::SwitchLayout { target_language } = &action {
+            if let Some(layout) = group_for_language(&input, target_language) {
+                if let Err(error) = input.switch_layout(&layout) {
+                    eprintln!("retype: could not switch layout: {error}");
+                }
+                refresh_tray_layout(&layout_state, &input);
+            }
+        }
+        if let AgentAction::Switch {
+            target_language,
+            typed,
+            converted,
+            early,
+            cursor_from_end,
+        } = action
+        {
+            // An early decision must switch the layout before the next key:
+            // the rest of the word arrives in the target layout. Direct typing
+            // is synchronous and held during the transaction, so apply it now
+            // instead of waiting for idle.
+            if early && config.injection == InjectionMode::LayoutSwitch && deferred.is_none() {
+                let applied = apply_switch_wayland(
+                    &mut input,
+                    &secure,
+                    &config,
+                    &capture_pause,
+                    field_text.as_ref(),
+                    PendingSwitch {
+                        target_language,
+                        typed,
+                        converted,
+                        cursor_from_end,
+                    },
+                );
+                if !applied {
+                    // The layout did not switch, so the engine's view of it is
+                    // wrong; drop the pending conversion state.
+                    agent.cancel_last_action();
+                }
+            } else {
+                // Do not inject at every boundary: keep the raw span and its
+                // final text, and replace them in one go once typing pauses.
+                // One paste with a stable caret cannot race the next one.
+                match deferred.as_mut() {
+                    Some(pending) => {
+                        pending.apply(&target_language, &typed, &converted, cursor_from_end)
+                    }
+                    None => {
+                        deferred = Some(Deferred::new(
+                            target_language,
+                            &typed,
+                            &converted,
+                            cursor_from_end,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Key category for logs: never the typed character.
+pub(crate) fn key_label(key: &Key) -> &'static str {
+    match key {
+        Key::Char(_) => "Char",
+        Key::Backspace => "Backspace",
+        Key::Enter => "Enter",
+        Key::Tab => "Tab",
+        Key::Escape => "Escape",
+        Key::Space => "Space",
+        Key::Pause => "Pause",
+        Key::Function(_) => "Function",
+        Key::ArrowLeft => "ArrowLeft",
+        Key::ArrowRight => "ArrowRight",
+        Key::ArrowUp => "ArrowUp",
+        Key::ArrowDown => "ArrowDown",
+        Key::Modifier(_) => "Modifier",
+        Key::ShiftLeft => "ShiftLeft",
+        Key::ShiftRight => "ShiftRight",
+        Key::Other => "Other",
+    }
+}
+
+/// True when no key press arrives in a short window.
+///
+/// A replacement deletes text at the caret, so it must not run while the user
+/// is still typing: the backspaces would delete the newer characters.
+pub(crate) fn input_is_quiet(input: &mut WaylandInput) -> bool {
+    if input.pending_text_input() || input.key_held() {
+        return false;
+    }
+    thread::sleep(Duration::from_millis(12));
+    !input.pending_text_input() && !input.key_held()
+}
+
+/// How long typing must pause before deferred replacements are applied.
+pub(crate) const REPLACEMENT_IDLE: Duration = Duration::from_millis(120);
+
+/// Maximum X11 events mirrored while a deferred replacement is pending.
+pub(crate) const DEFERRED_EVENT_QUEUE_LIMIT: usize = 256;
+
+pub(crate) fn push_deferred_event(queued: &mut VecDeque<X11Event>, event: X11Event) -> bool {
+    if queued.len() >= DEFERRED_EVENT_QUEUE_LIMIT {
+        false
+    } else {
+        queued.push_back(event);
+        true
+    }
+}
+
+/// How long a paste needs to reach the field before the next replacement.
+pub(crate) const PASTE_SETTLE: Duration = Duration::from_millis(200);
+
+/// A run of text whose conversions have not been injected yet.
+#[derive(Debug)]
+pub(crate) struct Deferred {
+    target_language: String,
+    /// Exactly what the user typed, as it should be in the field.
+    pub(crate) raw: String,
+    /// What it should become after the recorded conversions.
+    pub(crate) converted: String,
+    /// Unconverted characters at the end, already in the field.
+    ///
+    /// A replacement pastes them as they are, so the next run has to start
+    /// from them or its backspace count no longer matches the field.
+    pub(crate) tail: String,
+    /// False when the mirror no longer matches the conversion stream.
+    pub(crate) valid: bool,
+    /// Where the caret goes inside `converted`, counted from its end.
+    cursor_from_end: Option<usize>,
+}
+
+impl Deferred {
+    pub(crate) fn new(
+        target_language: String,
+        typed: &str,
+        converted: &str,
+        cursor_from_end: Option<usize>,
+    ) -> Self {
+        Self {
+            target_language,
+            raw: typed.to_string(),
+            converted: converted.to_string(),
+            tail: String::new(),
+            valid: true,
+            cursor_from_end,
+        }
+    }
+
+    /// Continue after a replacement that left `tail` unconverted in the field.
+    pub(crate) fn resume(target_language: String, tail: String) -> Self {
+        Self {
+            target_language,
+            raw: tail.clone(),
+            converted: tail.clone(),
+            tail,
+            valid: true,
+            cursor_from_end: None,
+        }
+    }
+
+    pub(crate) fn push(&mut self, c: char) {
+        self.raw.push(c);
+        self.converted.push(c);
+        self.tail.push(c);
+    }
+
+    pub(crate) fn backspace(&mut self) {
+        self.raw.pop();
+        self.converted.pop();
+        self.tail.pop();
+    }
+
+    /// Fold a conversion into the pending text.
+    pub(crate) fn apply(
+        &mut self,
+        target_language: &str,
+        typed: &str,
+        converted: &str,
+        cursor_from_end: Option<usize>,
+    ) {
+        match self.converted.strip_suffix(typed) {
+            Some(rest) => {
+                self.converted = format!("{rest}{converted}");
+                self.target_language = target_language.to_string();
+                self.cursor_from_end = cursor_from_end;
+                // Everything up to the end of `typed` is now converted.
+                self.tail.clear();
+            }
+            None => self.valid = false,
+        }
+    }
+}
+
+/// Apply a deferred replacement once the input is idle.
+pub(crate) fn flush_deferred(
+    input: &mut WaylandInput,
+    secure: &secure_input::SharedSecureInput,
+    config: &Config,
+    capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
+    deferred: &mut Option<Deferred>,
+) {
+    let Some(pending) = deferred.take() else {
+        return;
+    };
+    if !pending.valid {
+        return;
+    }
+    // The unconverted tail was pasted as it is and is already in the field.
+    // The next run has to start from it, otherwise its backspace count no
+    // longer matches what is before the caret.
+    let resume = (!pending.tail.is_empty())
+        .then(|| Deferred::resume(pending.target_language.clone(), pending.tail.clone()));
+    if pending.raw.is_empty() || pending.raw == pending.converted {
+        *deferred = resume;
+        return;
+    }
+    // Direct typing cannot reproduce the tail: it was typed in the previous
+    // layout, and typing it again in the target one would change it. Wait for
+    // the next conversion to cover it. A paste carries it unchanged.
+    if config.injection == InjectionMode::LayoutSwitch && !pending.tail.is_empty() {
+        *deferred = Some(pending);
+        return;
+    }
+    // The previous paste may still be on its way into the field. Its
+    // backspaces would land in front of the inserted text.
+    if !input.paste_settled(PASTE_SETTLE) {
+        *deferred = Some(pending);
+        return;
+    }
+    if !input_is_quiet(input) {
+        // New keys are waiting; keep the run and mirror them first.
+        *deferred = Some(pending);
+        return;
+    }
+    if debug_enabled() {
+        eprintln!(
+            "retype: deferred replacement {} -> {} chars",
+            pending.raw.chars().count(),
+            pending.converted.chars().count()
+        );
+    }
+    let _ = apply_switch_wayland(
+        input,
+        secure,
+        config,
+        capture_pause,
+        field_text,
+        PendingSwitch {
+            target_language: pending.target_language,
+            typed: pending.raw,
+            converted: pending.converted,
+            cursor_from_end: pending.cursor_from_end,
+        },
+    );
+    *deferred = resume;
+}
+
+/// Characters to read before the caret to verify `typed`: the token itself
+/// plus slack for its terminator and a snapshot taken slightly late.
+pub(crate) fn verify_window(typed: &str) -> usize {
+    typed.chars().count() + 8
+}
+
+/// Whether the text before the caret is exactly what Retype is about to
+/// delete. The caller only asks when AT-SPI returned a snapshot; without one
+/// the replacement stays blind, as before.
+pub(crate) fn field_allows(typed: &str, before_caret: &str) -> bool {
+    field_text::effective_typed(typed, before_caret) == Some(typed)
+}
+
+/// Mirror one key and the resulting action into the diary. Returns whether a
+/// record was written.
+pub(crate) fn feed_diary(
+    key: &Key,
+    action: &AgentAction,
+    capture: &mut text_history::DiaryCapture,
+    diary: &mut retype_core::diary::Diary,
+) -> bool {
+    match key {
+        Key::Char(c) => capture.push(*c),
+        Key::Space => capture.push(' '),
+        Key::Tab => capture.push('\t'),
+        Key::Backspace => capture.backspace(),
+        Key::Enter => {
+            let recorded = capture.commit(diary, text_history::now_secs());
+            return recorded;
+        }
+        Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
+            capture.reset()
+        }
+        _ => {}
+    }
+    if let AgentAction::Switch {
+        typed, converted, ..
+    } = action
+    {
+        capture.replace_last(typed, converted);
+    }
+    false
+}
+
+/// One replacement to inject.
+pub(crate) struct PendingSwitch {
+    target_language: String,
+    typed: String,
+    converted: String,
+    cursor_from_end: Option<usize>,
+}
+
+pub(crate) fn apply_switch_wayland(
+    input: &mut WaylandInput,
+    secure: &secure_input::SharedSecureInput,
+    config: &Config,
+    capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
+    switch: PendingSwitch,
+) -> bool {
+    let PendingSwitch {
+        target_language,
+        typed,
+        converted,
+        cursor_from_end,
+    } = switch;
+    if let Some(field) = field_text {
+        if let Some(snapshot) =
+            field.around_caret(verify_window(&typed), Duration::from_millis(200))
+        {
+            if snapshot.read_only {
+                eprintln!("retype: the field is read-only; skipping replacement");
+                return false;
+            }
+            if !field_allows(&typed, &snapshot.before_caret) {
+                eprintln!("retype: field does not end with the typed text; skipping replacement");
+                return false;
+            }
+        }
+    }
+    let Some(target_layout) = group_for_language(input, &target_language) else {
+        return false;
+    };
+
+    // The replacement deletes text at the caret, so check what is really
+    // there when the field exposes it. A stale snapshot can only cause a
+    // skipped replacement, never a wrong deletion.
+    if let Some(field) = field_text {
+        if let Some(snapshot) =
+            field.around_caret(verify_window(&typed), Duration::from_millis(200))
+        {
+            if !field_allows(&typed, &snapshot.before_caret) {
+                eprintln!("retype: the field does not end with the typed text; skipping");
+                return false;
+            }
+        }
+    }
+    // Terminals do not paste with Ctrl+V.
+    let paste_shortcut = if secure.is_terminal() {
+        PasteShortcut::CtrlShiftV
+    } else {
+        config.paste_shortcut
+    };
+    input.set_paste_shortcut(paste_shortcut);
+    input.set_layout_switch(config.layout_switch);
+    input.set_injection_mode(config.injection);
+    if debug_enabled() {
+        eprintln!(
+            "retype: switch decision: {} -> {} chars, layout {target_layout:?} \
+             (injection: {}, paste: {})",
+            typed.chars().count(),
+            converted.chars().count(),
+            config.injection.as_str(),
+            paste_shortcut.as_str()
+        );
+    }
+    if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+        eprintln!("retype: typed={typed:?} converted={converted:?}");
+    }
+    let request = ReplacementRequest {
+        target_layout,
+        typed,
+        converted,
+        cursor_from_end,
+    };
+    capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
+    let layout_before = input.active_layout().map(|layout| layout.id).ok();
+    // Direct typing is synchronous, so the input can be held for the whole
+    // transaction and replayed afterwards. A paste is not held: its target
+    // reads the clipboard asynchronously.
+    let hold = match config.injection {
+        InjectionMode::LayoutSwitch => input.hold_input(),
+        InjectionMode::Paste => None,
+    };
+    let started = Instant::now();
+    let outcome = {
+        let mut target = SecuredTarget {
+            inner: &mut *input,
+            secure,
+        };
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        executor.execute(&request)
+    };
+    let elapsed = started.elapsed();
+    if let Some(before) = hold {
+        input.release_input(before);
+    }
+    if debug_enabled() {
+        eprintln!("retype: outcome: {outcome:?} in {} us", elapsed.as_micros());
+    }
+    if outcome == ReplacementOutcome::Replaced && config.injection == InjectionMode::Paste {
+        // Paste mode does not switch the layout in the executor, but the next
+        // word should be typed in the layout the text was converted to.
+        if let Some(layout) = group_for_language(input, &target_language) {
+            if let Err(error) = input.switch_layout(&layout) {
+                if debug_enabled() {
+                    eprintln!("retype: could not switch layout after paste: {error}");
+                }
+            }
+        }
+    }
+    let layout_after = input.active_layout().map(|layout| layout.id).ok();
+    let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);
+    if outcome == ReplacementOutcome::Replaced {
+        play_feedback(&target_language, layout_changed);
+    } else if !debug_enabled() {
+        eprintln!("retype: replacement not applied: {outcome:?}");
+    }
+    outcome == ReplacementOutcome::Replaced
+}
+
+pub(crate) fn apply_switch(
+    platform: &mut X11Platform,
+    guard: &mut SyntheticGuard,
+    secure: &secure_input::SharedSecureInput,
+    capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
+    switch: PendingSwitch,
+) {
+    let PendingSwitch {
+        target_language,
+        typed,
+        converted,
+        cursor_from_end,
+    } = switch;
+    if let Some(field) = field_text {
+        if let Some(snapshot) =
+            field.around_caret(verify_window(&typed), Duration::from_millis(200))
+        {
+            if snapshot.read_only {
+                eprintln!("retype: the field is read-only; skipping replacement");
+                return;
+            }
+            if !field_allows(&typed, &snapshot.before_caret) {
+                eprintln!("retype: field does not end with the typed text; skipping replacement");
+                return;
+            }
+        }
+    }
+    if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+        eprintln!("retype: typed={typed:?} converted={converted:?}");
+    }
+    let Some(target_layout) = group_for_language(platform, &target_language) else {
+        eprintln!("retype: no X11 layout for language `{target_language}`");
+        return;
+    };
+    let request = ReplacementRequest {
+        target_layout,
+        typed,
+        converted,
+        cursor_from_end,
+    };
+    capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
+    let layout_before = platform.active_layout().map(|layout| layout.id).ok();
+    let started = Instant::now();
+    let outcome = {
+        let mut target = SecuredTarget {
+            inner: &mut *platform,
+            secure,
+        };
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        executor.execute(&request)
+    };
+    let elapsed = started.elapsed();
+    if debug_enabled() {
+        eprintln!("retype: outcome: {outcome:?} in {} us", elapsed.as_micros());
+    }
+    let layout_after = platform.active_layout().map(|layout| layout.id).ok();
+    let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);
+    if outcome == ReplacementOutcome::Replaced {
+        play_feedback(&target_language, layout_changed);
+    } else if !debug_enabled() {
+        eprintln!("retype: replacement not applied: {outcome:?}");
+    }
+    let injected = platform.take_injected();
+    guard.arm(
+        injected
+            .into_iter()
+            .map(|key| KeySignature::new(key.keycode as u32, key.pressed)),
+        Instant::now(),
+    );
+}
+
+/// One object that satisfies `ReplacementTarget`: a backend plus the
+/// secure-input state from the AT-SPI monitor.
+pub(crate) struct SecuredTarget<'a, T: ?Sized> {
+    inner: &'a mut T,
+    secure: &'a secure_input::SharedSecureInput,
+}
+
+impl<T: LayoutController + ?Sized> LayoutController for SecuredTarget<'_, T> {
+    fn layouts(&self) -> PlatformResult<Vec<LayoutInfo>> {
+        self.inner.layouts()
+    }
+
+    fn active_layout(&self) -> PlatformResult<LayoutInfo> {
+        self.inner.active_layout()
+    }
+
+    fn set_layout(&mut self, id: &str) -> PlatformResult<()> {
+        self.inner.set_layout(id)
+    }
+}
+
+impl<T: TextInjector + ?Sized> TextInjector for SecuredTarget<'_, T> {
+    fn prepare_text(&mut self, text: &str) -> PlatformResult<()> {
+        self.inner.prepare_text(text)
+    }
+
+    fn type_text(&mut self, text: &str) -> PlatformResult<()> {
+        self.inner.type_text(text)
+    }
+
+    fn send_backspaces(&mut self, count: usize) -> PlatformResult<()> {
+        self.inner.send_backspaces(count)
+    }
+
+    fn move_caret_left(&mut self, count: usize) -> PlatformResult<()> {
+        self.inner.move_caret_left(count)
+    }
+}
+
+impl<T: ?Sized> SecureInputProvider for SecuredTarget<'_, T> {
+    fn is_secure(&self) -> PlatformResult<bool> {
+        self.secure.is_secure()
+    }
+}

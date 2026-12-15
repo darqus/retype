@@ -1,0 +1,667 @@
+//! The `retype` subcommands.
+//!
+//! Each one is a thin wrapper over the shared crates; the daemon itself
+//! lives in the parent module.
+
+use std::process::ExitCode;
+
+use retype_config::suggestions::Suggestions;
+use retype_config::{Config, SnippetEntry};
+use retype_linux::session::{DisplayServer, SessionInfo};
+use retype_linux::X11Platform;
+use retype_platform::{Clipboard as _, LayoutController};
+
+use super::{dictionaries, input_access, BUILD, VERSION};
+
+pub(crate) fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
+    let Some(from) = args.first() else {
+        eprintln!("retype: expected a layout (en or ru) and text");
+        return ExitCode::FAILURE;
+    };
+    let text = args[1..].join(" ");
+    if text.is_empty() {
+        eprintln!("retype: expected text");
+        return ExitCode::FAILURE;
+    }
+    let result = if convert {
+        retype_agent::text::convert(from, &text)
+    } else {
+        retype_agent::text::detect_with(&dictionaries::detector(), from, &text)
+    };
+    match result {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn run_tool_command(kind: &str, args: &[String]) -> ExitCode {
+    match retype_agent::text::run_tool(kind, args) {
+        Ok(output) => {
+            println!("{output}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn run_clipboard_command(args: &[String]) -> ExitCode {
+    use retype_agent::clipboard::{transform, ClipboardTool};
+
+    let tool = match args.first().map(String::as_str) {
+        Some("convert") => ClipboardTool::Convert,
+        Some("translit") => ClipboardTool::Transliterate,
+        Some("case") => ClipboardTool::Case,
+        _ => {
+            eprintln!("retype: clipboard needs convert, translit, or case");
+            return ExitCode::FAILURE;
+        }
+    };
+    let mut platform = match X11Platform::connect() {
+        Ok(platform) => platform,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let text = match platform.get_text() {
+        Ok(Some(text)) => text,
+        Ok(None) => {
+            eprintln!("retype: clipboard has no text");
+            return ExitCode::FAILURE;
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let from = platform
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    match transform(tool, &text, from.as_deref()) {
+        Ok(converted) => match platform.set_text(&converted) {
+            Ok(()) => {
+                println!("{converted}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("retype: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            print!("{}", config.to_text());
+            ExitCode::SUCCESS
+        }
+        Some("get") => {
+            let Some(key) = args.get(1) else {
+                eprintln!("retype: `config get` needs a key");
+                return ExitCode::FAILURE;
+            };
+            match config.get(key) {
+                Some(value) => {
+                    println!("{value}");
+                    ExitCode::SUCCESS
+                }
+                None => {
+                    eprintln!("retype: `{key}` is not a scalar setting; use `config list`");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("set") => {
+            let (Some(key), Some(value)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `config set` needs a key and a value");
+                return ExitCode::FAILURE;
+            };
+            if let Err(error) = config.set(key, value) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            match config.save(path) {
+                Ok(saved) => {
+                    println!("saved: {}", saved.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("export") => {
+            let text = config.to_text();
+            match args.get(1) {
+                Some(path) => match std::fs::write(path, text) {
+                    Ok(()) => {
+                        println!("exported: {path}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(error) => {
+                        eprintln!("retype: {path}: {error}");
+                        ExitCode::FAILURE
+                    }
+                },
+                None => {
+                    print!("{text}");
+                    ExitCode::SUCCESS
+                }
+            }
+        }
+        Some("import") => {
+            let Some(file) = args.get(1) else {
+                eprintln!("retype: `config import` needs a file");
+                return ExitCode::FAILURE;
+            };
+            let text = match std::fs::read_to_string(file) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {file}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let imported = match Config::parse(&text) {
+                Ok(imported) => imported,
+                Err(error) => {
+                    eprintln!("retype: {file}: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if !confirm(args, "Importing replaces the current settings.") {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
+            }
+            match imported.save(path) {
+                Ok(saved) => {
+                    println!("imported into: {}", saved.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("reset") => {
+            if !confirm(args, "Reset every setting to its default?") {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
+            }
+            match Config::default().save(path) {
+                Ok(saved) => {
+                    println!("reset: {}", saved.display());
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown config command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn run_rules_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            if config.rules.is_empty() {
+                println!("no rules");
+            }
+            for rule in &config.rules {
+                let mode = match rule.mode {
+                    retype_core::MatchMode::Exact => "exact",
+                    retype_core::MatchMode::Prefix => "prefix",
+                    retype_core::MatchMode::Contains => "contains",
+                };
+                let action = match rule.action {
+                    retype_core::RuleAction::Convert => "convert",
+                    retype_core::RuleAction::DoNotConvert => "deny",
+                };
+                let case = if rule.case_sensitive {
+                    "sensitive"
+                } else {
+                    "insensitive"
+                };
+                println!(
+                    "{} {} => {}, {}, {}, priority={}",
+                    if rule.enabled { "on " } else { "off" },
+                    rule.pattern,
+                    action,
+                    mode,
+                    case,
+                    rule.priority
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Some("add") => {
+            let text = args[1..].join(" ");
+            if text.is_empty() || !text.contains("=>") {
+                eprintln!(
+                    "retype: expected `retype rules add <pattern> => deny|convert, exact|prefix|contains, ...`"
+                );
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = config.set("rule", &text) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            save_config(&config, path)
+        }
+        Some("remove") | Some("enable") | Some("disable") => {
+            let command = args[0].as_str();
+            let Some(pattern) = args.get(1) else {
+                eprintln!("retype: `rules {command}` needs a pattern");
+                return ExitCode::FAILURE;
+            };
+            let Some(index) = config
+                .rules
+                .iter()
+                .position(|rule| rule.pattern.eq_ignore_ascii_case(pattern))
+            else {
+                eprintln!("retype: no rule `{pattern}`");
+                return ExitCode::FAILURE;
+            };
+            match command {
+                "remove" => {
+                    config.rules.remove(index);
+                }
+                "enable" => config.rules[index].enabled = true,
+                "disable" => config.rules[index].enabled = false,
+                _ => unreachable!(),
+            }
+            save_config(&config, path)
+        }
+        Some(other) => {
+            eprintln!("retype: unknown rules command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn run_snippets_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let find = |config: &Config, trigger: &str| {
+        config
+            .snippets
+            .iter()
+            .position(|snippet| snippet.trigger.eq_ignore_ascii_case(trigger))
+    };
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            if config.snippets.is_empty() {
+                println!("no snippets");
+            }
+            for snippet in &config.snippets {
+                println!(
+                    "{} {} => {}",
+                    if snippet.enabled { "on " } else { "off" },
+                    snippet.trigger,
+                    snippet.replacement
+                );
+            }
+            ExitCode::SUCCESS
+        }
+        Some("add") => {
+            let text = args[1..].join(" ");
+            let Some((trigger, replacement)) = text.split_once("=>") else {
+                eprintln!("retype: expected `retype snippets add <trigger> => <replacement>`");
+                return ExitCode::FAILURE;
+            };
+            let (trigger, replacement) = (trigger.trim(), replacement.trim());
+            if trigger.is_empty() || replacement.is_empty() {
+                eprintln!("retype: the snippet trigger and replacement cannot be empty");
+                return ExitCode::FAILURE;
+            }
+            if find(&config, trigger).is_some() {
+                eprintln!("retype: snippet `{trigger}` already exists");
+                return ExitCode::FAILURE;
+            }
+            config.snippets.push(SnippetEntry {
+                trigger: trigger.to_string(),
+                replacement: replacement.to_string(),
+                enabled: true,
+            });
+            save_config(&config, path)
+        }
+        Some("remove") | Some("enable") | Some("disable") => {
+            let command = args[0].as_str();
+            let Some(trigger) = args.get(1) else {
+                eprintln!("retype: `snippets {command}` needs a trigger");
+                return ExitCode::FAILURE;
+            };
+            let Some(index) = find(&config, trigger) else {
+                eprintln!("retype: no snippet `{trigger}`");
+                return ExitCode::FAILURE;
+            };
+            match command {
+                "remove" => {
+                    config.snippets.remove(index);
+                }
+                // enable and disable
+                _ => config.snippets[index].enabled = command == "enable",
+            }
+            save_config(&config, path)
+        }
+        Some(other) => {
+            eprintln!("retype: unknown snippets command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn save_config(config: &Config, path: Option<&std::path::Path>) -> ExitCode {
+    match config.save(path) {
+        Ok(saved) => {
+            println!("saved: {}", saved.display());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn run_suggestions_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let mut list = Suggestions::load();
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            if list.is_empty() {
+                println!("no suggestions");
+            }
+            for item in list.items() {
+                println!("{item}");
+            }
+            ExitCode::SUCCESS
+        }
+        Some("accept") => {
+            let Some(word) = args.get(1) else {
+                eprintln!("retype: `suggestions accept` needs a word");
+                return ExitCode::FAILURE;
+            };
+            if !list.remove(word) {
+                eprintln!("retype: `{word}` is not a pending suggestion");
+                return ExitCode::FAILURE;
+            }
+            let mut config = match Config::load(path) {
+                Ok(config) => config,
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            if let Err(error) = config.set("no-switch", word) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = config.save(path) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = list.save() {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!("accepted: {word}");
+            ExitCode::SUCCESS
+        }
+        Some("dismiss") => {
+            let Some(word) = args.get(1) else {
+                eprintln!("retype: `suggestions dismiss` needs a word");
+                return ExitCode::FAILURE;
+            };
+            if !list.remove(word) {
+                eprintln!("retype: `{word}` is not a pending suggestion");
+                return ExitCode::FAILURE;
+            }
+            if let Err(error) = list.save() {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            println!("dismissed: {word}");
+            ExitCode::SUCCESS
+        }
+        Some(other) => {
+            eprintln!("retype: unknown suggestions command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+pub(crate) fn run_input_access_command(args: &[String]) -> ExitCode {
+    match args.first().map(String::as_str) {
+        Some("status") | None => {
+            print!("{}", input_access::InputAccessStatus::detect().summary());
+            ExitCode::SUCCESS
+        }
+        Some("rules") => {
+            print!("{}", input_access::RULE);
+            ExitCode::SUCCESS
+        }
+        Some("request") => {
+            let prompt = format!(
+                "This will install {} and grant your user access to keyboard \
+                 input and /dev/uinput.\nThis is equivalent to keylogger-level access. \
+                 Use `retype input-access revoke` to remove it.",
+                input_access::RULE_PATH
+            );
+            if !confirm(args, &prompt) {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
+            }
+            match input_access::request() {
+                Ok(()) => {
+                    println!("installed: {}", input_access::RULE_PATH);
+                    println!(
+                        "Access applies to the active session; re-login if it is still denied."
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("revoke") => {
+            if !confirm(
+                args,
+                "This will remove the Retype udev rule and revoke input access.",
+            ) {
+                println!("cancelled");
+                return ExitCode::SUCCESS;
+            }
+            match input_access::revoke() {
+                Ok(()) => {
+                    println!("removed: {}", input_access::RULE_PATH);
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown input-access command `{other}`");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Ask for input access right away when an explicit feature needs it.
+pub(crate) fn ensure_input_access() -> bool {
+    if input_access::InputAccessStatus::detect().is_ready() {
+        return true;
+    }
+    let prompt = format!(
+        "Retype needs access to keyboard input and /dev/uinput for this feature.\n\
+         This will install {} (keylogger-level access; revoke with \
+         `retype input-access revoke`).",
+        input_access::RULE_PATH
+    );
+    if !confirm(&[], &prompt) {
+        return false;
+    }
+    match input_access::request() {
+        Ok(()) => {
+            println!("installed: {}", input_access::RULE_PATH);
+            println!("Access applies to the active session; re-login if it is still denied.");
+            input_access::InputAccessStatus::detect().is_ready()
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            false
+        }
+    }
+}
+
+pub(crate) fn confirm(args: &[String], prompt: &str) -> bool {
+    if args.iter().any(|arg| arg == "--yes" || arg == "yes") {
+        return true;
+    }
+    println!("{prompt}\nContinue? [y/N]");
+    let mut answer = String::new();
+    if std::io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+pub(crate) fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
+    let session = SessionInfo::detect();
+    println!("retype {VERSION} (build {BUILD})");
+    println!("session: {}", session.summary());
+    println!("display server: {:?}", session.display_server);
+    println!("x11 display: {:?}", session.x11_display);
+    println!(
+        "global input: {}",
+        if session.supports_global_input() {
+            "available"
+        } else {
+            "limited"
+        }
+    );
+    print!("{}", input_access::InputAccessStatus::detect().summary());
+    println!(
+        "global shortcuts portal: {}",
+        if retype_wayland::portal::available() {
+            "available"
+        } else {
+            "unavailable"
+        }
+    );
+
+    println!(
+        "autostart: {}",
+        if retype_startup::is_enabled() {
+            "enabled"
+        } else {
+            "disabled"
+        }
+    );
+
+    let config = Config::load(config_path);
+    match &config {
+        Ok(config) => {
+            println!("config: loaded (auto-switch: {})", config.auto_switch);
+            println!("exclusions: {}", config.exclusions.len());
+        }
+        Err(error) => println!("config: error: {error}"),
+    }
+
+    if session.has_x11() {
+        match X11Platform::connect() {
+            Ok(platform) => {
+                println!("x11 backend: connected");
+                match platform.layouts() {
+                    Ok(layouts) => {
+                        for (index, layout) in layouts.iter().enumerate() {
+                            println!(
+                                "layout {index}: {} [{}]",
+                                layout.name,
+                                layout.language.as_deref().unwrap_or("?")
+                            );
+                        }
+                    }
+                    Err(error) => println!("layouts: error: {error}"),
+                }
+                // On Wayland the XWayland group lags behind the compositor,
+                // so report the compositor's own choice when it is known.
+                let compositor_group = if session.display_server == DisplayServer::Wayland {
+                    retype_wayland::layout_group::current_group()
+                } else {
+                    None
+                };
+                match compositor_group {
+                    Some(group) => {
+                        match platform.layouts().ok().and_then(|l| l.get(group).cloned()) {
+                            Some(layout) => {
+                                println!(
+                                    "active layout: {} ({}) [compositor]",
+                                    layout.name, layout.id
+                                )
+                            }
+                            None => println!("active layout: unknown group {group}"),
+                        }
+                    }
+                    None => match platform.active_layout() {
+                        Ok(layout) => println!("active layout: {} ({})", layout.name, layout.id),
+                        Err(error) => println!("active layout: error: {error}"),
+                    },
+                }
+                match platform.active_layout() {
+                    Ok(layout) => println!("x11 group layout: {} ({})", layout.name, layout.id),
+                    Err(error) => println!("x11 group layout: error: {error}"),
+                }
+            }
+            Err(error) => println!("x11 backend: unavailable: {error}"),
+        }
+    } else {
+        println!("x11 backend: no display");
+    }
+    ExitCode::SUCCESS
+}

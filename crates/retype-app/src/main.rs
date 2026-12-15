@@ -511,6 +511,7 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let original = config.clone();
     let mut dialogs = Zenity;
     loop {
         let sections: Vec<(String, bool)> = SETTINGS_SECTIONS
@@ -518,40 +519,65 @@ fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             .map(|section| ((*section).to_string(), *section == "General"))
             .collect();
         let Some(section) = dialogs.radio(
-            "Retype settings\nChanges are saved per section; restart Retype to apply backend settings.",
+            "Retype settings\nChanges are applied when you close the window.",
             &sections,
         ) else {
+            // Closing the dialog cancels everything.
             return ExitCode::SUCCESS;
         };
-        let changed = match section.as_str() {
-            "General" => edit_general(&mut dialogs, &mut config),
-            "Layouts and input" => edit_layouts(&mut dialogs, &mut config),
-            "Rules" => edit_rules(&mut dialogs, &mut config),
-            "Exclusions" => edit_exclusions(&mut dialogs, &mut config),
-            "Hotkeys" => edit_hotkeys(&mut dialogs, &mut config),
-            "Snippets" => edit_snippets(&mut dialogs, &mut config),
+        match section.as_str() {
+            "General" => {
+                edit_general(&mut dialogs, &mut config);
+            }
+            "Layouts and input" => {
+                edit_layouts(&mut dialogs, &mut config);
+            }
+            "Rules" => {
+                edit_rules(&mut dialogs, &mut config);
+            }
+            "Exclusions" => {
+                edit_exclusions(&mut dialogs, &mut config);
+            }
+            "Hotkeys" => {
+                edit_hotkeys(&mut dialogs, &mut config);
+            }
+            "Snippets" => {
+                edit_snippets(&mut dialogs, &mut config);
+            }
             "Suggestions" => {
                 let mut list = Suggestions::load();
-                edit_suggestions(&mut dialogs, &mut config, &mut list)
+                edit_suggestions(&mut dialogs, &mut config, &mut list);
             }
-            "Clipboard and diary" => edit_history(&mut dialogs, &mut config),
-            "Sounds and indicator" => edit_feedback(&mut dialogs, &mut config),
-            "Updates" => edit_updates(&mut dialogs, &mut config),
-            "Troubleshooting" => edit_troubleshooting(&mut dialogs, &mut config, path),
-            _ => return ExitCode::SUCCESS,
-        };
-        if changed {
-            match config.save(path) {
-                Ok(saved) => {
-                    println!("saved: {}", saved.display());
-                    if dialogs.confirm("Saved. Restart Retype to apply it now?") {
-                        retype_startup::instance::send_command("restart");
-                    }
-                }
-                Err(error) => eprintln!("retype: {error}"),
+            "Clipboard and diary" => {
+                edit_history(&mut dialogs, &mut config);
             }
+            "Sounds and indicator" => {
+                edit_feedback(&mut dialogs, &mut config);
+            }
+            "Updates" => {
+                edit_updates(&mut dialogs, &mut config);
+            }
+            "Troubleshooting" => {
+                edit_troubleshooting(&mut dialogs, &mut config, path);
+            }
+            _ => break,
         }
     }
+    if config == original {
+        return ExitCode::SUCCESS;
+    }
+    if dialogs.confirm("Save the changes?") {
+        match config.save(path) {
+            Ok(saved) => {
+                println!("saved: {}", saved.display());
+                if dialogs.confirm("Restart Retype to apply them now?") {
+                    retype_startup::instance::send_command("restart");
+                }
+            }
+            Err(error) => eprintln!("retype: {error}"),
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 fn zenity_args(args: &[String]) -> Option<String> {

@@ -89,7 +89,7 @@ sandbox can still access host devices according to normal OS permissions.
 
 This project does not protect against account compromise, cloud synchronization
 by a third party, or malicious operating-system updates. Signed update
-manifests can be checked (`retype update verify`) against an Ed25519 key
-configured by the user, and a package hash is verified too, but signed
-installers and an automatic updater are separate release requirements and are
-not implemented.
+manifests can be checked (`retype update verify`) against the embedded Ed25519
+project key (or one the user configures), and a package hash is verified too,
+but signed installers and an automatic updater are separate release
+requirements and are not implemented.

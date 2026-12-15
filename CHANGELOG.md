@@ -1,0 +1,66 @@
+# Changelog
+
+All notable changes to this project are documented here. The format is based
+on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
+uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Current in-development version: 0.1.0.
+
+### Added
+
+- RU/EN layout detection and conversion: dictionary and n-gram scoring,
+  password/URL/identifier heuristics, user rules with precedence, exceptions,
+  and the `no-switch` list.
+- Automatic switching per token, early switching where the layout can change
+  immediately, undo, per-application layout memory, and exclusion lists by
+  executable, title, or folder.
+- Linux desktop daemon on X11 with a safe replacement transaction (verify,
+  switch, delete by grapheme, type, roll back) and an injected-event guard.
+- Privileged Wayland backend (evdev capture, uinput injection) with input
+  ownership, held-key replay during replacements, hotplug handling, and
+  bounded keyboard-reader restarts.
+- GlobalShortcuts portal fallback when input access is not granted.
+- Global hotkeys on X11 grabs, evdev chords, and the portal, with `pause` and
+  `f1`–`f24` chords; Pause converts the last word and Shift+Pause the
+  selection.
+- StatusNotifier tray with layout submenu, toggles, and tools, and a floating
+  X11 layout indicator with flags, HiDPI scaling, drag, pinning, and an
+  AT-SPI accessible object.
+- Settings window with a section per feature area, search over the setting
+  keys, and validation.
+- Clipboard history and typing diary, opt-in and bounded, with optional
+  encryption at rest, retention limits, CLI viewers, and tray entries.
+- Text tools: transliteration, case inversion, number to words, snippets with
+  a cursor marker, and typo correction; selection tools on Linux, macOS, and
+  Windows.
+- Autocorrect learning suggestions from repeated undo, and the suggestion
+  commands to accept or dismiss them.
+- Autostart on Linux, macOS, and Windows; single-instance guard; IPC commands
+  for layout switching, reload, restart, settings, and quit.
+- Signed update manifests: check, verify, key generation, and signing.
+- Packaging: Debian package, macOS app bundle, Windows installer, systemd user
+  unit, and the optional GNOME Shell layout bridge; man page.
+
+### Changed
+
+- Converted words are injected by switching the layout and retyping by
+  default; clipboard paste stays available.
+- The settings save reloads the running daemon and only asks for a restart for
+  the settings that still need one.
+
+### Fixed
+
+- Multi-word conversions, stuck modifier keys, Caps Lock delivery, `,` to `?`
+  conversion, ambiguous autocorrect candidates, read-only fields, and clean
+  shutdown on signals.
+- Private permissions on configuration, history, diary, socket, and the sound
+  cache; keyboard hotplug and reader recovery.
+
+### Security
+
+- Secure input is detected through AT-SPI, the session lock hint, UI
+  Automation, `ES_PASSWORD`, and the macOS secure-input state; unknown state
+  fails closed.
+- No telemetry and no network access unless update checking is enabled.

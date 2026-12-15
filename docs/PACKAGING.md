@@ -12,6 +12,8 @@ install -Dm755 target/release/retype ~/.local/bin/retype
 install -Dm644 packaging/linux/retype.desktop ~/.local/share/applications/retype.desktop
 install -Dm644 packaging/linux/retype.svg \
   ~/.local/share/icons/hicolor/scalable/apps/retype.svg
+install -Dm644 packaging/linux/retype.1 \
+  ~/.local/share/man/man1/retype.1
 ```
 
 The desktop entry launches the agent. Autostart is managed separately by

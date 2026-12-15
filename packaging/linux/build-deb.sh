@@ -26,6 +26,9 @@ install -Dm644 "$ROOT/packaging/linux/retype.desktop" \
     "$STAGE/usr/share/applications/retype.desktop"
 install -Dm644 "$ROOT/packaging/linux/retype.svg" \
     "$STAGE/usr/share/icons/hicolor/scalable/apps/retype.svg"
+install -d "$STAGE/usr/share/man/man1"
+gzip -9nc "$ROOT/packaging/linux/retype.1" >"$STAGE/usr/share/man/man1/retype.1.gz"
+chmod 644 "$STAGE/usr/share/man/man1/retype.1.gz"
 # The package installs the binary in /usr/bin, not the user's home.
 sed 's|^ExecStart=.*|ExecStart=/usr/bin/retype|' \
     "$ROOT/packaging/linux/retype.service" \

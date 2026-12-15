@@ -141,7 +141,9 @@ mod tests {
         let mut lines: Vec<String> = sealed.lines().map(str::to_string).collect();
         let last = lines.len() - 1;
         let mut data = lines[last].clone();
-        data.replace_range(0..2, "00");
+        // Flip the first byte to something it is not already.
+        let replacement = if data.starts_with("00") { "11" } else { "00" };
+        data.replace_range(0..2, replacement);
         lines[last] = data;
         assert!(decrypt("secret", DIARY_MAGIC, &lines.join("\n")).is_err());
     }

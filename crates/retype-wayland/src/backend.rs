@@ -43,6 +43,19 @@ const KEY_RIGHT: u16 = 106;
 const KEY_UP: u16 = 103;
 const KEY_DOWN: u16 = 108;
 const KEY_PAUSE: u16 = 119;
+
+/// Function key number for an evdev keycode (F1 is 1).
+fn function_key(keycode: u16) -> Option<u8> {
+    match keycode {
+        // F1..F10
+        59..=68 => Some((keycode - 58) as u8),
+        // F11..F12
+        87..=88 => Some((keycode - 76) as u8),
+        // F13..F24
+        183..=194 => Some((keycode - 170) as u8),
+        _ => None,
+    }
+}
 const KEY_LEFTMETA: u16 = 125;
 const KEY_RIGHTMETA: u16 = 126;
 const KEY_LEFTALT: u16 = 56;
@@ -263,27 +276,7 @@ impl WaylandInput {
                 continue;
             }
 
-            let key = match raw.keycode {
-                KEY_BACKSPACE => Key::Backspace,
-                KEY_TAB => Key::Tab,
-                KEY_ENTER => Key::Enter,
-                KEY_SPACE => Key::Space,
-                KEY_ESC => Key::Escape,
-                KEY_LEFT => Key::ArrowLeft,
-                KEY_RIGHT => Key::ArrowRight,
-                KEY_UP => Key::ArrowUp,
-                KEY_DOWN => Key::ArrowDown,
-                KEY_PAUSE => Key::Pause,
-                _ => match self.keymap.char_for(
-                    raw.keycode,
-                    self.modifiers.shift,
-                    self.modifiers.caps_lock,
-                    self.group,
-                ) {
-                    Some(c) => Key::Char(c),
-                    None => Key::Other,
-                },
-            };
+            let key = self.translate_key(raw.keycode);
             return Ok(self.event(key, true));
         }
     }
@@ -341,28 +334,36 @@ impl WaylandInput {
                 continue;
             }
 
-            let key = match raw.keycode {
-                KEY_BACKSPACE => Key::Backspace,
-                KEY_TAB => Key::Tab,
-                KEY_ENTER => Key::Enter,
-                KEY_SPACE => Key::Space,
-                KEY_ESC => Key::Escape,
-                KEY_LEFT => Key::ArrowLeft,
-                KEY_RIGHT => Key::ArrowRight,
-                KEY_UP => Key::ArrowUp,
-                KEY_DOWN => Key::ArrowDown,
-                KEY_PAUSE => Key::Pause,
-                _ => match self.keymap.char_for(
-                    raw.keycode,
-                    self.modifiers.shift,
-                    self.modifiers.caps_lock,
-                    self.group,
-                ) {
-                    Some(c) => Key::Char(c),
-                    None => Key::Other,
-                },
-            };
+            let key = self.translate_key(raw.keycode);
             return Ok(Some(self.event(key, true)));
+        }
+    }
+
+    /// Translate an evdev keycode into the agent's key.
+    fn translate_key(&self, keycode: u16) -> Key {
+        if let Some(number) = function_key(keycode) {
+            return Key::Function(number);
+        }
+        match keycode {
+            KEY_BACKSPACE => Key::Backspace,
+            KEY_TAB => Key::Tab,
+            KEY_ENTER => Key::Enter,
+            KEY_SPACE => Key::Space,
+            KEY_ESC => Key::Escape,
+            KEY_LEFT => Key::ArrowLeft,
+            KEY_RIGHT => Key::ArrowRight,
+            KEY_UP => Key::ArrowUp,
+            KEY_DOWN => Key::ArrowDown,
+            KEY_PAUSE => Key::Pause,
+            _ => match self.keymap.char_for(
+                keycode,
+                self.modifiers.shift,
+                self.modifiers.caps_lock,
+                self.group,
+            ) {
+                Some(c) => Key::Char(c),
+                None => Key::Other,
+            },
         }
     }
 
@@ -1324,6 +1325,19 @@ fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn function_keys_map_from_evdev_codes() {
+        assert_eq!(function_key(59), Some(1));
+        assert_eq!(function_key(68), Some(10));
+        assert_eq!(function_key(87), Some(11));
+        assert_eq!(function_key(88), Some(12));
+        assert_eq!(function_key(183), Some(13));
+        assert_eq!(function_key(194), Some(24));
+        assert_eq!(function_key(60), Some(2));
+        assert_eq!(function_key(KEY_PAUSE), None);
+        assert_eq!(function_key(30), None);
+    }
 
     #[test]
     fn held_key_queue_rejects_overflow_and_preserves_order() {

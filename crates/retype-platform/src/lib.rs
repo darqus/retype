@@ -70,6 +70,8 @@ pub enum Key {
     Escape,
     Space,
     Pause,
+    /// A function key, `Function(1)` is F1.
+    Function(u8),
     ArrowLeft,
     ArrowRight,
     ArrowUp,
@@ -170,13 +172,69 @@ impl std::str::FromStr for InjectionMode {
     }
 }
 
-/// A global hotkey: one printable key plus modifiers.
+/// The key of a hotkey chord.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HotkeyKey {
+    /// A printable ASCII character.
+    Char(char),
+    /// A function key, `Function(1)` is F1.
+    Function(u8),
+    /// The Pause/Break key.
+    Pause,
+}
+
+impl HotkeyKey {
+    /// Parse `f9`, `pause`/`break`, or a single character.
+    pub fn parse(value: &str) -> std::result::Result<Self, String> {
+        let lower = value.to_lowercase();
+        if lower == "pause" || lower == "break" {
+            return Ok(Self::Pause);
+        }
+        if let Some(digits) = lower.strip_prefix('f') {
+            if let Ok(number) = digits.parse::<u8>() {
+                if (1..=24).contains(&number) {
+                    return Ok(Self::Function(number));
+                }
+            }
+        }
+        let mut chars = value.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) if c.is_ascii() => Ok(Self::Char(c)),
+            (Some(_), None) => Err("hotkey key must be ASCII".into()),
+            _ => Err(format!(
+                "hotkey key `{value}` must be one character, f1..f24, or pause"
+            )),
+        }
+    }
+
+    /// Whether a key event is this key.
+    fn matches(self, key: &Key) -> bool {
+        match (self, key) {
+            (Self::Char(want), Key::Char(have)) => want.eq_ignore_ascii_case(have),
+            (Self::Function(want), Key::Function(have)) => want == *have,
+            (Self::Pause, Key::Pause) => true,
+            _ => false,
+        }
+    }
+}
+
+impl fmt::Display for HotkeyKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Char(c) => write!(f, "{c}"),
+            Self::Function(number) => write!(f, "f{number}"),
+            Self::Pause => write!(f, "pause"),
+        }
+    }
+}
+
+/// A global hotkey: one key plus modifiers.
 ///
 /// Written as `ctrl-alt-super-z` (or with `+`). Modifier names are
 /// `ctrl`/`control`, `alt`, `shift`, and `super`/`meta`/`win`/`cmd`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HotkeyChord {
-    pub key: char,
+    pub key: HotkeyKey,
     pub ctrl: bool,
     pub alt: bool,
     pub shift: bool,
@@ -184,7 +242,7 @@ pub struct HotkeyChord {
 }
 
 impl HotkeyChord {
-    pub const fn new(key: char, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Self {
+    pub const fn new(key: HotkeyKey, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Self {
         Self {
             key,
             ctrl,
@@ -200,7 +258,7 @@ impl HotkeyChord {
             && self.alt == alt
             && self.shift == shift
             && self.meta == meta
-            && matches!(key, Key::Char(c) if c.eq_ignore_ascii_case(&self.key))
+            && self.key.matches(key)
     }
 }
 
@@ -232,7 +290,7 @@ impl std::str::FromStr for HotkeyChord {
         let Some((key, modifiers)) = parts.split_last() else {
             return Err("empty hotkey chord".into());
         };
-        let mut chord = HotkeyChord::new(' ', false, false, false, false);
+        let mut chord = HotkeyChord::new(HotkeyKey::Char(' '), false, false, false, false);
         for modifier in modifiers {
             match modifier.to_lowercase().as_str() {
                 "ctrl" | "control" => chord.ctrl = true,
@@ -242,18 +300,7 @@ impl std::str::FromStr for HotkeyChord {
                 other => return Err(format!("unknown hotkey modifier `{other}`")),
             }
         }
-        let mut chars = key.chars();
-        match (chars.next(), chars.next()) {
-            (Some(c), None) => chord.key = c,
-            _ => {
-                return Err(format!(
-                    "hotkey key `{key}` must be a single character (function keys are not supported yet)"
-                ))
-            }
-        }
-        if !chord.key.is_ascii() {
-            return Err("hotkey key must be ASCII".into());
-        }
+        chord.key = HotkeyKey::parse(key)?;
         Ok(chord)
     }
 }
@@ -540,24 +587,42 @@ mod tests {
     #[test]
     fn parses_hotkey_chords() {
         let chord: HotkeyChord = "ctrl-alt-super-z".parse().unwrap();
-        assert_eq!(chord, HotkeyChord::new('z', true, true, false, true));
+        assert_eq!(
+            chord,
+            HotkeyChord::new(HotkeyKey::Char('z'), true, true, false, true)
+        );
         assert_eq!(chord.to_string(), "ctrl-alt-super-z");
-        let plus = "Ctrl+Shift+F9".parse::<HotkeyChord>().unwrap_err();
-        assert!(plus.contains("single character"));
+        let function: HotkeyChord = "Ctrl+Shift+F9".parse().unwrap();
+        assert_eq!(
+            function,
+            HotkeyChord::new(HotkeyKey::Function(9), true, false, true, false)
+        );
+        assert_eq!(function.to_string(), "ctrl-shift-f9");
+        let pause: HotkeyChord = "shift+pause".parse().unwrap();
+        assert_eq!(pause.to_string(), "shift-pause");
+        assert!("ctrl-f25".parse::<HotkeyChord>().is_err());
         let chord: HotkeyChord = "ctrl+shift+v".parse().unwrap();
-        assert_eq!(chord, HotkeyChord::new('v', true, false, true, false));
+        assert_eq!(
+            chord,
+            HotkeyChord::new(HotkeyKey::Char('v'), true, false, true, false)
+        );
         assert!("ctrl-nope-z".parse::<HotkeyChord>().is_err());
         assert!("".parse::<HotkeyChord>().is_err());
     }
 
     #[test]
     fn hotkey_chord_matches_modifiers_and_key() {
-        let chord = HotkeyChord::new('z', true, true, false, true);
+        let chord = HotkeyChord::new(HotkeyKey::Char('z'), true, true, false, true);
         assert!(chord.matches(&Key::Char('z'), true, true, false, true));
         assert!(chord.matches(&Key::Char('Z'), true, true, false, true));
         assert!(!chord.matches(&Key::Char('z'), true, false, false, true));
         assert!(!chord.matches(&Key::Char('y'), true, true, false, true));
         assert!(!chord.matches(&Key::Space, true, true, false, true));
+        let function = HotkeyChord::new(HotkeyKey::Function(9), false, false, false, false);
+        assert!(function.matches(&Key::Function(9), false, false, false, false));
+        assert!(!function.matches(&Key::Function(8), false, false, false, false));
+        let pause = HotkeyChord::new(HotkeyKey::Pause, false, false, false, false);
+        assert!(pause.matches(&Key::Pause, false, false, false, false));
     }
 
     #[test]

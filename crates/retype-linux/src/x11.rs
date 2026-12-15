@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use retype_core::layout::{english_layout, russian_layout, Layout};
 use retype_platform::{
-    restore_clipboard, AppContext, AppContextProvider, Clipboard, InputEvent, Key, KeyCapture,
-    KeyEvent, LayoutController, LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider,
-    TextInjector,
+    restore_clipboard, AppContext, AppContextProvider, Clipboard, HotkeyKey, InputEvent, Key,
+    KeyCapture, KeyEvent, LayoutController, LayoutInfo, Modifier, PlatformError, Result,
+    SecureInputProvider, TextInjector,
 };
 
 use crate::clipboard::SystemClipboard;
@@ -49,6 +49,7 @@ const XK_SUPER_L: Keysym = 0xffeb;
 const XK_SUPER_R: Keysym = 0xffec;
 const XK_CAPS_LOCK: Keysym = 0xffe5;
 const XK_PAUSE: Keysym = 0xff13;
+const XK_F1: Keysym = 0xffbe;
 
 /// A raw key event from XInput2.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -162,6 +163,11 @@ impl X11Keymap {
         }
 
         let mut special = HashMap::new();
+        for number in 1..=24u8 {
+            if let Some(keycode) = find(XK_F1 + Keysym::from(number - 1)) {
+                special.insert(keycode, Key::Function(number));
+            }
+        }
         for (keysym, key) in [
             (XK_BACKSPACE, Key::Backspace),
             (XK_TAB, Key::Tab),
@@ -501,11 +507,11 @@ impl X11Platform {
         Ok(())
     }
 
-    /// Grab a hotkey described by a printable key and modifier flags.
+    /// Grab a hotkey described by a key and modifier flags.
     pub fn register_hotkey_chord(
         &mut self,
         id: impl Into<String>,
-        key: char,
+        key: HotkeyKey,
         ctrl: bool,
         alt: bool,
         shift: bool,
@@ -524,17 +530,12 @@ impl X11Platform {
         if meta {
             modifiers |= xproto::ModMask::M4;
         }
-        self.register_hotkey(id, key.to_ascii_lowercase() as Keysym, modifiers)
-    }
-
-    /// Grab the Pause/Break key, optionally with Shift.
-    pub fn register_pause_hotkey(&mut self, id: impl Into<String>, shift: bool) -> Result<()> {
-        let modifiers = if shift {
-            xproto::ModMask::SHIFT
-        } else {
-            xproto::ModMask::from(0u8)
+        let keysym = match key {
+            HotkeyKey::Char(c) => c.to_ascii_lowercase() as Keysym,
+            HotkeyKey::Function(number) => XK_F1 + Keysym::from(number.saturating_sub(1)),
+            HotkeyKey::Pause => XK_PAUSE,
         };
-        self.register_hotkey(id, XK_PAUSE, modifiers)
+        self.register_hotkey(id, keysym, modifiers)
     }
 
     /// Release every grabbed hotkey.
@@ -1607,6 +1608,43 @@ mod tests {
         assert!(platform.keymap.shift != 0);
         assert!(platform.keymap.backspace != 0);
         assert!(platform.keymap.slot_keycodes.iter().all(Option::is_some));
+    }
+
+    #[test]
+    #[ignore = "requires a running X server"]
+    fn live_pause_and_function_chords_are_grabbed() {
+        use std::time::{Duration, Instant};
+
+        let mut platform = X11Platform::connect().expect("X server");
+        for (id, key, shift) in [
+            ("convert-last-word", HotkeyKey::Pause, false),
+            ("convert-selection", HotkeyKey::Pause, true),
+            ("function", HotkeyKey::Function(9), false),
+        ] {
+            platform
+                .register_hotkey_chord(id, key, false, false, shift, false)
+                .unwrap_or_else(|error| panic!("{id}: {error}"));
+        }
+        platform.conn.flush().unwrap();
+
+        for (keysym, expected) in [(XK_PAUSE, "convert-last-word"), (XK_F1 + 8, "function")] {
+            let keycode = platform
+                .keymap
+                .keycode_for_keysym(keysym)
+                .unwrap_or_else(|| panic!("no keycode for keysym 0x{keysym:x}"));
+            platform.fake_key(keycode, true).unwrap();
+            platform.fake_key(keycode, false).unwrap();
+
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut fired = None;
+            while Instant::now() < deadline && fired.is_none() {
+                if let Some(X11Event::Hotkey(id)) = platform.poll_event().unwrap() {
+                    fired = Some(id);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(fired.as_deref(), Some(expected));
+        }
     }
 
     #[test]

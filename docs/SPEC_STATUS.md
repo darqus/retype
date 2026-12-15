@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 89 · 🟡 2 · 🟠 29 · ❌ 0.
+Total: 120 requirements — ✅ 90 · 🟡 2 · 🟠 28 · ❌ 0.
 
 ## app-integration
 
@@ -68,7 +68,7 @@ Total: 120 requirements — ✅ 89 · 🟡 2 · 🟠 29 · ❌ 0.
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
 | Default binding table | ✅ | Every primary action has a default (see `retype config list`); some chords differ from the spec's fallback table |
-| Hotkey customization | 🟠 | Chords editable in the config and the settings window; the Pause/selection actions are fixed. |
+| Hotkey customization | ✅ | Every action (including the Pause defaults) is editable in the config and the settings window; chords support characters, `f1`–`f24`, and `pause`, and `none` disables an action. X11 regrabs on reload |
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |
 | Hotkey suppression in sensitive contexts | ✅ |  |

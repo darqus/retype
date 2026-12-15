@@ -1093,7 +1093,7 @@ fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool 
         .map(|(_, chord)| chord.map_or_else(|| "none".to_string(), |chord| chord.to_string()))
         .unwrap_or_else(|| "none".to_string());
     let Some(value) = dialogs.entry(
-        &format!("New chord for `{action}` (for example ctrl-alt-super-k, or none)"),
+        &format!("New chord for `{action}` (for example ctrl-alt-super-k, f9, or none)"),
         &current,
     ) else {
         return false;
@@ -2489,9 +2489,31 @@ fn load_runtime_config(path: Option<&std::path::Path>) -> Config {
 }
 
 /// Apply the settings that shape the shared agent.
+/// Grab every configured hotkey, replacing the previous grabs.
+fn grab_hotkeys(platform: &mut retype_linux::X11Platform, config: &Config) {
+    if let Err(error) = platform.unregister_all_hotkeys() {
+        eprintln!("retype: cannot release the old hotkeys: {error}");
+    }
+    for (id, chord) in &config.hotkeys {
+        let Some(chord) = chord else {
+            continue;
+        };
+        if let Err(error) = platform.register_hotkey_chord(
+            id.clone(),
+            chord.key,
+            chord.ctrl,
+            chord.alt,
+            chord.shift,
+            chord.meta,
+        ) {
+            eprintln!("retype: hotkey `{id}` is unavailable: {error}");
+        }
+    }
+}
+
 /// Apply a freshly loaded configuration to the running agent.
 ///
-/// Backend-owned settings (exclusions, dictionaries, hotkeys, indicator
+/// Backend-owned settings (exclusions, dictionaries, indicator
 /// placement) still need a restart.
 fn apply_reloaded_config(
     agent: &mut Agent,
@@ -2699,27 +2721,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
             eprintln!("retype: tray unavailable: {error}");
         }
     }
-    for (id, chord) in &config.hotkeys {
-        let Some(chord) = chord else {
-            continue;
-        };
-        if let Err(error) = platform.register_hotkey_chord(
-            id.clone(),
-            chord.key,
-            chord.ctrl,
-            chord.alt,
-            chord.shift,
-            chord.meta,
-        ) {
-            eprintln!("retype: hotkey `{id}` is unavailable: {error}");
-        }
-    }
-    if let Err(error) = platform.register_pause_hotkey("convert-selection", true) {
-        eprintln!("retype: hotkey `convert-selection` is unavailable: {error}");
-    }
-    if let Err(error) = platform.register_pause_hotkey("convert-last-word", false) {
-        eprintln!("retype: hotkey `convert-last-word` is unavailable: {error}");
-    }
+    grab_hotkeys(&mut platform, &config);
     if config.floating_indicator {
         if let Err(error) = platform.show_indicator(agent.auto_switch()) {
             eprintln!("retype: indicator unavailable: {error}");
@@ -2805,6 +2807,7 @@ fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
                             &autocorrect_state,
                             &sound_state,
                         );
+                        grab_hotkeys(&mut platform, &config);
                         if debug_enabled() {
                             eprintln!(
                                 "retype: settings reloaded (auto-switch {}, autocorrect {}, sound {})",
@@ -3790,7 +3793,7 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
         }
 
         let key = event.key.clone();
-        let mut action = AgentAction::None;
+        let action;
         let chord = config.hotkeys.iter().find_map(|(id, chord)| {
             let chord = (*chord)?;
             chord
@@ -3870,24 +3873,6 @@ fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Erro
             }
             auto_switch_state.store(agent.auto_switch(), Ordering::Relaxed);
             refresh_tray_layout(&layout_state, &input);
-        } else if event.key == Key::Pause {
-            if event.shift {
-                // Wait for Shift to be released so the paste chord is clean.
-                input.wait_modifiers_released()?;
-                convert_selected_text_wayland(
-                    &mut input,
-                    &secure,
-                    &context_exclusions,
-                    &config,
-                    SelectionTool::Convert,
-                );
-                refresh_tray_layout(&layout_state, &input);
-            } else {
-                action = agent.on_hotkey("convert-last-word");
-                if action.is_none() {
-                    report_unavailable("convert-last-word");
-                }
-            }
         } else {
             let shared = auto_switch_state.load(Ordering::Relaxed);
             if shared != agent.auto_switch() {
@@ -3995,6 +3980,7 @@ fn key_label(key: &Key) -> &'static str {
         Key::Escape => "Escape",
         Key::Space => "Space",
         Key::Pause => "Pause",
+        Key::Function(_) => "Function",
         Key::ArrowLeft => "ArrowLeft",
         Key::ArrowRight => "ArrowRight",
         Key::ArrowUp => "ArrowUp",
@@ -4869,6 +4855,24 @@ mod tests {
             "%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82%3F"
         );
         assert_eq!(url_encode("a-b_c.d~"), "a-b_c.d~");
+    }
+
+    #[test]
+    fn pause_and_function_keys_are_default_chords() {
+        let config = Config::default();
+        let chord = |action: &str| {
+            config
+                .hotkeys
+                .iter()
+                .find(|(id, _)| id == action)
+                .and_then(|(_, chord)| *chord)
+                .unwrap_or_else(|| panic!("{action} has no default chord"))
+        };
+        assert!(chord("convert-last-word").matches(&Key::Pause, false, false, false, false));
+        assert!(chord("convert-selection").matches(&Key::Pause, false, false, true, false));
+        assert!(!chord("convert-selection").matches(&Key::Pause, false, false, false, false));
+        let function: retype_platform::HotkeyChord = "ctrl-shift-f9".parse().expect("valid chord");
+        assert!(function.matches(&Key::Function(9), true, false, true, false));
     }
 
     #[test]

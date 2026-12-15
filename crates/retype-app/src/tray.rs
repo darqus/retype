@@ -247,6 +247,17 @@ impl ksni::Tray for RetypeTray {
                 ..Default::default()
             }
             .into(),
+            StandardItem {
+                label: i18n::tr(self.language, Msg::CheckUpdates).into(),
+                icon_name: "system-software-update".into(),
+                activate: Box::new(|_| {
+                    // The daemon runs the check off the tray thread and
+                    // notifies when a newer signed version is available.
+                    retype_startup::instance::send_command("update-check");
+                }),
+                ..Default::default()
+            }
+            .into(),
             MenuItem::Separator,
             StandardItem {
                 label: i18n::tr(self.language, Msg::Quit).into(),

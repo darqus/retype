@@ -21,6 +21,7 @@ pub enum Msg {
     About,
     AboutDescription,
     License,
+    CheckUpdates,
 }
 
 pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
@@ -58,6 +59,8 @@ pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
         (Ru, Msg::AboutDescription) => "Переключатель раскладки клавиатуры",
         (En, Msg::License) => "MIT licensed",
         (Ru, Msg::License) => "Лицензия MIT",
+        (En, Msg::CheckUpdates) => "Check for updates",
+        (Ru, Msg::CheckUpdates) => "Проверить обновления",
     }
 }
 
@@ -74,7 +77,7 @@ pub fn auto_switch_state(language: UiLanguage, active: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    const ALL: [Msg; 16] = [
+    const ALL: [Msg; 17] = [
         Msg::Layout,
         Msg::AutoSwitch,
         Msg::AutoSwitchOn,
@@ -91,6 +94,7 @@ mod tests {
         Msg::About,
         Msg::AboutDescription,
         Msg::License,
+        Msg::CheckUpdates,
     ];
 
     #[test]

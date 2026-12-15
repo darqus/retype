@@ -1193,6 +1193,7 @@ dependencies = [
 name = "retype-windows"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "retype-platform",
  "windows-sys 0.61.2",
 ]

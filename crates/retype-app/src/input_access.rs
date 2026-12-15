@@ -179,12 +179,39 @@ impl std::error::Error for AccessError {}
 /// This changes the system: the user must approve the polkit dialog. Remove
 /// `/etc/udev/rules.d/70-retype-input.rules` to revoke access.
 pub fn request() -> Result<(), AccessError> {
-    let temporary = std::env::temp_dir().join("70-retype-input.rules");
-    fs::write(&temporary, RULE).map_err(|error| AccessError::new(error.to_string()))?;
+    let temporary = temporary_rule_path()?;
+    write_private(&temporary, RULE).map_err(|error| AccessError::new(error.to_string()))?;
     let script = install_script(&temporary, Path::new(RULE_PATH));
     let result = run_pkexec(&script);
     let _ = fs::remove_file(&temporary);
     result
+}
+
+/// Where the rule is staged before the privileged install.
+///
+/// Only a private runtime directory is used: a predictable file in a shared
+/// temporary directory could be swapped before `pkexec` reads it, and the
+/// rule is installed as root.
+fn temporary_rule_path() -> Result<std::path::PathBuf, AccessError> {
+    match std::env::var_os("XDG_RUNTIME_DIR") {
+        Some(dir) => Ok(std::path::PathBuf::from(dir).join("retype-input.rules")),
+        None => Err(AccessError::new(
+            "no private runtime directory (XDG_RUNTIME_DIR) to stage the rule in; \
+             run this from your desktop session",
+        )),
+    }
+}
+
+fn write_private(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write as _;
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// Remove the udev rule through a polkit prompt.
@@ -241,6 +268,17 @@ mod tests {
         assert!(RULE.contains("KERNEL==\"uinput\""));
         assert!(RULE.contains("KERNEL==\"event*\""));
         assert_eq!(RULE.matches("TAG+=\"uaccess\"").count(), 2);
+    }
+
+    #[test]
+    fn the_rule_is_staged_privately() {
+        // The runtime directory is private; without one, staging is refused.
+        if std::env::var_os("XDG_RUNTIME_DIR").is_some() {
+            let path = temporary_rule_path().unwrap();
+            assert!(path.starts_with(std::env::var_os("XDG_RUNTIME_DIR").unwrap()));
+        } else {
+            assert!(temporary_rule_path().is_err());
+        }
     }
 
     #[test]

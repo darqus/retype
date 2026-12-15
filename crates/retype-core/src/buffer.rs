@@ -44,6 +44,7 @@ impl Default for TokenBuffer {
 }
 
 impl TokenBuffer {
+    /// Empty buffer that holds at most `max_len` characters.
     pub fn new(max_len: usize) -> Self {
         Self {
             raw: String::with_capacity(max_len),
@@ -53,10 +54,12 @@ impl TokenBuffer {
         }
     }
 
+    /// Whether nothing has been typed.
     pub fn is_empty(&self) -> bool {
         self.raw.is_empty()
     }
 
+    /// Number of typed characters.
     pub fn len(&self) -> usize {
         self.chars
     }

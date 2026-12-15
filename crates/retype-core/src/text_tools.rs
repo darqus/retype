@@ -173,6 +173,7 @@ fn push_capitalized(out: &mut String, replacement: &str) {
 /// Number-to-words error.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NumberError {
+    /// What is wrong with the number.
     pub message: String,
 }
 

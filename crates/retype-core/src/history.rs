@@ -29,6 +29,7 @@ impl Default for ClipboardHistory {
 }
 
 impl ClipboardHistory {
+    /// Empty history with the given bounds.
     pub fn new(capacity: usize, max_entry_chars: usize) -> Self {
         Self {
             capacity,
@@ -38,6 +39,7 @@ impl ClipboardHistory {
         }
     }
 
+    /// Maximum number of entries.
     pub fn capacity(&self) -> usize {
         self.capacity
     }
@@ -50,16 +52,19 @@ impl ClipboardHistory {
         }
     }
 
+    /// Maximum characters per entry.
     pub fn max_entry_chars(&self) -> usize {
         self.max_entry_chars
     }
 
+    /// Change the entry limit, dropping longer entries.
     pub fn set_max_entry_chars(&mut self, max: usize) {
         self.max_entry_chars = max;
         self.entries
             .retain(|entry| entry.chars().count() <= self.max_entry_chars);
     }
 
+    /// Whether capture is paused.
     pub fn paused(&self) -> bool {
         self.paused
     }
@@ -69,10 +74,12 @@ impl ClipboardHistory {
         self.paused = paused;
     }
 
+    /// Number of stored entries.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Whether nothing is stored.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -82,6 +89,7 @@ impl ClipboardHistory {
         self.entries.iter().map(String::as_str)
     }
 
+    /// Entry at `index`, newest first.
     pub fn get(&self, index: usize) -> Option<&str> {
         self.entries.get(index).map(String::as_str)
     }
@@ -107,6 +115,7 @@ impl ClipboardHistory {
         true
     }
 
+    /// Drop every entry.
     pub fn clear(&mut self) {
         self.entries.clear();
     }

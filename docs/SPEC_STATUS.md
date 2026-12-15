@@ -67,7 +67,7 @@ Total: 120 requirements — ✅ 88 · 🟡 2 · 🟠 30 · ❌ 0.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
-| Default binding table | 🟠 | Toggle, undo, last word, selection tools, save selection, expand snippet, open settings, convert clipboard, clipboard history, open diary; paste-as-plain-text and search-selected-text are missing |
+| Default binding table | 🟠 | Toggle, undo, last word, selection tools, save selection, expand snippet, paste as plain text, open settings, convert clipboard, clipboard history, open diary; search-selected-text is missing |
 | Hotkey customization | 🟠 | Chords editable in the config and the settings window; the Pause/selection actions are fixed. |
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |

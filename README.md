@@ -60,10 +60,10 @@ the runner once with:
 cargo install cargo-run-script
 ```
 
-Measured on Linux x86_64 (release): layout conversion ~164 ns/op, detection
-~0.71 µs/op, full engine token ~1.11 µs/op. The hook budget is 5 ms p99.
-Numbers vary with CPU frequency and load; re-run the benchmark before
-comparing.
+Measured on Linux x86_64 (release, 12-core development machine): layout
+conversion ~0.33 µs/op, detection ~1.1 µs/op, and a full engine token
+(7 characters) ~43 µs. The hook budget is 5 ms p99. Numbers vary with CPU
+frequency and load; re-run the benchmark before comparing.
 
 ## Read this first
 

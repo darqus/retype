@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 69 · 🟡 2 · 🟠 37 · ❌ 12.
+Total: 120 requirements — ✅ 71 · 🟡 2 · 🟠 35 · ❌ 12.
 
 ## app-integration
 
@@ -136,10 +136,10 @@ Total: 120 requirements — ✅ 69 · 🟡 2 · 🟠 37 · ❌ 12.
 | --- | --- | --- |
 | No network access by default | ✅ |  |
 | No typed text in logs | ✅ | Characters are never logged by default; text appears only with the explicit `RETYPE_DEBUG_TEXT` switch. |
-| Data minimization and retention | 🟠 |  |
+| Data minimization and retention | ✅ | Tokens are dropped after a decision, history is bounded, and disabling clipboard persistence deletes the stored file. |
 | Sensitive input protection | 🟠 |  |
 | Local file protection | 🟠 |  |
-| Encryption at rest | 🟠 | The diary is encrypted when a password is set; the clipboard history is not. |
+| Encryption at rest | ✅ | Diary and clipboard history are sealed with Argon2id + ChaCha20-Poly1305 when their password environment variable is set. |
 | Just-in-time permission requests | 🟠 |  |
 | User data deletion | ✅ | `retype data status|delete` and the settings action remove config, history, diary, and cache after confirmation |
 | Update integrity | ❌ | No updater exists yet. |

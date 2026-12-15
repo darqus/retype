@@ -260,6 +260,24 @@ pub fn spawn_clipboard_events(
         });
 }
 
+/// Delete the persisted history file. Returns whether a file was removed.
+///
+/// Used when clipboard persistence is disabled: the spec says persisted
+/// clipboard data must go away, not just stop growing.
+pub fn remove_history_file(path: Option<PathBuf>) -> bool {
+    let Some(path) = path else {
+        return false;
+    };
+    match fs::remove_file(&path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            eprintln!("retype: {}: {error}", path.display());
+            false
+        }
+    }
+}
+
 /// Write atomically with user-only permissions.
 fn write_private(path: Option<PathBuf>, text: &str) -> Result<(), String> {
     let Some(path) = path else {
@@ -777,6 +795,16 @@ fn diary_view() -> ExitCode {
 mod tests {
     use super::*;
     use retype_core::history::ClipboardHistory;
+
+    #[test]
+    fn removing_a_missing_history_file_is_not_an_error() {
+        let path = std::env::temp_dir().join(format!("retype-history-{}.txt", std::process::id()));
+        let _ = fs::remove_file(&path);
+        assert!(!remove_history_file(Some(path.clone())));
+        fs::write(&path, "one\n").unwrap();
+        assert!(remove_history_file(Some(path.clone())));
+        assert!(!path.exists());
+    }
 
     #[test]
     fn dates_are_computed_from_timestamps() {

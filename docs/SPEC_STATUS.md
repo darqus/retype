@@ -137,7 +137,7 @@ Total: 120 requirements — ✅ 75 · 🟡 2 · 🟠 31 · ❌ 12.
 | No network access by default | ✅ |  |
 | No typed text in logs | ✅ | Characters are never logged by default; text appears only with the explicit `RETYPE_DEBUG_TEXT` switch. |
 | Data minimization and retention | ✅ | Tokens are dropped after a decision, history is bounded, and disabling clipboard persistence deletes the stored file. |
-| Sensitive input protection | 🟠 |  |
+| Sensitive input protection | 🟠 | AT-SPI on Linux plus logind LockedHint for the lock screen; UI Automation and `ES_PASSWORD` on Windows; secure input on macOS. Lock state not runtime-tested |
 | Local file protection | 🟠 |  |
 | Encryption at rest | ✅ | Diary and clipboard history are sealed with Argon2id + ChaCha20-Poly1305 when their password environment variable is set. |
 | Just-in-time permission requests | 🟠 |  |

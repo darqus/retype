@@ -7,6 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use atspi::connection::AccessibilityConnection;
 use atspi::events::focus::FocusEvents;
@@ -23,6 +24,8 @@ pub struct SharedSecureInput {
     known: Arc<AtomicBool>,
     terminal: Arc<AtomicBool>,
     focused: Arc<Mutex<Option<ObjectRef>>>,
+    /// The session is locked (from logind's LockedHint).
+    locked: Arc<AtomicBool>,
 }
 
 impl SharedSecureInput {
@@ -32,11 +35,12 @@ impl SharedSecureInput {
             known: Arc::new(AtomicBool::new(false)),
             terminal: Arc::new(AtomicBool::new(false)),
             focused: Arc::new(Mutex::new(None)),
+            locked: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn get(&self) -> bool {
-        self.secure.load(Ordering::Relaxed)
+        self.secure.load(Ordering::Relaxed) || self.locked.load(Ordering::Relaxed)
     }
 
     /// True when the focused accessible object is a terminal.
@@ -88,7 +92,52 @@ pub fn start_monitor() -> SharedSecureInput {
     if let Err(error) = spawned {
         eprintln!("retype: cannot start secure-input monitor: {error}");
     }
+    start_lock_monitor(Arc::clone(&shared.locked));
     shared
+}
+
+/// How often the session lock state is checked.
+const LOCK_CHECK: Duration = Duration::from_secs(1);
+
+/// Watch logind's LockedHint so the lock screen is treated as secure input
+/// even when AT-SPI does not report a password field.
+fn start_lock_monitor(locked: Arc<AtomicBool>) {
+    let Some(session) = std::env::var("XDG_SESSION_ID")
+        .ok()
+        .filter(|id| !id.is_empty())
+    else {
+        return;
+    };
+    let _ = std::thread::Builder::new()
+        .name("retype-lock".into())
+        .spawn(move || loop {
+            if let Some(state) = session_locked(&session) {
+                locked.store(state, Ordering::Relaxed);
+            }
+            std::thread::sleep(LOCK_CHECK);
+        });
+}
+
+/// Query logind for the session's lock state.
+fn session_locked(session: &str) -> Option<bool> {
+    let output = std::process::Command::new("loginctl")
+        .args(["show-session", session, "-p", "LockedHint"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    locked_hint(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Parse `LockedHint=yes|no`.
+fn locked_hint(output: &str) -> Option<bool> {
+    let value = output.trim().strip_prefix("LockedHint=")?;
+    match value {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
+    }
 }
 
 async fn monitor(
@@ -137,6 +186,14 @@ async fn monitor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lock_hint_is_parsed() {
+        assert_eq!(locked_hint("LockedHint=yes\n"), Some(true));
+        assert_eq!(locked_hint("LockedHint=no\n"), Some(false));
+        assert_eq!(locked_hint("LockedHint=maybe\n"), None);
+        assert_eq!(locked_hint("ActiveState=active\n"), None);
+    }
 
     #[test]
     fn shared_flag_is_visible_after_monitor_is_known() {

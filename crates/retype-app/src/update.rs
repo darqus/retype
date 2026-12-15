@@ -13,7 +13,7 @@
 
 use std::path::Path;
 
-use ring::digest::{digest, SHA256};
+use ring::digest::SHA256;
 
 /// Public key that signs Retype's update manifests.
 ///
@@ -111,8 +111,23 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
 
 /// Lowercase hex digest of a file.
 pub fn file_sha256(path: &Path) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(encode_hex(digest(&SHA256, &bytes).as_ref()))
+    use std::io::Read as _;
+
+    // Hash in chunks: a downloaded package may be large.
+    let mut file =
+        std::fs::File::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let mut context = ring::digest::Context::new(&SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        context.update(&buffer[..read]);
+    }
+    Ok(encode_hex(context.finish().as_ref()))
 }
 
 pub fn encode_hex(bytes: &[u8]) -> String {

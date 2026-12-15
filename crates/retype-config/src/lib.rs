@@ -282,6 +282,8 @@ pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
         ("clipboard-history", "ctrl-alt-super-h"),
         ("open-diary", "ctrl-alt-super-d"),
         ("search-selection", "super-s"),
+        ("convert-selection", "shift+pause"),
+        ("convert-last-word", "pause"),
     ]
     .into_iter()
     .map(|(action, chord)| (action.to_string(), chord.parse().ok()))

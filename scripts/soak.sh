@@ -28,9 +28,18 @@ mkdir -p "$work/config/retype" "$work/data"
 # refuses to replace text.
 a11y=$(gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
     --method org.a11y.Bus.GetAddress 2>/dev/null | sed "s/^('//; s/',)$//")
+# The registry daemon lives in different directories per distribution.
+registryd=""
+for candidate in /usr/libexec/at-spi2-registryd \
+    /usr/lib/at-spi2-core/at-spi2-registryd; do
+    if [ -x "$candidate" ]; then
+        registryd=$candidate
+        break
+    fi
+done
 registry_pid=""
-if [ -n "$a11y" ]; then
-    AT_SPI_BUS_ADDRESS="$a11y" /usr/libexec/at-spi2-registryd >/dev/null 2>&1 &
+if [ -n "$a11y" ] && [ -n "$registryd" ]; then
+    AT_SPI_BUS_ADDRESS="$a11y" "$registryd" >/dev/null 2>&1 &
     registry_pid=$!
 fi
 # Paste injection keeps the X keymap stable, so xdotool always types the
@@ -62,7 +71,7 @@ cleanup() {
 }
 daemon_pid=""
 xterm_pid=""
-trap cleanup EXIT
+trap cleanup EXIT INT TERM
 
 setxkbmap -layout us,ru
 env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \

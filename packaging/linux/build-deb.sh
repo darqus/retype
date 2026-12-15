@@ -26,8 +26,10 @@ install -Dm644 "$ROOT/packaging/linux/retype.desktop" \
     "$STAGE/usr/share/applications/retype.desktop"
 install -Dm644 "$ROOT/packaging/linux/retype.svg" \
     "$STAGE/usr/share/icons/hicolor/scalable/apps/retype.svg"
-install -Dm644 "$ROOT/packaging/linux/retype.service" \
-    "$STAGE/usr/lib/systemd/user/retype.service"
+# The package installs the binary in /usr/bin, not the user's home.
+sed 's|^ExecStart=.*|ExecStart=/usr/bin/retype|' \
+    "$ROOT/packaging/linux/retype.service" \
+    | install -Dm644 /dev/stdin "$STAGE/usr/lib/systemd/user/retype.service"
 
 mkdir -p "$STAGE/DEBIAN"
 cat >"$STAGE/DEBIAN/control" <<EOF

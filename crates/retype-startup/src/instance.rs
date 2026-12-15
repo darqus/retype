@@ -215,11 +215,16 @@ mod imp {
     impl Guard {
         pub fn acquire() -> Result<Self, InstanceError> {
             let name = wide(NAME);
+            // SAFETY: `name` is NUL-terminated UTF-16 and outlives the call;
+            // the returned handle is checked before use.
             let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
             if handle.is_null() {
                 return Err(InstanceError::Io(std::io::Error::last_os_error()));
             }
+            // SAFETY: called right after CreateMutexW, which reports whether
+            // the named mutex already existed through the last error.
             if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
+                // SAFETY: we own the handle and close it exactly once here.
                 unsafe { CloseHandle(handle) };
                 return Err(InstanceError::AlreadyRunning);
             }
@@ -229,6 +234,8 @@ mod imp {
 
     impl Drop for Guard {
         fn drop(&mut self) {
+            // SAFETY: the handle came from CreateMutexW and is owned by the
+            // guard, so it is closed exactly once.
             unsafe { CloseHandle(self.handle) };
         }
     }

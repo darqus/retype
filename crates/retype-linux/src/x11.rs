@@ -595,12 +595,14 @@ impl X11Platform {
 
         let staged = text.to_string();
         let previous = self.clipboard_previous.clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(1500));
-            if let Ok(mut clipboard) = SystemClipboard::open() {
-                let _ = restore_clipboard(&mut clipboard, &staged, previous.as_deref());
-            }
-        });
+        let _ = thread::Builder::new()
+            .name("retype-clipboard-restore".into())
+            .spawn(move || {
+                thread::sleep(Duration::from_millis(1500));
+                if let Ok(mut clipboard) = SystemClipboard::open() {
+                    let _ = restore_clipboard(&mut clipboard, &staged, previous.as_deref());
+                }
+            });
         Ok(())
     }
 

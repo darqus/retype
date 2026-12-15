@@ -287,7 +287,8 @@ impl WaylandInput {
                         TrackedKey::Ctrl => Modifier::Ctrl,
                         TrackedKey::Alt => Modifier::Alt,
                         TrackedKey::Meta => Modifier::Meta,
-                        _ => unreachable!(),
+                        // Caps Lock was handled above; keep the match total.
+                        TrackedKey::CapsLock => Modifier::CapsLock,
                     };
                     return Ok(self.event(Key::Modifier(modifier), false));
                 }
@@ -348,7 +349,8 @@ impl WaylandInput {
                     TrackedKey::Ctrl => Key::Modifier(Modifier::Ctrl),
                     TrackedKey::Alt => Key::Modifier(Modifier::Alt),
                     TrackedKey::Meta => Key::Modifier(Modifier::Meta),
-                    TrackedKey::CapsLock => unreachable!(),
+                    // Caps Lock returned above; keep the match total.
+                    TrackedKey::CapsLock => Key::Modifier(Modifier::CapsLock),
                 };
                 return Ok(Some(self.event(key, pressed)));
             }

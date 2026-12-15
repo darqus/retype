@@ -3,6 +3,8 @@
 //! Headless first: capture keys, decide with `retype-core`, replace text with
 //! `retype-agent`, and suppress the agent's own injected events.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 mod commands;
 mod daemon;
 mod dictionaries;

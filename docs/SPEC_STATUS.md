@@ -113,7 +113,7 @@ Total: 120 requirements — ✅ 89 · 🟡 2 · 🟠 29 · ❌ 0.
 | Crash isolation | 🟠 | Release builds unwind, so a worker panic no longer aborts the agent, and the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set. No supervisor. |
 | Startup time | 🟠 | Ready in 124 ms (release, Xvfb, loaded machine); tray and settings-window timings are not measured. |
 | Soak and stress verification | 🟠 | 60 s soak with stable memory and 12 repeated isolated e2e runs passed; the 24 h soak is still open. |
-| Cross-platform verification | 🟠 |  |
+| Cross-platform verification | 🟠 | `cargo check` passes for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` after the shared-crate changes; runtime on those systems is untested |
 
 ## platform-support
 

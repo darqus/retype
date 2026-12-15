@@ -68,6 +68,16 @@ The executable is `target\release\retype-win.exe`. Embed
 
 Registering the login entry is handled by `retype-win --autostart-enable`.
 
+`packaging/windows/retype.iss` builds an Inno Setup installer with an optional
+autostart task:
+
+```powershell
+iscc /DAppVersion=0.1.0 packaging\windows\retype.iss
+```
+
+The installer is unsigned; signing with `signtool` is a release step that needs
+a certificate.
+
 ## macOS
 
 Build on macOS:

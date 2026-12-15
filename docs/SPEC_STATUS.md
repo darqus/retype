@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 91 · 🟡 2 · 🟠 27 · ❌ 0.
+Total: 120 requirements — ✅ 93 · 🟡 2 · 🟠 25 · ❌ 0.
 
 ## app-integration
 
@@ -111,7 +111,7 @@ Total: 120 requirements — ✅ 91 · 🟡 2 · 🟠 27 · ❌ 0.
 | Input ordering and no loss | ✅ | Owned evdev input forwards every event exactly once in order with a bounded held queue; the slow-typing regression passes at 120/300/600 ms. |
 | Watchdog and self-recovery | 🟠 | Replacement-grab watchdog; a dead keyboard reader frees its device so the hotplug watcher reopens it. No supervisor for the whole daemon |
 | Crash isolation | 🟠 | Release builds unwind, so a worker panic no longer aborts the agent, and the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set. No supervisor. |
-| Startup time | 🟠 | Ready in 124 ms (release, Xvfb, loaded machine); tray and settings-window timings are not measured. |
+| Startup time | ✅ | Daemon ready in 124 ms (release, Xvfb, loaded machine) including tray registration (budget 1 s); the settings window is interactive in 222–234 ms over three runs (budget 500 ms) |
 | Soak and stress verification | 🟠 | 60 s soak with stable memory and 12 repeated isolated e2e runs passed; the 24 h soak is still open. |
 | Cross-platform verification | 🟠 | `cargo check` passes for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` after the shared-crate changes; runtime on those systems is untested |
 
@@ -184,7 +184,7 @@ Total: 120 requirements — ✅ 91 · 🟡 2 · 🟠 27 · ❌ 0.
 | Delete-and-retype replacement | ✅ |  |
 | Preflight editability check | 🟠 | Linux skips an AT-SPI object that reports read-only and checks the text before the caret; Windows uses UI Automation plus Win32 fallback. Live field coverage is platform-dependent |
 | Injected-event guard | 🟠 | Linux and Windows; macOS shell does not wire the guard yet. |
-| Input serialization during replacement | 🟠 | Replacements wait for the triggering key's release and for a typing pause, the pre-grab queue drain is bounded with `poll()`, and direct typing is planned against the compositor's layout group. Full grab-plus-replay ownership on Wayland is deferred (`add-input-ownership`). |
+| Input serialization during replacement | ✅ | The Wayland backend owns input, holds keys pressed during a replacement in a bounded queue, and replays them in order afterwards (overflow abandons the replay and lets the OS deliver); X11 events queue in the server. Replacements also wait for the triggering key's release and a typing pause |
 | Transaction timeout and rollback | ✅ |  |
 | Selection conversion through the clipboard | 🟠 | Implemented on Linux/X11 (Shift+Break); other platforms pending. |
 | Characters not reachable from the active layout | ✅ | Direct typing when reachable; with `unreachable-paste` it pastes instead, otherwise it aborts before deleting |

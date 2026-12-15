@@ -4,6 +4,8 @@
 //! keyboards through `evdev` and injects through a `uinput` virtual keyboard.
 //! It requires explicit user-granted access to `/dev/input` and `/dev/uinput`.
 
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 pub mod access;
 pub mod backend;
 pub mod keymap;

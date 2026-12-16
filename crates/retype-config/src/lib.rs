@@ -1510,6 +1510,34 @@ rule-off = пример => deny, contains
     }
 
     #[test]
+    fn every_changed_setting_survives_a_text_round_trip() {
+        let mut config = Config::default();
+        for line in Config::default().to_text().lines() {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let (key, value) = (key.trim(), value.trim());
+            if key == "version" {
+                // A newer schema is refused on purpose.
+                continue;
+            }
+            let changed = match value {
+                "true" => "false".to_string(),
+                "false" => "true".to_string(),
+                other => match other.parse::<i64>() {
+                    Ok(number) => (number + 1).to_string(),
+                    // Enums and paths keep their default.
+                    Err(_) => continue,
+                },
+            };
+            config
+                .set(key, &changed)
+                .unwrap_or_else(|error| panic!("{key} rejects `{changed}`: {error}"));
+        }
+        assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
+    }
+
+    #[test]
     fn text_round_trips() {
         let mut config = Config::default();
         config.set("hard-exclusions", "true").unwrap();

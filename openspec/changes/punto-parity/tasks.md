@@ -1,0 +1,104 @@
+# Tasks: punto-parity
+
+Status legend: ✅ implemented and tested · 🟡 partial · ❌ gap ·
+N/A not applicable on Linux.
+
+## Auto-switch
+
+- 🟡 Switch on impossible combinations: the detector is score/margin based;
+  a plausible abbreviation (`Intl`) can still switch (reported live).
+- ✅ Rules (exact/prefix/contains, case, priority, deny wins).
+- ✅ Rule exceptions (specificity precedence).
+- ✅ Learn from repeated undos (`learn-suggestions`, `learn-threshold`).
+- 🟡 Password fields: AT-SPI + logind lock on Linux, UI Automation and
+  `ES_PASSWORD` on Windows, secure input on macOS; a password-shaped heuristic
+  filters the diary. Non-standard fields can still switch.
+- ❌ Arrow cancels the switch: arrows reset the buffer, but the conversion is
+  not reverted (the caret may already have moved, so the naive revert is
+  unsafe; needs a design decision).
+
+## Switching keys
+
+- ✅ Short-press switching (`short-press-switch`, `short-press-ms`).
+- ✅ Additional Shift switching (left Shift = second layout, right = first).
+- ✅ Russian/English only: the layout pair is exactly two layouts, so the
+  switching key never cycles others.
+- ✅ One layout for all applications vs per-application memory
+  (`per-app-layout`).
+
+## Conversion and undo
+
+- ✅ Convert last word (`hotkey-convert-last-word`) and selection tools
+  (layout, case, transliteration, number to words).
+- ✅ Undo a conversion (Pause after a switch, `2b4e5b1`); `ctrl-alt-super-z`.
+- ❌ Alt-tap as undo/convert (macOS documentation): the chord format cannot
+  express a modifier tap for this action.
+- ❌ User transliteration tables (`translit-en.dat`/`translit-ru.dat`
+  equivalent).
+
+## Autocorrect
+
+- ✅ Snippets (case preservation, cursor marker, cross-layout trigger).
+- ❌ Configurable expansion key (Space/Enter/Tab/hotkey): every terminator
+  expands today.
+- ✅ Typo repair (doubled capital, Caps Lock, abbreviations).
+
+## Clipboard
+
+- ✅ History (30 default, persist option, view/copy/clear).
+- ✅ Clipboard tools (layout, transliteration, case).
+- ✅ Paste without formatting (`hotkey-paste-plain`).
+- ❌ Result window after converting the clipboard.
+
+## Diary
+
+- ✅ Recording per window, word minimum, retention, excluded applications.
+- ✅ Sources: clipboard auto-save, selected text on demand.
+- 🟡 Viewer: list/search/copy/delete and text export; RTF export is missing.
+- ✅ Password encryption.
+
+## Exceptions
+
+- ✅ Executable, title, folder; hard mode ("do not interact").
+
+## Indicator
+
+- ✅ Layout indicator with letters or flags, greyed when auto-switch is off,
+  click to switch, floating and pinned variants.
+
+## Sounds
+
+- ✅ Per-event choice among bundled sounds, system theme sounds, files, beep,
+  or off; master switch.
+
+## Searching
+
+- 🟡 Selected text search hotkey and configurable URL exist; the search bar and
+  double-click search do not.
+
+## Troubleshooting options
+
+- 🟡 After arrows the buffer resets, so no new switch follows, but a pending
+  switch is not reverted.
+- ✅ No replacement on Tab/Enter terminators.
+- 🟡 Separate "only ru/en" and "don't interact with exclusions" options exist
+  as different settings (pair vs `hard-exclusions`).
+
+## Startup
+
+- ✅ Autostart, signed update check, removal.
+
+## Platform applicability
+
+- N/A Windows-only integrations (elevated processes, MS Office conflicts,
+  administrator startup) are recorded, not stubbed.
+
+## Order of implementation
+
+1. Valid-abbreviation protection in the detector (the reported `Intl` case).
+2. Configurable expansion key.
+3. User transliteration tables.
+4. Alt-tap undo where the platform can report a modifier tap.
+5. Search bar and double-click search.
+6. Diary RTF export, clipboard result window.
+7. Arrow-cancel design decision.

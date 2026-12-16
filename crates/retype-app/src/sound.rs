@@ -75,7 +75,7 @@ impl Builtin {
     /// Cache version, bumped whenever the waveform changes.
     fn version(self) -> u32 {
         match self {
-            Self::Click => 4,
+            Self::Click => 5,
             Self::Tick => 1,
             Self::Chime => 1,
             Self::Pop => 1,
@@ -448,8 +448,8 @@ fn click_samples() -> Vec<i16> {
         let envelope = attack * (-t * 260.0).exp();
         // A faint pitched body makes the tick sound intentional, not hissy.
         phase += std::f32::consts::TAU * 1_900.0 / RATE as f32;
-        let tone = phase.sin() * envelope * 0.05;
-        let sample = (high * envelope * 0.16 + tone).clamp(-1.0, 1.0);
+        let tone = phase.sin() * envelope * 0.10;
+        let sample = (high * envelope * 0.34 + tone).clamp(-1.0, 1.0);
         samples.push((sample * i16::MAX as f32) as i16);
     }
     samples
@@ -545,6 +545,21 @@ mod tests {
             assert!(data_len(&wav) <= RATE as usize, "{name} is too long");
             // It must be audible, not silence.
             assert!(peak(&wav) > 1000, "{name} is silent");
+        }
+    }
+
+    #[test]
+    fn every_builtin_is_audible_without_clipping() {
+        for builtin in Builtin::ALL {
+            let samples = builtin.samples();
+            let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
+            // At least -20 dBFS so it is heard at a normal volume.
+            assert!(
+                peak > i16::MAX as u16 / 10,
+                "{} is too quiet",
+                builtin.name()
+            );
+            assert!((peak as i32) < i16::MAX as i32, "{} clips", builtin.name());
         }
     }
 

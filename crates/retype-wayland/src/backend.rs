@@ -546,6 +546,8 @@ impl WaylandInput {
         before.extend(self.take_pending());
         if before.len() > HELD_KEY_QUEUE_LIMIT {
             eprintln!("retype: held-key queue overflow before replacement; input was not grabbed");
+            // Put them back: they were already taken out of the queue.
+            self.push_back(before);
             return None;
         }
         if !self.grab() {
@@ -559,10 +561,14 @@ impl WaylandInput {
     pub fn release_input(&mut self, before: Vec<RawKey>) {
         let after = self.take_pending();
         self.ungrab();
-        let Some(keys) = merge_held_keys(before, after) else {
-            eprintln!("retype: held-key queue overflow; replacement replay abandoned");
-            return;
-        };
+        let (keys, over_limit) = merge_held_keys(before, after);
+        if over_limit {
+            // Dropping them would lose the user's keystrokes: they were
+            // captured and the application never saw them.
+            eprintln!(
+                "retype: held-key backlog over the limit; replaying it to avoid losing input"
+            );
+        }
         if keys.is_empty() {
             return;
         }
@@ -1150,13 +1156,16 @@ fn has_text_input(events: &[RawKey]) -> bool {
         .any(|raw| raw.value == 1 && !is_modifier(raw.keycode))
 }
 
-fn merge_held_keys(before: Vec<RawKey>, after: Vec<RawKey>) -> Option<Vec<RawKey>> {
-    if before.len().saturating_add(after.len()) > HELD_KEY_QUEUE_LIMIT {
-        return None;
-    }
+/// Merge the keys held back before and during a replacement.
+///
+/// The result can exceed [`HELD_KEY_QUEUE_LIMIT`] by one drain's worth; it is
+/// still returned (in order) and the flag says so, because the events were
+/// already captured and dropping them would lose input.
+fn merge_held_keys(before: Vec<RawKey>, after: Vec<RawKey>) -> (Vec<RawKey>, bool) {
     let mut keys = before;
     keys.extend(after);
-    Some(keys)
+    let over_limit = keys.len() > HELD_KEY_QUEUE_LIMIT;
+    (keys, over_limit)
 }
 
 /// Modifier state change for a raw key value: press (1), release (0), or
@@ -1439,9 +1448,11 @@ mod tests {
             keycode: 999,
             value: 1,
         }];
-        assert!(merge_held_keys(before.clone(), after).is_none());
+        let (keys, over_limit) = merge_held_keys(before.clone(), after);
+        assert!(over_limit);
+        assert_eq!(keys.len(), HELD_KEY_QUEUE_LIMIT + 1);
 
-        let keys = merge_held_keys(
+        let (keys, over_limit) = merge_held_keys(
             before[..2].to_vec(),
             vec![
                 RawKey {
@@ -1453,8 +1464,8 @@ mod tests {
                     value: 1,
                 },
             ],
-        )
-        .unwrap();
+        );
+        assert!(!over_limit);
         assert_eq!(keys[0].keycode, before[0].keycode);
         assert_eq!(keys[1].keycode, before[1].keycode);
         assert_eq!(keys[2].keycode, 30);

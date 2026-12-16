@@ -55,6 +55,8 @@ pub struct Engine {
     active_layout: String,
     last_switch: Option<LastSwitch>,
     autocorrect: bool,
+    /// Also replace a word with its single nearest dictionary word.
+    autocorrect_nearest: bool,
     /// Decide before a word ends when its prefix is hopeless, like Punto.
     /// Only safe where the platform can switch the layout immediately.
     early_switch: bool,
@@ -84,6 +86,9 @@ impl Engine {
             active_layout,
             last_switch: None,
             autocorrect: true,
+            // The original only repairs capitals, Caps Lock, and
+            // abbreviations; nearest-word replacement is opt-in.
+            autocorrect_nearest: false,
             early_switch: false,
             snippets: SnippetSet::default(),
         }
@@ -142,6 +147,16 @@ impl Engine {
     /// Whether autocorrection is enabled.
     pub fn autocorrect(&self) -> bool {
         self.autocorrect
+    }
+
+    /// Enable or disable nearest-word correction.
+    pub fn set_autocorrect_nearest(&mut self, enabled: bool) {
+        self.autocorrect_nearest = enabled;
+    }
+
+    /// Whether nearest-word correction is enabled.
+    pub fn autocorrect_nearest(&self) -> bool {
+        self.autocorrect_nearest
     }
 
     /// Allow switching before the word ends.
@@ -359,7 +374,11 @@ impl Engine {
                     false,
                 );
             }
-            if let Some(corrected) = self.detector.correct(&token.core, active_lang) {
+            if let Some(corrected) = self
+                .autocorrect_nearest
+                .then(|| self.detector.correct(&token.core, active_lang))
+                .flatten()
+            {
                 // The dictionary is lower-case; keep how the user typed it.
                 let corrected = crate::snippets::apply_case(&token.core, &corrected);
                 if corrected != token.core {
@@ -954,11 +973,20 @@ mod tests {
     #[test]
     fn typo_correction_keeps_the_case() {
         let mut engine = Engine::default_ru_en();
+        engine.set_autocorrect_nearest(true);
         engine.set_active_layout("ru");
         match type_text(&mut engine, "Привт ") {
             EngineAction::Switch { converted, .. } => assert_eq!(converted, "Привет "),
             other => panic!("expected a correction, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn nearest_correction_is_off_by_default() {
+        let mut engine = Engine::default_ru_en();
+        assert!(!engine.autocorrect_nearest());
+        // "Intl" is a plausible abbreviation, not a typo.
+        assert_eq!(type_text(&mut engine, "Intl "), EngineAction::None);
     }
 
     #[test]
@@ -1105,6 +1133,7 @@ mod tests {
     fn autocorrects_a_typo_in_the_active_language() {
         let detector = Detector::with_extra_words(std::iter::empty(), ["звуки".to_string()]);
         let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        engine.set_autocorrect_nearest(true);
         assert_eq!(
             type_text(&mut engine, "звукт "),
             EngineAction::Switch {
@@ -1125,6 +1154,7 @@ mod tests {
             Detector::default_ru_en(),
             "ru",
         );
+        engine.set_autocorrect_nearest(true);
         assert_eq!(
             type_text(&mut engine, "прилдожения "),
             EngineAction::Switch {

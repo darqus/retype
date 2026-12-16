@@ -702,6 +702,7 @@ mod tests {
         let detector = dictionaries::detector_for(None, None);
         let mut agent =
             Agent::new_with_detector(retype_agent::exclusion::ExclusionSet::default(), detector);
+        agent.set_autocorrect_nearest(true);
         agent.set_active_layout("en");
         let mut action = AgentAction::None;
         for c in "teh ".chars() {

@@ -25,6 +25,8 @@ Current in-development version: 0.1.0.
 - Global hotkeys on X11 grabs, evdev chords, and the portal, with `pause` and
   `f1`–`f24` chords; Pause converts the last word and Shift+Pause the
   selection.
+- Nearest-word autocorrection is opt-in (`autocorrect-nearest`) and off by
+  default: it rewrote plausible abbreviations like `Intl`.
 - Alt tap converts the pending word or undoes the last switch
   (`alt-tap-undo`), matching the macOS original.
 - Diary export to RTF (readable records) when the path ends with `.rtf`.

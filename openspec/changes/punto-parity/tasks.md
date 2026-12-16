@@ -80,7 +80,7 @@ N/A not applicable on Linux.
 ## Searching
 
 - 🟡 Selected text search hotkey and configurable URL exist; the search bar and
-  double-click search do not.
+  double-click search do not (they need an overlay window and mouse capture).
 
 ## Troubleshooting options
 
@@ -104,6 +104,6 @@ N/A not applicable on Linux.
 1. Valid-abbreviation protection in the detector (the reported `Intl` case).
 2. Configurable expansion key.
 4. Alt-tap undo where the platform can report a modifier tap.
-5. Search bar and double-click search.
-6. Diary RTF export, clipboard result window.
-7. Arrow-cancel design decision.
+4. Search bar and double-click search.
+5. Clipboard result window.
+6. Arrow-cancel design decision.

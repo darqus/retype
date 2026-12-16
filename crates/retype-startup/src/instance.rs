@@ -113,7 +113,9 @@ mod imp {
 
     /// `$XDG_RUNTIME_DIR/retype.sock`, or a per-user file in the temp dir.
     pub fn socket_path() -> PathBuf {
-        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
+        // An empty variable means unset: the socket must not land in the
+        // current directory.
+        if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
             return PathBuf::from(dir).join("retype.sock");
         }
         // The shared temporary directory is writable by others, so the

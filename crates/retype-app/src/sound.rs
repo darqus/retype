@@ -143,6 +143,7 @@ const CLICK_VERSION: u32 = 3;
 /// Path of the generated key-click sound, created on first use.
 fn click_path() -> Option<PathBuf> {
     let dir = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
         .unwrap_or_else(std::env::temp_dir)

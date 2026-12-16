@@ -29,7 +29,7 @@ pub fn exact_source_available() -> bool {
 }
 
 fn runtime_file() -> Option<PathBuf> {
-    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
     Some(Path::new(&dir).join("retype-layout"))
 }
 

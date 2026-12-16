@@ -129,6 +129,7 @@ pub(crate) fn user_data_paths() -> Vec<PathBuf> {
         paths.push(dir);
     }
     let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
     if let Some(cache) = cache {

@@ -193,7 +193,7 @@ pub fn request() -> Result<(), AccessError> {
 /// temporary directory could be swapped before `pkexec` reads it, and the
 /// rule is installed as root.
 fn temporary_rule_path() -> Result<std::path::PathBuf, AccessError> {
-    match std::env::var_os("XDG_RUNTIME_DIR") {
+    match std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
         Some(dir) => Ok(std::path::PathBuf::from(dir).join("retype-input.rules")),
         None => Err(AccessError::new(
             "no private runtime directory (XDG_RUNTIME_DIR) to stage the rule in; \

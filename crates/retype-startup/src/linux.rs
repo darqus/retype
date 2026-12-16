@@ -19,7 +19,8 @@ pub fn default_path() -> Option<PathBuf> {
 }
 
 fn config_home(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
-    if let Some(dir) = xdg_config_home {
+    // The XDG spec treats an empty variable as unset.
+    if let Some(dir) = xdg_config_home.filter(|dir| !dir.is_empty()) {
         return Some(PathBuf::from(dir));
     }
     home.map(|home| PathBuf::from(home).join(".config"))
@@ -118,6 +119,9 @@ mod tests {
     fn path_prefers_xdg_config_home() {
         let path = config_home(Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))).unwrap();
         assert_eq!(path, PathBuf::from("/xdg"));
+        // An empty XDG_CONFIG_HOME means unset, not the current directory.
+        let path = config_home(Some(OsStr::new("")), Some(OsStr::new("/home/u"))).unwrap();
+        assert_eq!(path, PathBuf::from("/home/u/.config"));
     }
 
     #[test]

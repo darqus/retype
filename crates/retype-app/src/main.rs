@@ -141,7 +141,9 @@ fn main() -> ExitCode {
         Command::History => {
             text_history::run_history_command(&cli.positionals, cli.config_path.as_deref())
         }
-        Command::Diary => text_history::run_diary_command(&cli.positionals),
+        Command::Diary => {
+            text_history::run_diary_command(&cli.positionals, cli.config_path.as_deref())
+        }
         Command::Config => run_config_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Rules => run_rules_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Snippets => run_snippets_command(&cli.positionals, cli.config_path.as_deref()),

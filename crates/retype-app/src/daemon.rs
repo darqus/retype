@@ -811,6 +811,15 @@ pub(crate) fn configure_sounds(config: &Config) {
     }
 }
 
+/// Sound for a manual layout change, if that event has one.
+pub(crate) fn play_layout_sound(target_language: &str) {
+    match target_language {
+        "ru" => sound::play(sound::SoundEvent::ToRu),
+        "en" => sound::play(sound::SoundEvent::ToEn),
+        _ => {}
+    }
+}
+
 /// Play the feedback sounds for a completed replacement.
 pub(crate) fn play_feedback(target_language: &str, layout_changed: bool) {
     if !layout_changed {
@@ -1494,8 +1503,9 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 eprintln!("retype: short press -> {target_language}");
             }
             if let Some(layout) = group_for_language(&platform, target_language) {
-                if let Err(error) = platform.set_layout(&layout) {
-                    eprintln!("retype: could not switch layout: {error}");
+                match platform.set_layout(&layout) {
+                    Ok(()) => play_layout_sound(target_language),
+                    Err(error) => eprintln!("retype: could not switch layout: {error}"),
                 }
                 let _ = platform.update_indicator(agent.auto_switch());
                 refresh_tray_layout(&layout_state, &platform);
@@ -2516,8 +2526,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
 
         if let AgentAction::SwitchLayout { target_language } = &action {
             if let Some(layout) = group_for_language(&input, target_language) {
-                if let Err(error) = input.switch_layout(&layout) {
-                    eprintln!("retype: could not switch layout: {error}");
+                match input.switch_layout(&layout) {
+                    Ok(()) => play_layout_sound(target_language),
+                    Err(error) => eprintln!("retype: could not switch layout: {error}"),
                 }
                 refresh_tray_layout(&layout_state, &input);
             }

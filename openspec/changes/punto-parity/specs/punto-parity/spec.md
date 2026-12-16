@@ -233,6 +233,20 @@ and be removable without leaving user data behind unless asked
 (Punto Win: *Установка и обновление*; Punto mac: *Установка, обновление и
 удаление*).
 
+## Verification
+
+### Requirement: Documented examples are executable tests
+
+Every example in the official documentation that maps onto Retype's
+documented semantics SHALL be encoded as a test, so a claim about parity is
+backed by a run.
+
+#### Scenario: Rule examples
+
+- **GIVEN** the prefix convert rule `ь` from the documentation
+- **WHEN** `ьщь` is typed
+- **THEN** it becomes `mom`
+
 ## Platform applicability
 
 ### Requirement: Windows-only integrations

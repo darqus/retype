@@ -90,6 +90,11 @@ N/A not applicable on Linux.
 - 🟡 Separate "only ru/en" and "don't interact with exclusions" options exist
   as different settings (pair vs `hard-exclusions`).
 
+## Verification
+
+- ✅ Documented examples are encoded in tests (`documented_examples_match`,
+  the number/currency examples, the hotkey table).
+
 ## Startup
 
 - ✅ Autostart, signed update check, removal.

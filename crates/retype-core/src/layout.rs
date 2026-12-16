@@ -98,6 +98,8 @@ impl Layout {
     /// `id`, `keys` (unshifted characters) and `shifted`; `name` and
     /// `language` default to `id`. Each column is one physical key.
     pub fn from_text(text: &str) -> Result<Self, String> {
+        // Windows editors may add a UTF-8 BOM; it is not part of the first key.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut id = None;
         let mut name = None;
         let mut language = None;
@@ -330,6 +332,12 @@ shifted = QWERTZ
         assert_eq!(layout.name, "German");
         assert_eq!(layout.language, "de");
         assert_eq!(layout.key_count(), 6);
+    }
+
+    #[test]
+    fn ignores_a_byte_order_mark() {
+        let layout = Layout::from_text("\u{feff}id = x\nkeys = ab\nshifted = AB\n").unwrap();
+        assert_eq!(layout.id, "x");
     }
 
     #[test]

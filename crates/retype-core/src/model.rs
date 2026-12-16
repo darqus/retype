@@ -65,6 +65,8 @@ impl LanguageModel {
             Words,
         }
 
+        // Windows editors may add a UTF-8 BOM before the first section.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut section = Section::None;
         let mut alphabet = HashSet::new();
         let mut forbidden_prefixes = Vec::new();
@@ -466,6 +468,12 @@ ab
 cab
 back
 ";
+
+    #[test]
+    fn ignores_a_byte_order_mark() {
+        let model = LanguageModel::from_text("en", &format!("\u{feff}{SAMPLE}")).unwrap();
+        assert!(model.has_word("cab"));
+    }
 
     #[test]
     fn a_leading_double_letter_is_penalized() {

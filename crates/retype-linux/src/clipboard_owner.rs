@@ -57,7 +57,12 @@ pub struct ClipboardService {
 
 enum Command {
     /// Offer text and count the reads.
-    Offer { text: String, reads: ReadCount },
+    Offer {
+        text: String,
+        reads: ReadCount,
+        /// Signalled once the selection is owned (or offering failed).
+        ready: Sender<()>,
+    },
     /// Put text back once the offered text was read, or after a timeout.
     ///
     /// The wait happens on the owner thread, so a slow target never blocks
@@ -89,14 +94,22 @@ impl ClipboardService {
     }
 
     /// Offer text and return the signal for its reads.
+    ///
+    /// Waits briefly until the selection is owned, so a paste chord sent
+    /// right after cannot read the previous clipboard content.
     pub fn offer(&self, text: &str) -> Result<ReadSignal> {
         let reads: ReadCount = Arc::new(Mutex::new(0));
+        let (ready, wait) = mpsc::channel();
         self.commands
             .send(Command::Offer {
                 text: text.to_string(),
                 reads: Arc::clone(&reads),
+                ready,
             })
             .map_err(|_| PlatformError::new("clipboard owner is gone"))?;
+        // The owner thread answers in microseconds; the timeout only
+        // protects against a stuck owner.
+        let _ = wait.recv_timeout(Duration::from_millis(100));
         Ok(ReadSignal::new(reads))
     }
 
@@ -215,7 +228,7 @@ impl ClipboardOwner {
         loop {
             while let Ok(command) = commands.try_recv() {
                 match command {
-                    Command::Offer { text, reads } => {
+                    Command::Offer { text, reads, ready } => {
                         // A new paste is in flight: an older restore must not
                         // overwrite the text it is about to read.
                         pending_restore = None;
@@ -225,6 +238,7 @@ impl ClipboardOwner {
                             readers.clear();
                             readers.push(reads);
                         }
+                        let _ = ready.send(());
                     }
                     Command::RestoreWhenRead {
                         signal,

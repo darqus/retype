@@ -624,11 +624,10 @@ impl WaylandInput {
         if self.clipboard.is_none() {
             self.clipboard = Some(ClipboardService::start()?);
         }
-        let signal = self
-            .clipboard
-            .as_ref()
-            .expect("clipboard was just created")
-            .offer(text)?;
+        let Some(clipboard) = &self.clipboard else {
+            return Err(PlatformError::new("clipboard service unavailable"));
+        };
+        let signal = clipboard.offer(text)?;
         self.pending_signal = Some(signal);
         self.staged_text = Some(text.to_string());
         self.pending_text = Some(text.to_string());

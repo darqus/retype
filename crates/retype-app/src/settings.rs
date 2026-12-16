@@ -461,6 +461,7 @@ pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
             ("learn-suggestions".to_string(), config.learn_suggestions),
             ("shift-switch".to_string(), config.shift_switch),
             ("alt-tap-undo".to_string(), config.alt_tap_undo),
+            ("selection-layout".to_string(), config.selection_layout),
             (
                 "ignore-hotkeys-paused".to_string(),
                 config.ignore_hotkeys_paused,
@@ -477,6 +478,7 @@ pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
             "learn-suggestions",
             "shift-switch",
             "alt-tap-undo",
+            "selection-layout",
             "ignore-hotkeys-paused",
         ] {
             let value = if selected(&items, key) {

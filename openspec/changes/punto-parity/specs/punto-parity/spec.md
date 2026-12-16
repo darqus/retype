@@ -97,6 +97,18 @@ Hotkeys SHALL convert the last typed word (layout), and the selected text
 (layout, case, transliteration, number to words), as documented (Punto Win:
 *Конвертация*; Punto mac: *Конвертация выделенного текста*).
 
+### Requirement: Layout after a selection conversion
+
+After converting a selection, Retype SHALL switch the layout to the language
+of the converted text when the option is enabled (Punto mac: *Переключать
+раскладку при конвертации выделенного текста*).
+
+#### Scenario: Converted to Russian
+
+- **GIVEN** the selection `ghbdtn` is converted with the layout tool
+- **WHEN** the conversion succeeds
+- **THEN** the layout becomes Russian
+
 ### Requirement: Undo a conversion
 
 Break (Pause) SHALL undo the last layout conversion, and pressing it when a

@@ -37,6 +37,9 @@ N/A not applicable on Linux.
   original file format is undocumented, so Retype defines a documented
   `source = target` line format; longer sources win.
 
+Selection conversion also switches the layout to the converted text's
+language (`selection-layout`, on by default), as the macOS settings offer.
+
 ## Autocorrect
 
 - ✅ Snippets (case preservation, cursor marker, cross-layout trigger).

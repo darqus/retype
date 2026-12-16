@@ -248,7 +248,29 @@ fn cardinal(n: u64) -> String {
     if n == 0 {
         return "ноль".into();
     }
+    // Up to the top of i64, so every group below is smaller than 1000.
     const SCALES: &[(u64, bool, &str, &str, &str)] = &[
+        (
+            1_000_000_000_000_000_000,
+            false,
+            "квинтиллион",
+            "квинтиллиона",
+            "квинтиллионов",
+        ),
+        (
+            1_000_000_000_000_000,
+            false,
+            "квадриллион",
+            "квадриллиона",
+            "квадриллионов",
+        ),
+        (
+            1_000_000_000_000,
+            false,
+            "триллион",
+            "триллиона",
+            "триллионов",
+        ),
         (1_000_000_000, false, "миллиард", "миллиарда", "миллиардов"),
         (1_000_000, false, "миллион", "миллиона", "миллионов"),
         (1_000, true, "тысяча", "тысячи", "тысяч"),
@@ -273,6 +295,10 @@ fn cardinal(n: u64) -> String {
 }
 
 fn triad(n: u64, feminine: bool) -> String {
+    if n >= 1000 {
+        // More than one group: let the full decomposition handle it.
+        return cardinal(n);
+    }
     const HUNDREDS: [&str; 10] = [
         "",
         "сто",
@@ -405,6 +431,20 @@ mod tests {
     #[test]
     fn unknown_transliteration_direction_is_an_error() {
         assert!(transliterate("de", "Hallo").is_err());
+    }
+
+    #[test]
+    fn huge_numbers_do_not_panic() {
+        for value in [
+            "1000000000000",
+            "1234567890123456",
+            "9223372036854775807",
+            "-9223372036854775808",
+        ] {
+            let words = number_to_words(value).unwrap_or_else(|error| panic!("{value}: {error}"));
+            assert!(!words.is_empty(), "{value}");
+        }
+        assert_eq!(number_to_words("1000000000000").unwrap(), "Один триллион");
     }
 
     #[test]

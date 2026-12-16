@@ -290,10 +290,13 @@ pub(crate) fn run_rules_command(args: &[String], path: Option<&std::path::Path>)
                 eprintln!("retype: `rules {command}` needs a pattern");
                 return ExitCode::FAILURE;
             };
+            // Same folding as rule matching, so a Cyrillic pattern is found
+            // by any spelling of its case.
+            let wanted = pattern.to_lowercase();
             let Some(index) = config
                 .rules
                 .iter()
-                .position(|rule| rule.pattern.eq_ignore_ascii_case(pattern))
+                .position(|rule| rule.pattern.to_lowercase() == wanted)
             else {
                 eprintln!("retype: no rule `{pattern}`");
                 return ExitCode::FAILURE;
@@ -324,10 +327,14 @@ pub(crate) fn run_snippets_command(args: &[String], path: Option<&std::path::Pat
         }
     };
     let find = |config: &Config, trigger: &str| {
+        // Same folding as the expansion matching (which is Unicode-aware):
+        // an ASCII-only comparison would let a dead duplicate through for
+        // Cyrillic triggers.
+        let wanted = trigger.to_lowercase();
         config
             .snippets
             .iter()
-            .position(|snippet| snippet.trigger.eq_ignore_ascii_case(trigger))
+            .position(|snippet| snippet.trigger.to_lowercase() == wanted)
     };
     match args.first().map(String::as_str) {
         Some("list") | None => {

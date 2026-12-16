@@ -28,7 +28,9 @@ pub fn diary_path() -> Option<PathBuf> {
 
 /// Password configured for the clipboard history, if any.
 pub fn history_password() -> Option<String> {
-    std::env::var("RETYPE_HISTORY_PASSWORD").ok()
+    std::env::var("RETYPE_HISTORY_PASSWORD")
+        .ok()
+        .filter(|password| !password.is_empty())
 }
 
 /// Set when a stored file could not be read: saving would destroy it.
@@ -111,7 +113,21 @@ pub fn save_history(history: &ClipboardHistory) -> Result<(), String> {
 
 /// Password configured for the diary, if any.
 pub fn diary_password() -> Option<String> {
-    std::env::var("RETYPE_DIARY_PASSWORD").ok()
+    let prompted = DIARY_PASSWORD.lock().ok().and_then(|slot| slot.clone());
+    effective_password(prompted, std::env::var("RETYPE_DIARY_PASSWORD").ok())
+}
+
+/// Use a diary password for this process, e.g. one just entered by the user.
+pub fn set_diary_password(password: String) {
+    if let Ok(mut slot) = DIARY_PASSWORD.lock() {
+        *slot = Some(password);
+    }
+}
+
+/// A password entered by the user wins over the environment; an empty
+/// environment value means "not set".
+fn effective_password(prompted: Option<String>, env: Option<String>) -> Option<String> {
+    prompted.or_else(|| env.filter(|password| !password.is_empty()))
 }
 
 pub fn load_diary() -> Diary {
@@ -165,6 +181,9 @@ pub fn save_diary(diary: &Diary) -> Result<(), String> {
     };
     write_private(diary_path(), &text)
 }
+
+/// Password entered in this process by the viewer prompt.
+static DIARY_PASSWORD: Mutex<Option<String>> = Mutex::new(None);
 
 /// Mirror of the focused line, used to feed the diary.
 #[derive(Debug, Default)]
@@ -864,8 +883,36 @@ fn show_records<'a>(title: &str, records: impl IntoIterator<Item = &'a DiaryReco
     zenity_text_info(title, &text);
 }
 
+/// Ask for the diary password when the file is encrypted and none is known.
+///
+/// Returns false when the user cancelled the prompt.
+fn unlock_diary() -> bool {
+    if diary_password().is_some() {
+        return true;
+    }
+    let Some(path) = diary_path() else {
+        return true;
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return true;
+    };
+    if !crate::secure_text::is_encrypted(&text, crate::secure_text::DIARY_MAGIC) {
+        return true;
+    }
+    match crate::zenity_password("Diary password") {
+        Some(password) if !password.is_empty() => {
+            set_diary_password(password);
+            true
+        }
+        _ => false,
+    }
+}
+
 /// `retype diary view`: browse, search, filter, export, and clear records.
 fn diary_view() -> ExitCode {
+    if !unlock_diary() {
+        return ExitCode::SUCCESS;
+    }
     loop {
         let mut diary = load_diary();
         let action = crate::zenity_radio(
@@ -1015,6 +1062,20 @@ mod tests {
         assert!(ensure_readable(&flag, "diary").is_ok());
         flag.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(ensure_readable(&flag, "diary").is_err());
+    }
+
+    #[test]
+    fn an_entered_password_wins_over_the_environment() {
+        assert_eq!(
+            effective_password(Some("typed".into()), Some("env".into())),
+            Some("typed".into())
+        );
+        assert_eq!(
+            effective_password(None, Some("env".into())),
+            Some("env".into())
+        );
+        assert_eq!(effective_password(None, Some(String::new())), None);
+        assert_eq!(effective_password(None, None), None);
     }
 
     #[test]

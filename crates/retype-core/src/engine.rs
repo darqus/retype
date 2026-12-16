@@ -1000,6 +1000,15 @@ mod tests {
     }
 
     #[test]
+    fn probe_punctuation_boundaries() {
+        for text in ["ltkf ", "ltkf? ", "ghbdtn! ", "rfr, "] {
+            let mut engine = Engine::default_ru_en();
+            let action = type_text(&mut engine, text);
+            eprintln!("{text:10} -> {action:?}");
+        }
+    }
+
+    #[test]
     fn a_plausible_prefix_is_not_switched_early() {
         let mut engine = Engine::default_ru_en();
         engine.set_early_switch(true);

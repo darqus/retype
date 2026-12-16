@@ -491,6 +491,10 @@ fn run_ui(args: &[String]) -> Result<(), String> {
             .env("DISPLAY", &display)
             .env("XDG_SESSION_TYPE", "x11")
             .env("XDG_CONFIG_HOME", &config_home)
+            // Keep the daemon away from the user's runtime directory: the
+            // GNOME layout bridge file there describes the real session, not
+            // this Xvfb.
+            .env("XDG_RUNTIME_DIR", dir.join("run"))
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("WAYLAND_SOCKET")
             .spawn()
@@ -793,6 +797,10 @@ fn run_x11(args: &[String]) -> Result<(), String> {
                 .env("DISPLAY", &display)
                 .env("XDG_SESSION_TYPE", "x11")
                 .env("XDG_CONFIG_HOME", &config_home)
+                // Keep the daemon away from the user's runtime directory: the
+                // GNOME layout bridge file there describes the real session, not
+                // this Xvfb.
+                .env("XDG_RUNTIME_DIR", dir.join("run"))
                 .env_remove("WAYLAND_DISPLAY")
                 .env_remove("WAYLAND_SOCKET")
                 .stdout(Stdio::null())

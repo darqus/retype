@@ -231,6 +231,12 @@ After an arrow key (or mouse move, where observable) Retype SHALL not switch
 until the next real token (Punto Win: *Неожиданно переключается раскладка*;
 Punto mac: *При исправлении слова неожиданно переключается раскладка*).
 
+**Platform note:** the original also *reverts* the last switch when an arrow
+is pressed. Here the arrow has already reached the application by the time
+Retype sees it, so a revert would delete text at a moved caret. The supported
+recovery is the undo key (Pause, Alt tap, or the undo hotkey), which is
+implemented and tested.
+
 ### Requirement: Do not switch on Tab/Enter
 
 Switching SHALL be skippable after Tab and Enter, for applications with

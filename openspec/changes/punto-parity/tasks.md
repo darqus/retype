@@ -46,7 +46,8 @@ language (`selection-layout`, on by default), as the macOS settings offer.
 - 🟠 Configurable expansion key (Space/Enter/Tab/hotkey): only Space (and the
   expansion hotkey) can expand safely. After Enter or Tab the caret is past
   the terminator, so the replacement would delete it and merge lines; the
-  original avoids this by owning the input pipeline.
+  original avoids this by owning the input pipeline, which Retype does not
+  do on X11.
 - ✅ Typo repair (doubled capital, Caps Lock, abbreviations), each part
   switchable (`autocorrect-caps`, `autocorrect-abbreviations`).
 - ✅ Edit-distance correction is opt-in (`autocorrect-nearest`, default off):
@@ -90,8 +91,9 @@ language (`selection-layout`, on by default), as the macOS settings offer.
 
 ## Troubleshooting options
 
-- 🟡 After arrows the buffer resets, so no new switch follows, but a pending
-  switch is not reverted.
+- 🟡 After arrows the buffer resets, so no new switch follows; reverting the
+  switch (as the original does) is not attempted because the caret has
+  already moved. The undo key is the supported recovery.
 - ✅ No replacement on Tab/Enter terminators.
 - 🟡 Separate "only ru/en" and "don't interact with exclusions" options exist
   as different settings (pair vs `hard-exclusions`).

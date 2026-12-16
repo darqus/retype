@@ -604,7 +604,11 @@ fn run_ui(args: &[String]) -> Result<(), String> {
 
 impl Drop for Children {
     fn drop(&mut self) {
-        for child in &mut self.processes {
+        // In reverse spawn order: the daemon (and the window) must stop
+        // before the X server, otherwise a daemon that sees its connection
+        // die restarts itself and attaches to the next test's server, which
+        // reuses the display number.
+        for child in &mut self.processes.iter_mut().rev() {
             let _ = child.kill();
             let _ = child.wait();
         }

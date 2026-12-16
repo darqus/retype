@@ -15,8 +15,9 @@ use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, GetKeyboardState, RegisterHotKey, ToUnicodeEx, UnregisterHotKey, VK_BACK,
-    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LEFT, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RETURN, VK_RIGHT,
-    VK_RSHIFT, VK_RWIN, VK_SPACE, VK_TAB, VK_UP,
+    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
+    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
+    VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
@@ -230,16 +231,14 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 }
 
 fn update_modifiers(vk: u16, pressed: bool) {
-    let bit = if vk == VK_LSHIFT || vk == VK_RSHIFT {
-        SHIFT
-    } else if vk == VK_CONTROL {
-        CTRL
-    } else if vk == VK_MENU {
-        ALT
-    } else if vk == VK_LWIN || vk == VK_RWIN {
-        META
-    } else {
-        return;
+    // A low-level hook reports the left/right virtual keys for physical
+    // modifier keys, so both the specific and the generic codes are accepted.
+    let bit = match vk {
+        VK_LSHIFT | VK_RSHIFT | VK_SHIFT => SHIFT,
+        VK_LCONTROL | VK_RCONTROL | VK_CONTROL => CTRL,
+        VK_LMENU | VK_RMENU | VK_MENU => ALT,
+        VK_LWIN | VK_RWIN => META,
+        _ => return,
     };
     if pressed {
         MODIFIERS.fetch_or(bit, Ordering::Relaxed);
@@ -280,8 +279,8 @@ fn special_key(vk: u16) -> Option<Key> {
         VK_DOWN => Key::ArrowDown,
         VK_LSHIFT => Key::ShiftLeft,
         VK_RSHIFT => Key::ShiftRight,
-        VK_CONTROL => Key::Modifier(Modifier::Ctrl),
-        VK_MENU => Key::Modifier(Modifier::Alt),
+        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => Key::Modifier(Modifier::Ctrl),
+        VK_MENU | VK_LMENU | VK_RMENU => Key::Modifier(Modifier::Alt),
         VK_LWIN | VK_RWIN => Key::Modifier(Modifier::Meta),
         _ => return None,
     })

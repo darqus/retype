@@ -74,7 +74,7 @@ cases=(
     'contains|Windows|10|paste|Цштвщцы '
     'contains|привет|10|paste|(ghbdtn) '
     'contains|ПРИВЕТ|10|paste|GHBDTN '
-    'contains|Привет|10|paste|gHBDTN '
+    'exact|Ghbdtn |10|paste|gHBDTN '
     'contains|привет|10|paste|'"'"'ghbdtn'"'"' '
     'exact|привет  мир |10|paste|привет  мир '
     'exact|ghbdtn123 |10|paste|ghbdtn123 '

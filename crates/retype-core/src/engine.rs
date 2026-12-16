@@ -425,7 +425,13 @@ impl Engine {
         // Judge the letters only: punctuation between them is ambiguous
         // (`;` is the letter `ж` in the other layout), so it must not hide a
         // mis-typed word from the detector.
-        let probe: String = token.core.chars().filter(|c| c.is_alphabetic()).collect();
+        // Digits stay in the probe: they make a token conservative, and
+        // dropping them here would bypass that check.
+        let probe: String = token
+            .core
+            .chars()
+            .filter(|c| c.is_alphabetic() || c.is_ascii_digit())
+            .collect();
         let probe = if probe.is_empty() {
             token.core.clone()
         } else {
@@ -907,6 +913,15 @@ mod tests {
         let mut engine = Engine::default_ru_en();
         assert!(engine.set_active_layout("ru"));
         assert_eq!(type_text(&mut engine, "привет "), EngineAction::None);
+    }
+
+    #[test]
+    fn tokens_with_digits_are_not_switched() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(type_text(&mut engine, "ghbdtn123 "), EngineAction::None);
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        assert_eq!(type_text(&mut engine, "руддщ123 "), EngineAction::None);
     }
 
     #[test]

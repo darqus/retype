@@ -612,6 +612,9 @@ fn markup_escape(text: &str) -> String {
 /// A fresh process reopens the devices and the virtual keyboard; when the
 /// failure persists it exits instead of looping.
 fn input_connection_lost(error: retype_platform::PlatformError) -> Result<(), Box<dyn Error>> {
+    if SHUTDOWN.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     eprintln!("retype: the input backend failed ({error}); restarting");
     restart_self();
     Ok(())
@@ -623,6 +626,9 @@ fn input_connection_lost(error: retype_platform::PlatformError) -> Result<(), Bo
 /// exits instead of looping. The old process releases the instance socket as
 /// it returns.
 fn x11_connection_lost(error: retype_platform::PlatformError) -> Result<(), Box<dyn Error>> {
+    if SHUTDOWN.load(Ordering::Relaxed) {
+        return Ok(());
+    }
     eprintln!("retype: the X11 connection was lost ({error}); restarting");
     restart_self();
     Ok(())

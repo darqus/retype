@@ -824,6 +824,18 @@ fn stamp(timestamp: u64) -> String {
     )
 }
 
+/// Whether `value` is shaped like `YYYY-MM-DD`.
+fn is_date(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| index == 4 || index == 7 || byte.is_ascii_digit())
+}
+
 /// `YYYY-MM-DD` for a Unix timestamp.
 fn date_string(timestamp: u64) -> String {
     // Howard Hinnant's civil_from_days.
@@ -862,6 +874,7 @@ fn diary_view() -> ExitCode {
                 ("Browse all".to_string(), true),
                 ("Search".to_string(), false),
                 ("Filter by date".to_string(), false),
+                ("Filter by period".to_string(), false),
                 ("Export".to_string(), false),
                 ("Clear diary".to_string(), false),
             ],
@@ -901,9 +914,31 @@ fn diary_view() -> ExitCode {
                     show_records(&format!("Diary {date}"), shown);
                 }
             }
+            Some("Filter by period") => {
+                let Some(since) = crate::zenity_entry("First date (YYYY-MM-DD)", "") else {
+                    continue;
+                };
+                let Some(until) = crate::zenity_entry("Last date (YYYY-MM-DD)", "") else {
+                    continue;
+                };
+                let (since, until) = (since.trim(), until.trim());
+                if !is_date(since) || !is_date(until) || since > until {
+                    crate::zenity_info(
+                        "Enter two dates as YYYY-MM-DD, the first not after the second.",
+                    );
+                    continue;
+                }
+                // Dates sort as text, so no timestamp parsing is needed.
+                let shown = diary.records().iter().filter(|record| {
+                    let date =
+                        date_string((record.timestamp as i64 + local_offset()).max(0) as u64);
+                    date.as_str() >= since && date.as_str() <= until
+                });
+                show_records(&format!("Diary {since}..{until}"), shown);
+            }
             Some("Export") => {
                 if let Some(file) = crate::zenity_file(true, "Export the diary to") {
-                    match fs::write(&file, diary.export_text()) {
+                    match write_export(&file, &diary_export(&diary, &file)) {
                         Ok(()) => crate::zenity_info(&format!("Exported to {file}")),
                         Err(error) => crate::zenity_info(&format!("Cannot write {file}: {error}")),
                     }
@@ -980,6 +1015,15 @@ mod tests {
         assert!(ensure_readable(&flag, "diary").is_ok());
         flag.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(ensure_readable(&flag, "diary").is_err());
+    }
+
+    #[test]
+    fn date_shapes_are_validated() {
+        assert!(is_date("2026-12-17"));
+        assert!(!is_date("2026-13"));
+        assert!(!is_date("2026/12/17"));
+        assert!(!is_date("2026-12-1x"));
+        assert!(!is_date(""));
     }
 
     #[test]

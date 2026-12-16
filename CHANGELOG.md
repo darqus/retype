@@ -35,7 +35,8 @@ Current in-development version: 0.1.0.
   default: it rewrote plausible abbreviations like `Intl`.
 - Alt tap converts the pending word or undoes the last switch
   (`alt-tap-undo`), matching the macOS original.
-- Diary export to RTF (readable records) when the path ends with `.rtf`.
+- Diary export to RTF (readable records) when the path ends with `.rtf`; the
+  viewer exports privately too and can filter by a date period.
 - Feedback sounds: four synthesized built-ins (`click`, `tick`, `chime`,
   `pop`), system sound themes (`system:<theme>/<name>`), custom files imported
   into the data directory, and the `retype sound` command.

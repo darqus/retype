@@ -128,7 +128,11 @@ Transform the clipboard text in place.
 Inspect or act on the clipboard history.
 .TP
 .B diary \fIlist|view|search <query>|pick|save <n>|export <path>|clear\fR
-Inspect or export the typing diary.
+Inspect or export the typing diary. Lines that look like a password (one
+whitespace-free word mixing letters with digits or symbols) are not recorded
+unless
+.B diary-skip-passwords
+is false; this is a best-effort heuristic, not a guarantee.
 .TP
 .B config \fIlist|get|set|export|import|reset\fR
 Read or change settings.

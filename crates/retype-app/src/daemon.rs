@@ -972,6 +972,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     diary.set_retention_days(
         (config.diary_retention_days > 0).then_some(config.diary_retention_days),
     );
+    diary.set_skip_passwords(config.diary_skip_passwords);
     diary.retain(text_history::now_secs());
     let mut diary_capture = text_history::DiaryCapture::default();
     let capture_pause = Arc::new(AtomicU64::new(0));
@@ -1970,6 +1971,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     diary.set_retention_days(
         (config.diary_retention_days > 0).then_some(config.diary_retention_days),
     );
+    diary.set_skip_passwords(config.diary_skip_passwords);
     diary.retain(text_history::now_secs());
     let mut diary_capture = text_history::DiaryCapture::default();
     let capture_pause = Arc::new(AtomicU64::new(0));

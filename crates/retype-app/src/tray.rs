@@ -333,13 +333,7 @@ fn spawn_self(args: &[&str]) {
 
 /// Show version and build information in a dialog.
 fn show_about(language: UiLanguage) {
-    let text = format!(
-        "Retype {}\nbuild {}\n\n{}.\n{}.",
-        env!("CARGO_PKG_VERSION"),
-        env!("RETYPE_BUILD"),
-        i18n::tr(language, Msg::AboutDescription),
-        i18n::tr(language, Msg::License)
-    );
+    let text = i18n::about_text(language);
     let _ = std::process::Command::new("zenity")
         .args(["--info", "--title=Retype", &format!("--text={text}")])
         .spawn();

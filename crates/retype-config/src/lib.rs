@@ -222,6 +222,8 @@ pub struct Config {
     pub diary_min_words: usize,
     /// Delete diary records older than this many days; 0 disables it.
     pub diary_retention_days: u32,
+    /// Do not record diary lines that look like a password.
+    pub diary_skip_passwords: bool,
     /// Offer a rule after the same switch is undone repeatedly.
     pub learn_suggestions: bool,
     /// Undos before the suggestion is offered.
@@ -281,6 +283,7 @@ impl Default for Config {
             diary_in_excluded: false,
             diary_min_words: 2,
             diary_retention_days: 0,
+            diary_skip_passwords: true,
             learn_suggestions: true,
             learn_threshold: 3,
             no_switch: Vec::new(),
@@ -439,6 +442,7 @@ impl Config {
             "diary-in-excluded" => self.diary_in_excluded = parse_bool(line, value)?,
             "diary-min-words" => self.diary_min_words = parse_usize(line, value)?,
             "diary-retention-days" => self.diary_retention_days = parse_u32(line, value)?,
+            "diary-skip-passwords" => self.diary_skip_passwords = parse_bool(line, value)?,
             "learn-suggestions" => self.learn_suggestions = parse_bool(line, value)?,
             "learn-threshold" => self.learn_threshold = parse_usize(line, value)?,
             "no-switch" => {
@@ -572,6 +576,7 @@ impl Config {
             "diary-in-excluded" => Some(self.diary_in_excluded.to_string()),
             "diary-min-words" => Some(self.diary_min_words.to_string()),
             "diary-retention-days" => Some(self.diary_retention_days.to_string()),
+            "diary-skip-passwords" => Some(self.diary_skip_passwords.to_string()),
             "learn-suggestions" => Some(self.learn_suggestions.to_string()),
             "learn-threshold" => Some(self.learn_threshold.to_string()),
             "short-press-switch" => Some(
@@ -652,6 +657,10 @@ impl Config {
         out.push_str(&format!(
             "diary-retention-days = {}\n",
             self.diary_retention_days
+        ));
+        out.push_str(&format!(
+            "diary-skip-passwords = {}\n",
+            self.diary_skip_passwords
         ));
         out.push_str(&format!("learn-suggestions = {}\n", self.learn_suggestions));
         out.push_str(&format!("learn-threshold = {}\n", self.learn_threshold));

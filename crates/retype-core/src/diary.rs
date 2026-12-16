@@ -38,6 +38,7 @@ pub struct Diary {
     enabled: bool,
     min_words: usize,
     retention_days: Option<u32>,
+    skip_passwords: bool,
     records: Vec<DiaryRecord>,
 }
 
@@ -47,6 +48,7 @@ impl Default for Diary {
             enabled: false,
             min_words: DEFAULT_MIN_WORDS,
             retention_days: None,
+            skip_passwords: true,
             records: Vec::new(),
         }
     }
@@ -88,6 +90,16 @@ impl Diary {
         self.retention_days = days;
     }
 
+    /// Whether password-like lines are skipped.
+    pub fn skip_passwords(&self) -> bool {
+        self.skip_passwords
+    }
+
+    /// Skip password-like lines; on by default.
+    pub fn set_skip_passwords(&mut self, skip: bool) {
+        self.skip_passwords = skip;
+    }
+
     /// All stored records, oldest first.
     pub fn records(&self) -> &[DiaryRecord] {
         &self.records
@@ -105,8 +117,9 @@ impl Diary {
 
     /// Record a text. Returns whether it was stored.
     ///
-    /// Nothing is stored while the diary is disabled, and texts shorter than
-    /// the configured minimum are skipped.
+    /// Nothing is stored while the diary is disabled, texts shorter than
+    /// the configured minimum are skipped, and password-like lines are
+    /// dropped unless [`Self::set_skip_passwords`] turned that off.
     pub fn record(
         &mut self,
         timestamp: u64,
@@ -115,6 +128,9 @@ impl Diary {
         text: &str,
     ) -> bool {
         if !self.enabled || word_count(text) < self.min_words.max(1) {
+            return false;
+        }
+        if self.skip_passwords && looks_like_password(text) {
             return false;
         }
         self.records.push(DiaryRecord {
@@ -230,6 +246,21 @@ fn matches(text: &str, query: &str, options: SearchOptions) -> bool {
         .any(|word| word == query)
 }
 
+/// Best-effort guess that a line is a password or another secret.
+///
+/// One whitespace-free token of moderate length that mixes letters with
+/// digits or symbols. Prose with spaces never matches; a passphrase does.
+fn looks_like_password(text: &str) -> bool {
+    let text = text.trim();
+    let length = text.chars().count();
+    if !(6..=256).contains(&length) || text.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let has_letter = text.chars().any(char::is_alphabetic);
+    let has_other = text.chars().any(|c| !c.is_alphabetic());
+    has_letter && has_other
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +269,19 @@ mod tests {
         let mut diary = Diary::new();
         diary.set_enabled(true);
         diary
+    }
+
+    #[test]
+    fn password_like_lines_are_skipped_by_default() {
+        let mut diary = diary();
+        diary.set_min_words(1);
+        assert!(!diary.record(1, None, None, "Passw0rd"));
+        assert!(!diary.record(1, None, None, "Xk9#mP"));
+        // Prose with spaces is not a password shape.
+        assert!(diary.record(1, None, None, "привет мир"));
+        // The filter can be turned off.
+        diary.set_skip_passwords(false);
+        assert!(diary.record(1, None, None, "Passw0rd"));
     }
 
     #[test]

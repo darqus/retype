@@ -38,6 +38,7 @@ pub(crate) const SETTINGS_SECTIONS: &[&str] = &[
     "Sounds and indicator",
     "Updates",
     "Troubleshooting",
+    "About",
     "Close",
 ];
 
@@ -74,6 +75,7 @@ pub(crate) fn section_label(language: UiLanguage, section: &str) -> String {
         "Sounds and indicator" => t(language, "Sounds and indicator", "Звуки и индикатор"),
         "Updates" => t(language, "Updates", "Обновления"),
         "Troubleshooting" => t(language, "Troubleshooting", "Диагностика"),
+        "About" => t(language, "About", "О программе"),
         "Search" => t(language, "Search", "Поиск"),
         "Close" => t(language, "Close", "Закрыть"),
         other => return other.to_string(),
@@ -264,6 +266,9 @@ pub(crate) fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
             }
             "Troubleshooting" => {
                 edit_troubleshooting(&mut dialogs, &mut config, path);
+            }
+            "About" => {
+                dialogs.info(&crate::i18n::about_text(config.ui_language));
             }
             _ => break,
         }
@@ -995,6 +1000,15 @@ pub(crate) fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
                 "Дневник: срок хранения, дней (0 — хранить всё)",
             ),
             config.diary_retention_days.to_string(),
+        ),
+        (
+            "diary-skip-passwords",
+            t(
+                language,
+                "Diary: skip password-like lines (true/false, best effort)",
+                "Дневник: пропускать строки, похожие на пароль (true/false, эвристика)",
+            ),
+            config.diary_skip_passwords.to_string(),
         ),
         (
             "learn-threshold",

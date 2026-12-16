@@ -1341,14 +1341,17 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
 
         let key = event.key.clone();
         if debug_enabled() {
+            // The character itself is text: only the explicit text switch
+            // may put it in a log (the Wayland loop logs categories only).
+            let character = match &key {
+                Key::Char(c) if debug_text_enabled() => format!("Some({c:?})"),
+                Key::Char(_) => "Some(hidden)".to_string(),
+                _ => "None".to_string(),
+            };
             eprintln!(
-                "retype: key={} shift={} char={:?}",
+                "retype: key={} shift={} char={character}",
                 key_label(&key),
                 event.shift,
-                match &key {
-                    Key::Char(c) => Some(*c),
-                    _ => None,
-                }
             );
         }
         // Escape right after a switch cancels it, until more text arrives.
@@ -1896,6 +1899,11 @@ pub(crate) fn restore_app_layout<L: LayoutController>(
 
 pub(crate) fn debug_enabled() -> bool {
     std::env::var_os("RETYPE_DEBUG").is_some()
+}
+
+/// Whether typed text may appear in debug output.
+pub(crate) fn debug_text_enabled() -> bool {
+    std::env::var_os("RETYPE_DEBUG_TEXT").is_some()
 }
 
 pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
@@ -2695,7 +2703,7 @@ pub(crate) fn apply_switch_wayland(
             paste_shortcut.as_str()
         );
     }
-    if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+    if debug_text_enabled() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
     }
     let request = ReplacementRequest {
@@ -2778,7 +2786,7 @@ pub(crate) fn apply_switch(
             }
         }
     }
-    if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+    if debug_text_enabled() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
     }
     let Some(target_layout) = group_for_language(platform, &target_language) else {

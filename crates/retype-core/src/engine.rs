@@ -889,6 +889,66 @@ mod tests {
     }
 
     #[test]
+    fn documented_examples_match() {
+        // Punto docs, "Автопереключение": ghbdtn -> привет.
+        let mut engine = Engine::default_ru_en();
+        assert!(matches!(
+            type_text(&mut engine, "ghbdtn "),
+            EngineAction::Switch { converted, .. } if converted == "привет "
+        ));
+
+        // "Цштвщцы" -> "Windows".
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        assert!(matches!(
+            type_text(&mut engine, "Цштвщцы "),
+            EngineAction::Switch { converted, .. } if converted == "Windows "
+        ));
+
+        // An exact deny rule keeps "внж".
+        let mut engine = Engine::default_ru_en();
+        engine.set_rules(RuleSet::new(vec![Rule::new(
+            "внж",
+            MatchMode::Exact,
+            RuleAction::DoNotConvert,
+        )]));
+        assert_eq!(type_text(&mut engine, "внж "), EngineAction::None);
+
+        // A prefix convert rule turns "ьщь" into "mom".
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        engine.set_rules(RuleSet::new(vec![Rule::new(
+            "ь",
+            MatchMode::Prefix,
+            RuleAction::Convert,
+        )]));
+        match type_text(&mut engine, "ьщь ") {
+            EngineAction::Switch { converted, .. } => assert_eq!(converted, "mom "),
+            other => panic!("expected a conversion, got {other:?}"),
+        }
+
+        // A contains deny rule keeps "Логин:".
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        engine.set_rules(RuleSet::new(vec![Rule::new(
+            ":",
+            MatchMode::Contains,
+            RuleAction::DoNotConvert,
+        )]));
+        assert_eq!(type_text(&mut engine, "Логин: "), EngineAction::None);
+
+        // Caps Lock repair: "пРИВЕТ" and "ПРивет" both become "Привет".
+        for text in ["пРИВЕТ ", "ПРивет "] {
+            let mut engine = Engine::default_ru_en();
+            engine.set_active_layout("ru");
+            match type_text(&mut engine, text) {
+                EngineAction::Switch { converted, .. } => assert_eq!(converted, "Привет "),
+                other => panic!("{text:?}: expected a repair, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn undo_reverses_the_last_switch() {
         let mut engine = Engine::default_ru_en();
         type_text(&mut engine, "ghbdtn ");
@@ -996,15 +1056,6 @@ mod tests {
             for c in format!("{token} ").chars() {
                 assert_eq!(engine.on_char(c), EngineAction::None, "{token} at {c:?}");
             }
-        }
-    }
-
-    #[test]
-    fn probe_punctuation_boundaries() {
-        for text in ["ltkf ", "ltkf? ", "ghbdtn! ", "rfr, "] {
-            let mut engine = Engine::default_ru_en();
-            let action = type_text(&mut engine, text);
-            eprintln!("{text:10} -> {action:?}");
         }
     }
 

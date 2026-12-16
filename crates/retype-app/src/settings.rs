@@ -309,7 +309,9 @@ pub(crate) fn zenity_checklist(text: &str, items: &[(String, bool)]) -> Option<V
         "--checklist".to_string(),
         "--title=Retype Settings".to_string(),
         format!("--text={text}"),
-        "--separator=|".to_string(),
+        // A setting value can contain `|` (a snippet's cursor marker), so the
+        // separator is a newline, which the line-based formats never allow.
+        "--separator=\n".to_string(),
         "--print-column=2".to_string(),
         "--column=Enabled".to_string(),
         "--column=Item".to_string(),
@@ -318,14 +320,17 @@ pub(crate) fn zenity_checklist(text: &str, items: &[(String, bool)]) -> Option<V
         args.push(if *enabled { "TRUE" } else { "FALSE" }.to_string());
         args.push(item.clone());
     }
-    zenity_args(&args).map(|output| {
-        output
-            .split('|')
-            .map(str::trim)
-            .filter(|item| !item.is_empty())
-            .map(str::to_string)
-            .collect()
-    })
+    zenity_args(&args).map(|output| split_checklist(&output))
+}
+
+/// Split a checklist reply: one item per line.
+fn split_checklist(output: &str) -> Vec<String> {
+    output
+        .split('\n')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 pub(crate) fn zenity_radio(text: &str, items: &[(String, bool)]) -> Option<String> {
@@ -1283,5 +1288,19 @@ pub(crate) fn edit_troubleshooting(
             false
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checklist_items_with_pipes_survive() {
+        // A snippet's cursor marker is `|`, so the old separator split it.
+        assert_eq!(
+            split_checklist("подп => С уважением, |Отдел продаж\nplain\n"),
+            ["подп => С уважением, |Отдел продаж", "plain"]
+        );
     }
 }

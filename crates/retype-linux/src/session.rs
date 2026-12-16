@@ -47,7 +47,12 @@ impl SessionInfo {
         x11_display: Option<&str>,
         session_type: Option<&str>,
     ) -> Self {
-        let session_type = session_type.map(str::to_ascii_lowercase);
+        // An empty variable means unset, as everywhere else.
+        let wayland_display = wayland_display.filter(|value| !value.is_empty());
+        let x11_display = x11_display.filter(|value| !value.is_empty());
+        let session_type = session_type
+            .filter(|value| !value.is_empty())
+            .map(str::to_ascii_lowercase);
         let display_server =
             if session_type.as_deref() == Some("wayland") || wayland_display.is_some() {
                 DisplayServer::Wayland
@@ -110,6 +115,15 @@ mod tests {
         assert_eq!(info.display_server, DisplayServer::Wayland);
         assert!(!info.supports_global_input());
         assert!(!info.has_x11());
+    }
+
+    #[test]
+    fn empty_variables_mean_unset() {
+        let info = SessionInfo::from_values(Some(""), Some(""), Some(""));
+        assert_eq!(info.display_server, DisplayServer::Unknown);
+        // An empty WAYLAND_DISPLAY must not hide a real X11 session.
+        let info = SessionInfo::from_values(Some(""), Some(":0"), Some("x11"));
+        assert_eq!(info.display_server, DisplayServer::X11);
     }
 
     #[test]

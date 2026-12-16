@@ -406,6 +406,33 @@ pub(crate) fn zenity_confirm(text: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
+pub(crate) fn zenity_password(text: &str) -> Option<String> {
+    if !has_display() {
+        return None;
+    }
+    let output = ProcessCommand::new("zenity")
+        .args([
+            "--password",
+            "--title=Retype Settings",
+            &format!("--text={text}"),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let mut password = String::from_utf8_lossy(&output.stdout).into_owned();
+    // Zenity ends the entry with a newline; other whitespace is part of it.
+    if password.ends_with('\n') {
+        password.pop();
+    }
+    if password.ends_with('\r') {
+        password.pop();
+    }
+    Some(password)
+}
+
 pub(crate) fn zenity_file(save: bool, text: &str) -> Option<String> {
     if !has_display() {
         return None;

@@ -53,6 +53,7 @@ enum Command {
     Update,
     Reload,
     Data,
+    Sound,
     Settings,
     AutostartEnable,
     AutostartDisable,
@@ -163,6 +164,7 @@ fn main() -> ExitCode {
             }
         }
         Command::Data => run_data_command(&cli.positionals),
+        Command::Sound => run_sound_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Settings => run_settings(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
@@ -242,6 +244,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "update" => cli.command = Command::Update,
             "reload" => cli.command = Command::Reload,
             "data" => cli.command = Command::Data,
+            "sound" => cli.command = Command::Sound,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
@@ -275,6 +278,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::Layout
                         | Command::Layouts
                         | Command::Update
+                        | Command::Sound
                         | Command::Data
                 ) =>
             {
@@ -341,6 +345,8 @@ USAGE:
     retype snippets enable|disable <trigger>
     retype suggestions [list]     pending rules learned from repeated undo
     retype suggestions accept <word>
+    retype sound list|preview <value>|set <event> <value>|import <event> <file>|reset
+                                  choose, preview, or install feedback sounds
     retype suggestions dismiss <word>
                                   keep or drop a suggestion
     retype input-access status
@@ -562,12 +568,32 @@ mod tests {
         let mut config = Config::default();
         let mut dialogs = Scripted::new(vec![
             Answer::Checklist(vec!["typo = off".into()]),
-            Answer::Entry("beep".into()),
+            Answer::Radio("beep".into()),
             Answer::Confirm(false),
         ]);
         assert!(edit_sound_events(&mut dialogs, &mut config));
         assert_eq!(config.get("sound-typo").as_deref(), Some("beep"));
         assert_eq!(config.get("sound-switch").as_deref(), Some("off"));
+    }
+
+    #[test]
+    fn sound_events_section_picks_a_system_sound() {
+        let Some(system) = sound::system_sounds().first().cloned() else {
+            // No sound theme is installed on this machine.
+            return;
+        };
+        let mut config = Config::default();
+        let mut dialogs = Scripted::new(vec![
+            Answer::Checklist(vec!["switch = click".into()]),
+            Answer::Radio("system sound".into()),
+            Answer::Radio(system.clone()),
+            Answer::Confirm(false),
+        ]);
+        assert!(edit_sound_events(&mut dialogs, &mut config));
+        assert_eq!(
+            config.get("sound-switch").as_deref(),
+            Some(format!("system:{system}").as_str())
+        );
     }
 
     #[test]
@@ -757,22 +783,6 @@ mod tests {
         ));
         assert_eq!(diary.records().len(), 1);
         assert_eq!(diary.records()[0].application.as_deref(), Some("app"));
-    }
-
-    #[test]
-    fn validates_sound_files() {
-        let dir = std::env::temp_dir();
-        let good = dir.join(format!("retype-sound-{}.wav", std::process::id()));
-        let bad = dir.join(format!("retype-sound-bad-{}.wav", std::process::id()));
-        let mut wav = b"RIFF\x24\x00\x00\x00WAVE".to_vec();
-        wav.extend(std::iter::repeat_n(0u8, 64));
-        std::fs::write(&good, wav).unwrap();
-        std::fs::write(&bad, b"not a wav").unwrap();
-        assert!(sound_file_is_valid(good.to_str().unwrap()));
-        assert!(!sound_file_is_valid(bad.to_str().unwrap()));
-        assert!(!sound_file_is_valid("/does/not/exist.wav"));
-        let _ = std::fs::remove_file(good);
-        let _ = std::fs::remove_file(bad);
     }
 
     #[test]

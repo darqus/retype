@@ -1070,13 +1070,6 @@ pub(crate) fn edit_feedback(dialogs: &mut dyn SettingsDialogs, config: &mut Conf
     true
 }
 
-/// Whether `path` looks like a readable WAV file.
-pub(crate) fn sound_file_is_valid(path: &str) -> bool {
-    std::fs::read(path)
-        .map(|bytes| bytes.len() > 44 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE")
-        .unwrap_or(false)
-}
-
 pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let language = config.ui_language;
     let events: Vec<(String, bool)> = retype_config::SoundSettings::EVENTS
@@ -1096,6 +1089,9 @@ pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut 
     ) else {
         return false;
     };
+    let system_label = t(language, "system sound", "системный звук").to_string();
+    let file_label = t(language, "sound file", "звуковой файл").to_string();
+    let builtins = ["off", "click", "tick", "chime", "pop", "beep"];
     let mut changed = false;
     for event in retype_config::SoundSettings::EVENTS {
         let key = format!("sound-{event}");
@@ -1107,36 +1103,63 @@ pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut 
             continue;
         }
         let current = config.sounds.get(event);
-        let Some(value) = dialogs.entry(
-            &format!(
-                "{} `{event}`: click, beep, off {}",
-                t(language, "Sound for", "Звук для"),
-                t(language, "or a WAV path", "или путь к WAV")
-            ),
-            &current,
+        let mut options: Vec<(String, bool)> = builtins
+            .iter()
+            .map(|name| (name.to_string(), current.eq_ignore_ascii_case(name)))
+            .collect();
+        options.push((system_label.clone(), current.starts_with("system:")));
+        let named = current.starts_with("system:")
+            || builtins
+                .iter()
+                .any(|name| current.eq_ignore_ascii_case(name));
+        options.push((file_label.clone(), !named));
+        let Some(choice) = dialogs.radio(
+            &format!("{} `{event}`", t(language, "Sound for", "Звук для")),
+            &options,
         ) else {
             continue;
         };
-        let value = value.trim();
-        if value.is_empty() {
-            continue;
-        }
-        let named = ["click", "beep", "off"]
-            .iter()
-            .any(|name| value.eq_ignore_ascii_case(name));
-        if !named && !sound_file_is_valid(value) {
-            let message = if language == UiLanguage::Ru {
-                format!("{value} — не читаемый WAV-файл; оставляю {current}")
-            } else {
-                format!("{value} is not a readable WAV file; keeping {current}")
+        let value = if choice == system_label {
+            let sounds = sound::system_sounds();
+            if sounds.is_empty() {
+                dialogs.info(t(
+                    language,
+                    "No system sounds are installed.",
+                    "Системные звуки не установлены.",
+                ));
+                continue;
+            }
+            let items: Vec<(String, bool)> = sounds
+                .iter()
+                .map(|name| (name.clone(), current == format!("system:{name}")))
+                .collect();
+            let Some(picked) = dialogs.radio(t(language, "System sound", "Системный звук"), &items)
+            else {
+                continue;
             };
-            dialogs.info(&message);
-            continue;
-        }
+            format!("system:{picked}")
+        } else if choice == file_label {
+            let Some(path) = dialogs.file(
+                false,
+                t(language, "Choose a sound file", "Выберите звуковой файл"),
+            ) else {
+                continue;
+            };
+            if !std::path::Path::new(&path).is_file() {
+                dialogs.info(&format!(
+                    "{path}: {}",
+                    t(language, "not a readable file", "не читаемый файл")
+                ));
+                continue;
+            }
+            path
+        } else {
+            choice
+        };
         if dialogs.confirm(t(language, "Preview it now?", "Прослушать сейчас?")) {
-            sound::preview(value);
+            sound::preview(&value);
         }
-        changed |= config.set(&key, value).is_ok();
+        changed |= config.set(&key, &value).is_ok();
     }
     changed
 }

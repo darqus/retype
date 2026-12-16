@@ -11,7 +11,7 @@ use retype_linux::session::{DisplayServer, SessionInfo};
 use retype_linux::X11Platform;
 use retype_platform::{Clipboard as _, LayoutController};
 
-use super::{dictionaries, input_access, BUILD, VERSION};
+use super::{dictionaries, input_access, sound, BUILD, VERSION};
 
 pub(crate) fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
     let Some(from) = args.first() else {
@@ -399,6 +399,154 @@ pub(crate) fn run_snippets_command(args: &[String], path: Option<&std::path::Pat
             eprintln!("retype: unknown snippets command `{other}`");
             ExitCode::FAILURE
         }
+    }
+}
+
+pub(crate) fn run_sound_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    use retype_config::SoundSettings;
+
+    let mut config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let event_known = |event: &str| SoundSettings::EVENTS.contains(&event);
+    match args.first().map(String::as_str) {
+        Some("list") | None => match args.get(1) {
+            Some(event) if event_known(event) => {
+                println!("{}", config.sounds.get(event));
+            }
+            Some(event) => {
+                eprintln!("retype: unknown sound event `{event}`");
+                return ExitCode::FAILURE;
+            }
+            None => {
+                println!("available:");
+                println!("  off");
+                println!("  beep");
+                for builtin in sound::Builtin::ALL {
+                    println!("  {}", builtin.name());
+                }
+                for system in sound::system_sounds() {
+                    println!("  system:{system}");
+                }
+                println!("current:");
+                for event in SoundSettings::EVENTS {
+                    println!("  {event} = {}", config.sounds.get(event));
+                }
+            }
+        },
+        Some("preview") => {
+            let value = args[1..].join(" ");
+            if value.is_empty() {
+                eprintln!("retype: `sound preview` needs a value");
+                return ExitCode::FAILURE;
+            }
+            sound::preview(&value);
+        }
+        Some("set") => {
+            let (Some(event), Some(_)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `sound set` needs an event and a value");
+                return ExitCode::FAILURE;
+            };
+            if !event_known(event) {
+                eprintln!("retype: unknown sound event `{event}`");
+                return ExitCode::FAILURE;
+            }
+            let value = args[2..].join(" ");
+            if let Err(error) = checked_sound_value(&value) {
+                eprintln!("retype: {error}");
+                return ExitCode::FAILURE;
+            }
+            match config.set(&format!("sound-{event}"), &value) {
+                Ok(()) => return save_config(&config, path),
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        Some("import") => {
+            let (Some(event), Some(file)) = (args.get(1), args.get(2)) else {
+                eprintln!("retype: `sound import` needs an event and a file");
+                return ExitCode::FAILURE;
+            };
+            if !event_known(event) {
+                eprintln!("retype: unknown sound event `{event}`");
+                return ExitCode::FAILURE;
+            }
+            match sound::install_custom(event, std::path::Path::new(file)) {
+                Ok(installed) => {
+                    match config.set(&format!("sound-{event}"), &installed.to_string_lossy()) {
+                        Ok(()) => return save_config(&config, path),
+                        Err(error) => {
+                            eprintln!("retype: {error}");
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        Some("reset") => {
+            let events: Vec<&str> = match args.get(1) {
+                Some(event) if event_known(event) => vec![event.as_str()],
+                Some(event) => {
+                    eprintln!("retype: unknown sound event `{event}`");
+                    return ExitCode::FAILURE;
+                }
+                None => SoundSettings::EVENTS.to_vec(),
+            };
+            let defaults = SoundSettings::default();
+            for event in events {
+                if let Err(error) = config.set(&format!("sound-{event}"), &defaults.get(event)) {
+                    eprintln!("retype: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+            return save_config(&config, path);
+        }
+        Some(other) => {
+            eprintln!("retype: unknown sound action `{other}`");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// Check a configured sound value before saving it.
+fn checked_sound_value(value: &str) -> Result<(), String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Err("empty sound value".into());
+    }
+    if value.eq_ignore_ascii_case("off")
+        || value.eq_ignore_ascii_case("beep")
+        || sound::Builtin::from_name(value).is_some()
+    {
+        return Ok(());
+    }
+    if let Some(rest) = value.strip_prefix("system:") {
+        let Some((theme, name)) = rest.split_once('/') else {
+            return Err("expected `system:<theme>/<name>`".into());
+        };
+        return sound::resolve_system(theme, name)
+            .map(|_| ())
+            .ok_or_else(|| {
+                format!("no installed sound `{theme}/{name}`; see `retype sound list`")
+            });
+    }
+    if std::path::Path::new(value).is_file() {
+        Ok(())
+    } else {
+        Err(format!(
+            "`{value}` is not a sound name or an existing file; see `retype sound list`"
+        ))
     }
 }
 

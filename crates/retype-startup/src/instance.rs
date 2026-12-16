@@ -149,9 +149,7 @@ mod imp {
 
     fn bind(path: &Path) -> io::Result<UnixListener> {
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-            // Keep the directory private so the socket cannot be replaced.
-            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+            ensure_private_dir(parent)?;
         }
         let listener = UnixListener::bind(path)?;
         // The socket reveals nothing, but keep it private to the user.
@@ -160,15 +158,33 @@ mod imp {
         Ok(listener)
     }
 
+    /// Make sure `dir` exists as a real directory and is private.
+    ///
+    /// The temporary directory is shared, so a symlink planted at the
+    /// directory path must not redirect the chmod (or the socket) outside of
+    /// it.
+    fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+        fs::create_dir_all(dir)?;
+        if !fs::symlink_metadata(dir)?.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the socket directory is not a directory",
+            ));
+        }
+        // Keep the directory private so the socket cannot be replaced.
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
 
         fn temp_path(name: &str) -> PathBuf {
-            std::env::temp_dir().join(format!(
-                "retype-instance-{}-{name}.sock",
-                std::process::id()
-            ))
+            // A private subdirectory: the tests must never chmod the shared
+            // temp dir itself.
+            std::env::temp_dir()
+                .join(format!("retype-instance-{}-{name}", std::process::id()))
+                .join("retype.sock")
         }
 
         #[test]
@@ -182,26 +198,43 @@ mod imp {
             ));
             drop(first);
             assert!(acquire_at(&path).is_ok());
+            let _ = fs::remove_dir(path.parent().unwrap());
         }
 
         #[test]
         fn a_stale_socket_is_reclaimed() {
             let path = temp_path("stale");
             let _ = fs::remove_file(&path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
             let stale = UnixListener::bind(&path).unwrap();
             drop(stale);
             assert!(path.exists());
             let guard = acquire_at(&path).unwrap();
             assert_eq!(guard.path, path);
+            drop(guard);
+            let _ = fs::remove_dir(path.parent().unwrap());
+        }
+
+        #[test]
+        fn a_symlinked_socket_directory_is_refused() {
+            let base = std::env::temp_dir()
+                .join(format!("retype-instance-symlink-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&base);
+            fs::create_dir_all(base.join("real")).unwrap();
+            std::os::unix::fs::symlink(base.join("real"), base.join("link")).unwrap();
+            assert!(acquire_at(&base.join("link").join("retype.sock")).is_err());
+            let _ = fs::remove_dir_all(&base);
         }
 
         #[test]
         fn the_socket_is_private() {
             let path = temp_path("private");
             let _ = fs::remove_file(&path);
-            let _guard = acquire_at(&path).unwrap();
+            let guard = acquire_at(&path).unwrap();
             let mode = fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
+            drop(guard);
+            let _ = fs::remove_dir(path.parent().unwrap());
         }
     }
 }

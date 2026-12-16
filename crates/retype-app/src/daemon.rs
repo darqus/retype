@@ -3014,6 +3014,54 @@ mod tests {
     }
 
     #[test]
+    fn deferred_tracks_typed_and_converted() {
+        let mut pending = Deferred::new("ru".into(), "ghbdtn", "привет", None);
+        pending.push('x');
+        assert_eq!(pending.raw, "ghbdtnx");
+        assert_eq!(pending.converted, "приветx");
+        assert_eq!(pending.tail, "x");
+        pending.backspace();
+        assert_eq!(
+            (
+                pending.raw.as_str(),
+                pending.converted.as_str(),
+                pending.tail.as_str()
+            ),
+            ("ghbdtn", "привет", "")
+        );
+    }
+
+    #[test]
+    fn deferred_folds_the_next_conversion() {
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        // The next token arrives character by character, space included.
+        pending.push('x');
+        pending.push(' ');
+        // The engine converts the tail "x " into "ч ".
+        pending.apply("ru", "x ", "ч ", None);
+        assert!(pending.valid);
+        assert_eq!(pending.converted, "привет ч ");
+        assert_eq!(pending.tail, "");
+        assert_eq!(pending.raw, "ghbdtn x ");
+    }
+
+    #[test]
+    fn deferred_is_invalidated_when_the_mirror_drifted() {
+        let mut pending = Deferred::new("ru".into(), "ghbdtn", "привет", None);
+        pending.apply("ru", "zzz", "яяя", None);
+        assert!(!pending.valid);
+    }
+
+    #[test]
+    fn deferred_resume_starts_from_the_tail() {
+        let pending = Deferred::resume("ru".into(), "x ".into());
+        assert_eq!(pending.raw, "x ");
+        assert_eq!(pending.converted, "x ");
+        assert_eq!(pending.tail, "x ");
+        assert!(pending.valid);
+    }
+
+    #[test]
     fn the_selection_language_follows_the_script() {
         assert_eq!(text_language("привет"), Some("ru"));
         assert_eq!(text_language("hello"), Some("en"));

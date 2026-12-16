@@ -300,7 +300,9 @@ impl Agent {
                 }
                 let used = std::mem::take(&mut self.shift_used_for_text);
                 self.shift_held = false;
-                if !used && self.shift_switch {
+                // Only a tap counts: with another modifier held this is the
+                // user's chord (often the system layout shortcut).
+                if !used && self.shift_switch && !event.ctrl && !event.alt && !event.meta {
                     let target = self.engine.pair().b.id.clone();
                     if self.engine.active_layout() != target {
                         return AgentAction::SwitchLayout {
@@ -315,7 +317,9 @@ impl Agent {
                 }
                 let used = std::mem::take(&mut self.shift_used_for_text);
                 self.shift_held = false;
-                if !used && self.shift_switch {
+                // Only a tap counts: with another modifier held this is the
+                // user's chord (often the system layout shortcut).
+                if !used && self.shift_switch && !event.ctrl && !event.alt && !event.meta {
                     let target = self.engine.pair().a.id.clone();
                     if self.engine.active_layout() != target {
                         return AgentAction::SwitchLayout {
@@ -1034,6 +1038,33 @@ mod tests {
             AgentAction::SwitchLayout {
                 target_language: "en".into()
             }
+        );
+    }
+
+    #[test]
+    fn shift_in_a_chord_does_not_switch_layout() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(
+            agent.on_key(press(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+        assert_eq!(agent.on_key(press(Key::ShiftLeft)), AgentAction::None);
+        // Releasing Shift while Ctrl is still held is a chord, not a tap.
+        // The backend reports the held modifiers on the release event.
+        assert_eq!(
+            agent.on_key(KeyEvent {
+                key: Key::ShiftLeft,
+                pressed: false,
+                ctrl: true,
+                alt: false,
+                shift: false,
+                meta: false,
+            }),
+            AgentAction::None
+        );
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
         );
     }
 

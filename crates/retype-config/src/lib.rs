@@ -1080,6 +1080,30 @@ mod tests {
     }
 
     #[test]
+    fn parsing_random_text_never_panics() {
+        fn next(state: &mut u64) -> u32 {
+            *state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (*state >> 33) as u32
+        }
+
+        // Separators, comments, escapes, and multi-byte text: the parser must
+        // return an error instead of panicking.
+        let alphabet: Vec<char> = "abcABCF0123456789-=,<>[] #\n\t\r\"'АБВ😀🎛️"
+            .chars()
+            .collect();
+        let mut state = 17u64;
+        for _ in 0..2_000 {
+            let len = (next(&mut state) as usize) % 160;
+            let text: String = (0..len)
+                .map(|_| alphabet[(next(&mut state) as usize) % alphabet.len()])
+                .collect();
+            let _ = Config::parse(&text);
+        }
+    }
+
+    #[test]
     fn schema_version_round_trips() {
         let config = Config::parse("auto-switch = false\n").unwrap();
         let text = config.to_text();

@@ -1,6 +1,6 @@
 # Feature matrix: Punto Switcher → Retype
 
-Status snapshot: 2026-12-15. Requirement-level status is in `docs/SPEC_STATUS.md`.
+Status snapshot: 2026-12-17. Requirement-level status is in `docs/SPEC_STATUS.md`.
 
 Status of every documented Punto behavior against this repository. The
 long-form behavior is in `openspec/changes/add-retype-desktop-switcher/`; the
@@ -19,7 +19,7 @@ Legend:
 | --- | --- | --- |
 | Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries only |
 | Early switch before the word ends | 🟠 | Applied in layout-switch mode when the exact layout source is available; paste mode still waits for a boundary |
-| Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends |
+| Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends, and reverses the last switch when nothing is pending; Alt tap does the same (`alt-tap-undo`) |
 | Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check |
 | Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |
 | Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |
@@ -31,7 +31,7 @@ Legend:
 | Password/secure-field protection | 🟠 | AT-SPI on Linux, UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS |
 | Elevated target handling | 🟠 | Windows detects and warns; does not restart elevated |
 | Caps Lock and double-capital correction | ✅ | Conservative: duplicated leading capital (`ПРивет`) and Caps Lock signatures (`пРИВЕТ`); all-caps words are left alone |
-| Abbreviation correction | ❌ | |
+| Abbreviation correction | ✅ | All-caps tokens are switched when the target layout knows the result; `autocorrect-abbreviations` |
 
 ## Text tools
 
@@ -44,14 +44,14 @@ Legend:
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ✅ | `retype clipboard convert\|translit\|case`, the `Ctrl+Alt+Super+X` hotkey, and a tray item for conversion |
 | Autocorrect snippets | ✅ | Core expansion, cross-layout matching, `snippet = trigger => replacement` config, a `|` cursor marker, and a Snippets section in the settings |
-| Typo corrections | 🟠 | Edit-distance correction in the engine, on by default (`autocorrect = true`), tray toggle and settings entry; only unambiguous or unique-transposition candidates |
+| Typo corrections | ✅ | Capital/Caps Lock repair on by default (`autocorrect-caps`); edit-distance correction is opt-in (`autocorrect-nearest`) because it rewrote plausible abbreviations |
 
 ## Data and history
 
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Clipboard history | ✅ | Opt-in polling capture in the Wayland daemon; bounded, de-duplicated, memory by default; CLI viewer, tray item, and hotkey |
-| Diary | ✅ | Opt-in; records lines on Enter per window; CLI viewer, tray item, and hotkey |
+| Diary | ✅ | Opt-in; records lines on Enter per window; CLI viewer with date/period filters and text/RTF export, tray item, and hotkey; password-shaped lines are skipped (`diary-skip-passwords`) |
 | Diary password / encryption | 🟠 | Argon2 + ChaCha20-Poly1305 when `RETYPE_DIARY_PASSWORD` is set; no settings UI or keyring |
 
 ## UI and system integration
@@ -67,7 +67,7 @@ Legend:
 | Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`; `none` disables an action |
 | Settings UI | ✅ | Dialog-based window (`retype --settings`) with every feature area, search, and keyboard navigation, plus CLI and tray toggles |
 | Sound on switch | ✅ | Linux; `sound = true` |
-| Per-event sounds | ✅ | `sound-<event>` for off/click/beep/WAV; generated click needs no assets |
+| Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset`; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` |
 | Search selected text | ✅ | `Super+S` opens `search-url` with the primary selection (clipboard fallback) |
 | Multi-user mode | ❌ | Single user by design |
@@ -82,14 +82,16 @@ Legend:
 | Windows backend | 🟡 | Hook, layout, injection, tray, hotkeys, autostart, elevation check |
 | macOS backend | 🟡 | Event tap, TIS, CGEvent, AX, secure input, hotkeys, menu bar |
 | Runtime tests on Windows/macOS | ❌ | Needs real machines |
-| 24-hour soak test | ❌ | |
+| 24-hour soak test | 🟠 | The first 24 h run lost input (X11 injection waited for the server after every key); fixed by batching the burst. A full 24 h re-run is in progress |
 
 ## What is still required for a full Punto equivalent
 
 1. Runtime verification of the Wayland selection path and of the Windows and
    macOS shells (they are only type-checked here); the Windows/macOS shells
    also lack the selection tools.
-2. A 24-hour soak and a burst-input run.
+2. The 24-hour soak re-run (a first run found the injection interleaving bug,
+   now fixed; the burst-input stress runs already pass repeatedly).
 3. Multi-language detection beyond the RU/EN pair.
-4. Signed packages and installers, and an embedded update public key.
-5. AT-SPI (screen-reader) accessibility for the floating indicator.
+4. Signed packages and installers (the update public key is already embedded).
+5. Parity items that need an architecture change or a new UI surface, tracked
+   in `openspec/changes/punto-parity/tasks.md`.

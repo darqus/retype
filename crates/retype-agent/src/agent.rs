@@ -461,14 +461,19 @@ impl Agent {
     /// Prefer the script that was actually typed over a possibly stale OS
     /// layout.
     fn apply_script_layout(&mut self) {
-        match self.script {
-            Script::Latin => {
-                self.engine.update_active_layout("en");
-            }
-            Script::Cyrillic => {
-                self.engine.update_active_layout("ru");
-            }
-            Script::Unknown | Script::Other => {}
+        let language = match self.script {
+            Script::Latin => "en",
+            Script::Cyrillic => "ru",
+            Script::Unknown | Script::Other => return,
+        };
+        // Match the language, not the id: layouts may have custom ids.
+        let pair = self.engine.pair();
+        let id = [&pair.a, &pair.b]
+            .into_iter()
+            .find(|layout| layout.language == language)
+            .map(|layout| layout.id.clone());
+        if let Some(id) = id {
+            self.engine.update_active_layout(id);
         }
     }
 
@@ -1039,6 +1044,22 @@ mod tests {
                 target_language: "en".into()
             }
         );
+    }
+
+    #[test]
+    fn script_preference_matches_the_pair_by_language() {
+        // Layouts with custom ids still have the en/ru languages.
+        let pair = default_pair();
+        let mut a = pair.a.clone();
+        a.id = "us".into();
+        let mut b = pair.b.clone();
+        b.id = "russian".into();
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_pair(LayoutPair::new(a, b));
+        agent.set_active_layout("russian");
+        agent.on_key(press(Key::Char('a')));
+        agent.apply_script_layout();
+        assert_eq!(agent.active_layout(), "us");
     }
 
     #[test]

@@ -44,7 +44,8 @@ N/A not applicable on Linux.
   expansion hotkey) can expand safely. After Enter or Tab the caret is past
   the terminator, so the replacement would delete it and merge lines; the
   original avoids this by owning the input pipeline.
-- ✅ Typo repair (doubled capital, Caps Lock, abbreviations).
+- ✅ Typo repair (doubled capital, Caps Lock, abbreviations), each part
+  switchable (`autocorrect-caps`, `autocorrect-abbreviations`).
 - ✅ Edit-distance correction is opt-in (`autocorrect-nearest`, default off):
   it rewrote plausible abbreviations (`Intl` -> `Into`), while the original
   only repairs capitals, Caps Lock, and abbreviations.

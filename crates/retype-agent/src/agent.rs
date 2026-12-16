@@ -224,6 +224,16 @@ impl Agent {
         self.engine.autocorrect()
     }
 
+    /// Enable or disable capital and Caps Lock repair.
+    pub fn set_autocorrect_caps(&mut self, enabled: bool) {
+        self.engine.set_autocorrect_caps(enabled);
+    }
+
+    /// Enable or disable abbreviation switching.
+    pub fn set_autocorrect_abbreviations(&mut self, enabled: bool) {
+        self.engine.set_autocorrect_abbreviations(enabled);
+    }
+
     /// Enable or disable nearest-word correction.
     pub fn set_autocorrect_nearest(&mut self, enabled: bool) {
         self.engine.set_autocorrect_nearest(enabled);

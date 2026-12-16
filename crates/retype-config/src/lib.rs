@@ -158,6 +158,10 @@ pub struct Config {
     pub injection: InjectionMode,
     /// Shortcut that switches the layout on this desktop.
     pub layout_switch: LayoutSwitchShortcut,
+    /// Repair doubled capitals and Caps Lock accidents.
+    pub autocorrect_caps: bool,
+    /// Switch all-caps abbreviations typed in the other layout.
+    pub autocorrect_abbreviations: bool,
     /// Replace words with their single nearest dictionary word.
     pub autocorrect_nearest: bool,
     /// Master sound toggle.
@@ -256,6 +260,8 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             auto_switch: true,
+            autocorrect_caps: true,
+            autocorrect_abbreviations: true,
             autocorrect_nearest: false,
             hard_exclusions: false,
             paste_shortcut: PasteShortcut::CtrlV,
@@ -443,6 +449,10 @@ impl Config {
             "indicator-pinned" => self.indicator_pinned = parse_bool(line, value)?,
             "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
+            "autocorrect-caps" => self.autocorrect_caps = parse_bool(line, value)?,
+            "autocorrect-abbreviations" => {
+                self.autocorrect_abbreviations = parse_bool(line, value)?;
+            }
             "autocorrect-nearest" => self.autocorrect_nearest = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
             "translit-en" => self.translit_en = parse_optional_path(value),
@@ -581,6 +591,8 @@ impl Config {
             "indicator-pinned" => Some(self.indicator_pinned.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
+            "autocorrect-caps" => Some(self.autocorrect_caps.to_string()),
+            "autocorrect-abbreviations" => Some(self.autocorrect_abbreviations.to_string()),
             "autocorrect-nearest" => Some(self.autocorrect_nearest.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
             "translit-en" => self.translit_en.clone(),
@@ -654,6 +666,11 @@ impl Config {
             self.floating_indicator
         ));
         out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
+        out.push_str(&format!("autocorrect-caps = {}\n", self.autocorrect_caps));
+        out.push_str(&format!(
+            "autocorrect-abbreviations = {}\n",
+            self.autocorrect_abbreviations
+        ));
         out.push_str(&format!(
             "autocorrect-nearest = {}\n",
             self.autocorrect_nearest

@@ -913,6 +913,8 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     )
     .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
+    agent.set_autocorrect_caps(config.autocorrect_caps);
+    agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
     agent.set_autocorrect_nearest(config.autocorrect_nearest);
     agent.set_snippets(SnippetSet::new(
         config
@@ -1958,6 +1960,8 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     )
     .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
+    agent.set_autocorrect_caps(config.autocorrect_caps);
+    agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
     agent.set_autocorrect_nearest(config.autocorrect_nearest);
     agent.set_snippets(SnippetSet::new(
         config

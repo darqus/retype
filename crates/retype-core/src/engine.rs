@@ -55,6 +55,10 @@ pub struct Engine {
     active_layout: String,
     last_switch: Option<LastSwitch>,
     autocorrect: bool,
+    /// Repair doubled capitals and Caps Lock accidents.
+    autocorrect_caps: bool,
+    /// Switch all-caps abbreviations typed in the other layout.
+    autocorrect_abbreviations: bool,
     /// Also replace a word with its single nearest dictionary word.
     autocorrect_nearest: bool,
     /// Decide before a word ends when its prefix is hopeless, like Punto.
@@ -86,6 +90,8 @@ impl Engine {
             active_layout,
             last_switch: None,
             autocorrect: true,
+            autocorrect_caps: true,
+            autocorrect_abbreviations: true,
             // The original only repairs capitals, Caps Lock, and
             // abbreviations; nearest-word replacement is opt-in.
             autocorrect_nearest: false,
@@ -147,6 +153,16 @@ impl Engine {
     /// Whether autocorrection is enabled.
     pub fn autocorrect(&self) -> bool {
         self.autocorrect
+    }
+
+    /// Enable or disable capital and Caps Lock repair.
+    pub fn set_autocorrect_caps(&mut self, enabled: bool) {
+        self.autocorrect_caps = enabled;
+    }
+
+    /// Enable or disable abbreviation switching.
+    pub fn set_autocorrect_abbreviations(&mut self, enabled: bool) {
+        self.autocorrect_abbreviations = enabled;
     }
 
     /// Enable or disable nearest-word correction.
@@ -365,7 +381,11 @@ impl Engine {
         // Typo corrections come before layout switching, after rules and
         // snippets.
         if is_final && self.autocorrect {
-            if let Some(fixed) = crate::caps::fix_capitalization(&token.core) {
+            if let Some(fixed) = self
+                .autocorrect_caps
+                .then(|| crate::caps::fix_capitalization(&token.core))
+                .flatten()
+            {
                 let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
                 return self.commit(
                     self.active_layout.clone(),
@@ -447,6 +467,7 @@ impl Engine {
         // Short all-caps tokens are skipped as too short by the detector, but
         // they are often a whole abbreviation typed in the wrong layout.
         if self.autocorrect
+            && self.autocorrect_abbreviations
             && is_abbreviation(&probe)
             && !self.detector.knows(&probe, &active.language)
             && self.detector.knows(&converted, &target.language)
@@ -1039,6 +1060,28 @@ mod tests {
             EngineAction::Switch { converted, .. } => assert_eq!(converted, "Привет "),
             other => panic!("expected a correction, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn caps_repair_can_be_disabled() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        engine.set_autocorrect_caps(false);
+        assert_eq!(type_text(&mut engine, "пРИВЕТ "), EngineAction::None);
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        assert!(matches!(
+            type_text(&mut engine, "пРИВЕТ "),
+            EngineAction::Switch { converted, .. } if converted == "Привет "
+        ));
+    }
+
+    #[test]
+    fn abbreviation_switch_can_be_disabled() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        engine.set_autocorrect_abbreviations(false);
+        assert_eq!(type_text(&mut engine, "США "), EngineAction::None);
     }
 
     #[test]

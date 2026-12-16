@@ -226,6 +226,17 @@ for an installed sound theme (see
 .B retype sound list
 for the names), or the path of a sound file.
 .PP
+.B translit-en
+and
+.B translit-ru
+point at extra transliteration tables (English to Russian and Russian to
+English). Each line is a
+.I source = target
+mapping,
+.B #
+starts a comment, and a longer source wins over a shorter one or the
+built-in table.
+.PP
 Run
 .B retype config list
 for every key and its current value.

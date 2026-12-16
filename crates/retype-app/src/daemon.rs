@@ -560,7 +560,7 @@ pub(crate) fn handle_app_hotkey(id: &str) -> bool {
     match id {
         "open-settings" => open_settings_window(),
         "convert-clipboard" => {
-            let _ = run_clipboard_command(&["convert".to_string()]);
+            let _ = run_clipboard_command(&["convert".to_string()], None);
         }
         "clipboard-history" => spawn_self(&["history", "view"]),
         "open-diary" => spawn_self(&["diary", "view"]),
@@ -824,7 +824,37 @@ pub(crate) fn configure_agent(agent: &mut Agent, config: &Config) {
     );
     agent.set_shift_switch(config.shift_switch);
     agent.set_alt_tap_undo(config.alt_tap_undo);
+    configure_transliteration(config);
     agent.set_ignore_hotkeys_when_paused(config.ignore_hotkeys_paused);
+}
+
+/// Install user transliteration tables, when configured.
+///
+/// A missing or malformed file is reported and the built-in table stays.
+pub(crate) fn configure_transliteration(config: &Config) {
+    fn load(path: Option<&str>) -> Vec<(String, String)> {
+        let Some(path) = path else {
+            return Vec::new();
+        };
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("retype: {path}: {error}");
+                return Vec::new();
+            }
+        };
+        match retype_core::text_tools::parse_translit_table(&text) {
+            Ok(table) => table,
+            Err(error) => {
+                eprintln!("retype: {path}: {error}");
+                Vec::new()
+            }
+        }
+    }
+    retype_core::text_tools::set_user_transliteration(
+        load(config.translit_ru.as_deref()),
+        load(config.translit_en.as_deref()),
+    );
 }
 
 /// Remember a rule suggestion and tell the user how to accept it.

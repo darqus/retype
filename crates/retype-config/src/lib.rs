@@ -198,6 +198,10 @@ pub struct Config {
     pub autocorrect: bool,
     /// Optional custom English dictionary (.dic or plain word list).
     pub dictionary_en: Option<String>,
+    /// Extra transliteration table for English to Russian.
+    pub translit_en: Option<String>,
+    /// Extra transliteration table for Russian to English.
+    pub translit_ru: Option<String>,
     /// Optional custom Russian dictionary (.dic or plain word list).
     pub dictionary_ru: Option<String>,
     /// Layout ids used as the conversion pair.
@@ -276,6 +280,8 @@ impl Default for Config {
             floating_indicator: false,
             autocorrect: true,
             dictionary_en: None,
+            translit_en: None,
+            translit_ru: None,
             dictionary_ru: None,
             layout_a: "en".to_string(),
             layout_b: "ru".to_string(),
@@ -439,6 +445,8 @@ impl Config {
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
             "autocorrect-nearest" => self.autocorrect_nearest = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
+            "translit-en" => self.translit_en = parse_optional_path(value),
+            "translit-ru" => self.translit_ru = parse_optional_path(value),
             "dictionary-ru" => self.dictionary_ru = parse_optional_path(value),
             "layout-a" => self.layout_a = parse_layout_id(line, value)?,
             "layout-b" => self.layout_b = parse_layout_id(line, value)?,
@@ -575,6 +583,8 @@ impl Config {
             "autocorrect" => Some(self.autocorrect.to_string()),
             "autocorrect-nearest" => Some(self.autocorrect_nearest.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
+            "translit-en" => self.translit_en.clone(),
+            "translit-ru" => self.translit_ru.clone(),
             "dictionary-ru" => self.dictionary_ru.clone(),
             "layout-a" => Some(self.layout_a.clone()),
             "layout-b" => Some(self.layout_b.clone()),
@@ -650,6 +660,12 @@ impl Config {
         ));
         if let Some(path) = &self.dictionary_en {
             out.push_str(&format!("dictionary-en = {path}\n"));
+        }
+        if let Some(path) = &self.translit_en {
+            out.push_str(&format!("translit-en = {path}\n"));
+        }
+        if let Some(path) = &self.translit_ru {
+            out.push_str(&format!("translit-ru = {path}\n"));
         }
         if let Some(path) = &self.dictionary_ru {
             out.push_str(&format!("dictionary-ru = {path}\n"));

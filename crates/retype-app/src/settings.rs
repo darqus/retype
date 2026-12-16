@@ -621,6 +621,24 @@ pub(crate) fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
             ),
             "/usr/share/hunspell/ru_RU.dic",
         ),
+        (
+            "translit-en",
+            t(
+                language,
+                "Extra transliteration table, English to Russian",
+                "Доп. таблица транслитерации, английский → русский",
+            ),
+            "",
+        ),
+        (
+            "translit-ru",
+            t(
+                language,
+                "Extra transliteration table, Russian to English",
+                "Доп. таблица транслитерации, русский → английский",
+            ),
+            "",
+        ),
     ] {
         let current = config.get(key).unwrap_or_else(|| fallback.to_string());
         if let Some(value) = dialogs.entry(label, &current) {

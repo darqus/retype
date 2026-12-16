@@ -209,7 +209,7 @@ impl ksni::Tray for RetypeTray {
                 label: i18n::tr(self.language, Msg::ConvertClipboard).into(),
                 icon_name: "edit-paste".into(),
                 activate: Box::new(|_| {
-                    let _ = crate::run_clipboard_command(&["convert".to_string()]);
+                    let _ = crate::run_clipboard_command(&["convert".to_string()], None);
                 }),
                 ..Default::default()
             }

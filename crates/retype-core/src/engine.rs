@@ -246,7 +246,9 @@ impl Engine {
     /// it works before the word is finished.
     pub fn convert_last(&mut self) -> EngineAction {
         let Some(token) = self.buffer.current() else {
-            return EngineAction::None;
+            // Nothing is being typed: like the original's Break key, also
+            // undo the conversion that just happened.
+            return self.undo();
         };
         if !token.is_usable() || !token.core.chars().all(char::is_alphabetic) {
             return EngineAction::None;
@@ -748,8 +750,23 @@ mod tests {
     fn manual_conversion_needs_a_pending_word() {
         let mut engine = Engine::default_ru_en();
         assert_eq!(engine.convert_last(), EngineAction::None);
-        type_text(&mut engine, "ltkf ");
-        assert_eq!(engine.convert_last(), EngineAction::None);
+    }
+
+    #[test]
+    fn pause_after_a_switch_reverses_it() {
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ghbdtn ");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "привет ".into(),
+                converted: "ghbdtn ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+        assert_eq!(engine.active_layout(), "en");
     }
 
     #[test]

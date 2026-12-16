@@ -1792,6 +1792,8 @@ mod tests {
                 .unwrap_or_else(|| panic!("no keycode for keysym 0x{keysym:x}"));
             platform.fake_key(keycode, true).unwrap();
             platform.fake_key(keycode, false).unwrap();
+            // Injection is batched now: flush before polling for the event.
+            platform.conn.flush().unwrap();
 
             let deadline = Instant::now() + Duration::from_secs(2);
             let mut fired = None;

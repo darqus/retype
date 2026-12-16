@@ -42,6 +42,9 @@ N/A not applicable on Linux.
 - ❌ Configurable expansion key (Space/Enter/Tab/hotkey): every terminator
   expands today.
 - ✅ Typo repair (doubled capital, Caps Lock, abbreviations).
+- ✅ Edit-distance correction is opt-in (`autocorrect-nearest`, default off):
+  it rewrote plausible abbreviations (`Intl` -> `Into`), while the original
+  only repairs capitals, Caps Lock, and abbreviations.
 
 ## Clipboard
 

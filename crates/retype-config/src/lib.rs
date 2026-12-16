@@ -158,6 +158,8 @@ pub struct Config {
     pub injection: InjectionMode,
     /// Shortcut that switches the layout on this desktop.
     pub layout_switch: LayoutSwitchShortcut,
+    /// Replace words with their single nearest dictionary word.
+    pub autocorrect_nearest: bool,
     /// Master sound toggle.
     pub sound: bool,
     /// Sound choices per feedback event.
@@ -250,6 +252,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             auto_switch: true,
+            autocorrect_nearest: false,
             hard_exclusions: false,
             paste_shortcut: PasteShortcut::CtrlV,
             injection: InjectionMode::LayoutSwitch,
@@ -434,6 +437,7 @@ impl Config {
             "indicator-pinned" => self.indicator_pinned = parse_bool(line, value)?,
             "floating-indicator" => self.floating_indicator = parse_bool(line, value)?,
             "autocorrect" => self.autocorrect = parse_bool(line, value)?,
+            "autocorrect-nearest" => self.autocorrect_nearest = parse_bool(line, value)?,
             "dictionary-en" => self.dictionary_en = parse_optional_path(value),
             "dictionary-ru" => self.dictionary_ru = parse_optional_path(value),
             "layout-a" => self.layout_a = parse_layout_id(line, value)?,
@@ -569,6 +573,7 @@ impl Config {
             "indicator-pinned" => Some(self.indicator_pinned.to_string()),
             "floating-indicator" => Some(self.floating_indicator.to_string()),
             "autocorrect" => Some(self.autocorrect.to_string()),
+            "autocorrect-nearest" => Some(self.autocorrect_nearest.to_string()),
             "dictionary-en" => self.dictionary_en.clone(),
             "dictionary-ru" => self.dictionary_ru.clone(),
             "layout-a" => Some(self.layout_a.clone()),
@@ -639,6 +644,10 @@ impl Config {
             self.floating_indicator
         ));
         out.push_str(&format!("autocorrect = {}\n", self.autocorrect));
+        out.push_str(&format!(
+            "autocorrect-nearest = {}\n",
+            self.autocorrect_nearest
+        ));
         if let Some(path) = &self.dictionary_en {
             out.push_str(&format!("dictionary-en = {path}\n"));
         }

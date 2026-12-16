@@ -224,6 +224,11 @@ impl Agent {
         self.engine.autocorrect()
     }
 
+    /// Enable or disable nearest-word correction.
+    pub fn set_autocorrect_nearest(&mut self, enabled: bool) {
+        self.engine.set_autocorrect_nearest(enabled);
+    }
+
     /// Decide before a word ends when its prefix is hopeless. Only safe where
     /// the platform switches the layout immediately.
     pub fn set_early_switch(&mut self, enabled: bool) {
@@ -786,6 +791,7 @@ mod tests {
     #[test]
     fn autocorrects_a_misspelled_word() {
         let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_autocorrect_nearest(true);
         agent.set_active_layout("en");
         assert_eq!(
             typed(&mut agent, "teh "),
@@ -1085,6 +1091,15 @@ mod tests {
         agent.on_key(press(Key::Char('a')));
         agent.apply_script_layout();
         assert_eq!(agent.active_layout(), "us");
+    }
+
+    #[test]
+    fn probe_intl_pipeline() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        for c in "Intl ".chars() {
+            let action = agent.on_key(press(Key::Char(c)));
+            eprintln!("after {c:?}: {action:?} active={}", agent.active_layout());
+        }
     }
 
     #[test]

@@ -448,6 +448,10 @@ pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         &[
             ("auto-switch".to_string(), config.auto_switch),
             ("autocorrect".to_string(), config.autocorrect),
+            (
+                "autocorrect-nearest".to_string(),
+                config.autocorrect_nearest,
+            ),
             ("sound".to_string(), config.sound),
             ("learn-suggestions".to_string(), config.learn_suggestions),
             ("shift-switch".to_string(), config.shift_switch),
@@ -461,6 +465,7 @@ pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         for key in [
             "auto-switch",
             "autocorrect",
+            "autocorrect-nearest",
             "sound",
             "learn-suggestions",
             "shift-switch",

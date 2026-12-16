@@ -72,6 +72,9 @@ retype \- keyboard layout switcher
 \fBdata\fR \fIstatus|delete\fR
 .br
 .B retype
+\fBsound\fR \fIlist [event]|preview <value>|set <event> <value>|import <event> <file>|reset [event]\fR
+.br
+.B retype
 \fB\-\-autostart-enable\fR | \fB\-\-autostart-disable\fR | \fB\-\-autostart-status\fR
 .br
 .B retype
@@ -165,6 +168,10 @@ signing keys.
 .B data \fIstatus|delete\fR
 Inspect or delete all local Retype data.
 .TP
+.B sound \fIlist [event]|preview <value>|set <event> <value>|import <event> <file>|reset [event]\fR
+List the available feedback sounds, preview one, choose one per event, or
+copy a custom file into the data directory and use it.
+.TP
 .B \-\-diagnose
 Print the session, layouts, configuration, and backend capabilities.
 .TP
@@ -199,7 +206,25 @@ Frequently used keys:
   exclude-exe = keeper
   exclude-title = Банк
   hotkey-convert-last-word = pause
+  sound-switch = chime
+  sound-cancelled = system:freedesktop/bell
 .fi
+.PP
+Sound values are
+.B off
+(or empty),
+.B beep
+(the terminal bell), a bundled sound name
+.RB ( click ,
+.B tick
+,
+.B chime
+,
+.BR pop ),
+.B system:<theme>/<name>
+for an installed sound theme (see
+.B retype sound list
+for the names), or the path of a sound file.
 .PP
 Run
 .B retype config list

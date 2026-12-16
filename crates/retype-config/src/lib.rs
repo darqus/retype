@@ -22,8 +22,10 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// Per-event sound choices.
 ///
-/// Values are `off`, `click` (the bundled tick), `beep` (the system bell), or
-/// a path to a WAV file. An event that was never set uses its default.
+/// Values are `off`, `beep` (the system bell), a bundled sound name
+/// (`click`, `tick`, `chime`, `pop`), `system:<theme>/<name>` for an
+/// installed sound theme, or a path to a sound file. An event that was never
+/// set uses its default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SoundSettings {
     events: Vec<(String, String)>,

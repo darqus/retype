@@ -159,7 +159,7 @@ Total: 120 requirements — ✅ 100 · 🟡 14 · 🟠 6 · ❌ 0.
 | Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |
-| Sound events | ✅ | `sound-<event> = off|click|beep|/path.wav` per event; master toggle keeps the choices |
+| Sound events | ✅ | `sound-<event> = off|beep|click|tick|chime|pop|system:<theme>/<name>|/path` per event; `retype sound list|preview|set|import|reset`; master toggle keeps the choices |
 | Non-blocking sound playback | ✅ |  |
 
 ## text-history

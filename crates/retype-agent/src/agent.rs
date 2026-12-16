@@ -92,6 +92,9 @@ pub struct Agent {
     short_press: Option<Modifier>,
     short_press_window: Duration,
     short_press_start: Option<Instant>,
+    /// Tap Alt alone to convert the pending word or undo the last switch.
+    alt_tap_undo: bool,
+    alt_press_start: Option<Instant>,
     shift_used_for_text: bool,
     shift_held: bool,
     /// Map left/right Shift tapped alone to the two layouts.
@@ -121,6 +124,8 @@ impl Agent {
             short_press: None,
             short_press_window: Duration::from_millis(250),
             short_press_start: None,
+            alt_tap_undo: true,
+            alt_press_start: None,
             shift_used_for_text: false,
             shift_held: false,
             shift_switch: true,
@@ -255,6 +260,12 @@ impl Agent {
         self.short_press_start = None;
     }
 
+    /// Enable or disable Alt-tap conversion/undo.
+    pub fn set_alt_tap_undo(&mut self, enabled: bool) {
+        self.alt_tap_undo = enabled;
+        self.alt_press_start = None;
+    }
+
     /// Enable or disable left/right Shift switching the layout when tapped.
     pub fn set_shift_switch(&mut self, enabled: bool) {
         self.shift_switch = enabled;
@@ -364,10 +375,24 @@ impl Agent {
                 }
                 return AgentAction::None;
             }
+            if *modifier == Modifier::Alt && self.alt_tap_undo {
+                let alone = !event.ctrl && !event.shift && !event.meta;
+                if event.pressed {
+                    self.alt_press_start = alone.then(Instant::now);
+                } else if let Some(start) = self.alt_press_start.take() {
+                    if start.elapsed() <= self.short_press_window {
+                        // Like Pause: convert the pending word, or undo the
+                        // conversion that just happened.
+                        return agent_action(self.engine.convert_last());
+                    }
+                }
+                return AgentAction::None;
+            }
         }
         if event.pressed {
             // Any other key breaks a pending short press.
             self.short_press_start = None;
+            self.alt_press_start = None;
         }
         if !event.pressed {
             return AgentAction::None;
@@ -1060,6 +1085,44 @@ mod tests {
         agent.on_key(press(Key::Char('a')));
         agent.apply_script_layout();
         assert_eq!(agent.active_layout(), "us");
+    }
+
+    #[test]
+    fn alt_tap_converts_the_pending_word() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        for c in "ltkf".chars() {
+            agent.on_key(press(Key::Char(c)));
+        }
+        assert_eq!(
+            agent.on_key(press(Key::Modifier(Modifier::Alt))),
+            AgentAction::None
+        );
+        assert!(matches!(
+            agent.on_key(release(Key::Modifier(Modifier::Alt))),
+            AgentAction::Switch { .. }
+        ));
+    }
+
+    #[test]
+    fn alt_in_a_chord_does_not_convert() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        for c in "ltkf".chars() {
+            agent.on_key(press(Key::Char(c)));
+        }
+        agent.on_key(press(Key::Modifier(Modifier::Alt)));
+        // A key pressed while Alt is held cancels the tap.
+        agent.on_key(KeyEvent {
+            key: Key::Char('x'),
+            pressed: true,
+            ctrl: false,
+            alt: true,
+            shift: false,
+            meta: false,
+        });
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Alt))),
+            AgentAction::None
+        );
     }
 
     #[test]

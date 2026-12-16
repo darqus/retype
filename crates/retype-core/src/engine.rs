@@ -972,6 +972,16 @@ mod tests {
     }
 
     #[test]
+    fn a_plausible_prefix_is_not_switched_early() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_early_switch(true);
+        for c in "Intl".chars() {
+            let action = engine.on_char(c);
+            assert!(action.is_none(), "switched early at {c:?}: {action:?}");
+        }
+    }
+
+    #[test]
     fn a_hopeless_prefix_switches_before_the_word_ends() {
         let mut engine = Engine::default_ru_en();
         engine.set_early_switch(true);

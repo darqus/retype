@@ -823,6 +823,7 @@ pub(crate) fn configure_agent(agent: &mut Agent, config: &Config) {
         Duration::from_millis(config.short_press_ms),
     );
     agent.set_shift_switch(config.shift_switch);
+    agent.set_alt_tap_undo(config.alt_tap_undo);
     agent.set_ignore_hotkeys_when_paused(config.ignore_hotkeys_paused);
 }
 

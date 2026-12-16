@@ -985,6 +985,7 @@ pub(crate) fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         &[
             ("clipboard-history".to_string(), config.clipboard_history),
             ("clipboard-persist".to_string(), config.clipboard_persist),
+            ("clipboard-result".to_string(), config.clipboard_result),
             ("diary".to_string(), config.diary),
             ("diary-clipboard".to_string(), config.diary_clipboard),
         ],
@@ -992,6 +993,7 @@ pub(crate) fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
         for key in [
             "clipboard-history",
             "clipboard-persist",
+            "clipboard-result",
             "diary",
             "diary-clipboard",
         ] {

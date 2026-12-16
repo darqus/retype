@@ -55,7 +55,8 @@ N/A not applicable on Linux.
 - ✅ History (30 default, persist option, view/copy/clear).
 - ✅ Clipboard tools (layout, transliteration, case).
 - ✅ Paste without formatting (`hotkey-paste-plain`).
-- ❌ Result window after converting the clipboard.
+- ✅ Result window after converting the clipboard (`clipboard-result`,
+  non-blocking zenity dialog with a notification fallback).
 
 ## Diary
 

@@ -4,7 +4,7 @@
 //! portal-only mode used when input access is denied.
 
 use super::{
-    commands::{confirm, run_clipboard_command},
+    commands::{confirm, convert_clipboard},
     dictionaries, field_text, input_access, secure_input, sound, text_history, tray, update, BUILD,
     VERSION,
 };
@@ -556,17 +556,54 @@ pub(crate) fn spawn_self(args: &[&str]) {
 /// Handle hotkeys that act on the application rather than on the text.
 ///
 /// Returns whether the id was handled.
-pub(crate) fn handle_app_hotkey(id: &str) -> bool {
+pub(crate) fn handle_app_hotkey(id: &str, config: &Config) -> bool {
     match id {
         "open-settings" => open_settings_window(),
         "convert-clipboard" => {
-            let _ = run_clipboard_command(&["convert".to_string()], None);
+            match convert_clipboard(retype_agent::clipboard::ClipboardTool::Convert) {
+                Ok(result) => {
+                    if config.clipboard_result {
+                        show_result_window(&result);
+                    }
+                }
+                Err(error) => eprintln!("retype: {error}"),
+            }
         }
         "clipboard-history" => spawn_self(&["history", "view"]),
         "open-diary" => spawn_self(&["diary", "view"]),
         _ => return false,
     }
     true
+}
+
+/// Show a converted clipboard text in a dialog, without blocking the daemon.
+pub(crate) fn show_result_window(text: &str) {
+    // Zenity reads Pango markup in --text, so escape the text.
+    let escaped = markup_escape(text);
+    let shown = ProcessCommand::new("zenity")
+        .args(["--info", "--title=Retype", &format!("--text={escaped}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .is_ok();
+    if !shown {
+        notify_user(text);
+    }
+}
+
+/// Escape text for a Pango markup attribute.
+fn markup_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// Restart after the privileged input backend failed.
@@ -1217,7 +1254,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     notify_user("Not while secure input is active");
                     continue;
                 }
-                if handle_app_hotkey(&id) {
+                if handle_app_hotkey(&id, &config) {
                     continue;
                 }
                 let hotkey_action = agent.on_hotkey(&id);
@@ -1578,7 +1615,7 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
             notify_user("Selection conversion needs input access");
             continue;
         }
-        if handle_app_hotkey(&id) {
+        if handle_app_hotkey(&id, &config) {
             continue;
         }
         match agent.on_hotkey(&id) {
@@ -2313,7 +2350,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 notify_user("Not while secure input is active");
                 continue;
             }
-            if handle_app_hotkey(&id) {
+            if handle_app_hotkey(&id, &config) {
                 continue;
             }
             action = agent.on_hotkey(&id);
@@ -2934,5 +2971,12 @@ mod tests {
     #[test]
     fn different_key_counts_are_refused() {
         assert!(pair_layouts(layout("a", 3), layout("b", 4)).is_none());
+    }
+
+    #[test]
+    fn result_markup_is_escaped() {
+        // Zenity reads the text as Pango markup.
+        assert_eq!(markup_escape("a<b>&c"), "a&lt;b&gt;&amp;c");
+        assert_eq!(markup_escape("привет"), "привет");
     }
 }

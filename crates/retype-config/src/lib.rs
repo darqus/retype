@@ -226,6 +226,8 @@ pub struct Config {
     pub clipboard_max_entry: usize,
     /// Keep the clipboard history on disk instead of memory only.
     pub clipboard_persist: bool,
+    /// Show the converted clipboard text in a window.
+    pub clipboard_result: bool,
     /// Opt-in typing diary.
     pub diary: bool,
     /// Also record copied text in the diary.
@@ -298,6 +300,7 @@ impl Default for Config {
             clipboard_capacity: 30,
             clipboard_max_entry: 100_000,
             clipboard_persist: false,
+            clipboard_result: false,
             diary: false,
             diary_clipboard: false,
             diary_in_excluded: false,
@@ -465,6 +468,7 @@ impl Config {
             "clipboard-capacity" => self.clipboard_capacity = parse_usize(line, value)?,
             "clipboard-max-entry" => self.clipboard_max_entry = parse_usize(line, value)?,
             "clipboard-persist" => self.clipboard_persist = parse_bool(line, value)?,
+            "clipboard-result" => self.clipboard_result = parse_bool(line, value)?,
             "diary" => self.diary = parse_bool(line, value)?,
             "diary-clipboard" => self.diary_clipboard = parse_bool(line, value)?,
             "diary-in-excluded" => self.diary_in_excluded = parse_bool(line, value)?,
@@ -605,6 +609,7 @@ impl Config {
             "clipboard-capacity" => Some(self.clipboard_capacity.to_string()),
             "clipboard-max-entry" => Some(self.clipboard_max_entry.to_string()),
             "clipboard-persist" => Some(self.clipboard_persist.to_string()),
+            "clipboard-result" => Some(self.clipboard_result.to_string()),
             "diary" => Some(self.diary.to_string()),
             "diary-clipboard" => Some(self.diary_clipboard.to_string()),
             "diary-in-excluded" => Some(self.diary_in_excluded.to_string()),
@@ -700,6 +705,7 @@ impl Config {
             self.clipboard_max_entry
         ));
         out.push_str(&format!("clipboard-persist = {}\n", self.clipboard_persist));
+        out.push_str(&format!("clipboard-result = {}\n", self.clipboard_result));
         out.push_str(&format!("diary = {}\n", self.diary));
         out.push_str(&format!("diary-clipboard = {}\n", self.diary_clipboard));
         out.push_str(&format!("diary-in-excluded = {}\n", self.diary_in_excluded));

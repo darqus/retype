@@ -184,6 +184,9 @@ async fn monitor(
             Err(_) => known.store(false, Ordering::Relaxed),
         }
     }
+    // The event stream ended (the accessibility bus went away): focus changes
+    // are no longer visible, so the last role must not stay "known".
+    known.store(false, Ordering::Relaxed);
     Ok(())
 }
 

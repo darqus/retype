@@ -140,16 +140,23 @@ fn path_eq(a: &Path, b: &Path) -> bool {
     a == b
 }
 
-#[cfg(windows)]
 fn path_starts_with(a: &Path, b: &Path) -> bool {
+    let mut rest = a.components();
+    b.components().all(|want| {
+        rest.next()
+            .is_some_and(|have| component_eq(have.as_os_str(), want.as_os_str()))
+    })
+}
+
+#[cfg(windows)]
+fn component_eq(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
     a.to_string_lossy()
-        .to_lowercase()
-        .starts_with(&b.to_string_lossy().to_lowercase())
+        .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 #[cfg(not(windows))]
-fn path_starts_with(a: &Path, b: &Path) -> bool {
-    a.starts_with(b)
+fn component_eq(a: &std::ffi::OsStr, b: &std::ffi::OsStr) -> bool {
+    a == b
 }
 
 #[cfg(test)]
@@ -197,6 +204,14 @@ mod tests {
         let app = app("/opt/games/quake/quake", "quake", "Quake");
         assert!(ExclusionEntry::new(ExclusionKind::Folder, "/opt/games").matches(&app));
         assert!(!ExclusionEntry::new(ExclusionKind::Folder, "/opt/work").matches(&app));
+    }
+
+    #[test]
+    fn folder_match_respects_component_boundaries() {
+        let sibling = app("/opt/games2/quake", "quake", "Quake");
+        assert!(!ExclusionEntry::new(ExclusionKind::Folder, "/opt/games").matches(&sibling));
+        let inside = app("/opt/games/quake", "quake", "Quake");
+        assert!(ExclusionEntry::new(ExclusionKind::Folder, "/opt/games").matches(&inside));
     }
 
     #[test]

@@ -135,11 +135,14 @@ pub(crate) fn run_config_command(args: &[String], path: Option<&std::path::Path>
             }
         }
         Some("set") => {
-            let (Some(key), Some(value)) = (args.get(1), args.get(2)) else {
+            let (Some(key), Some(_)) = (args.get(1), args.get(2)) else {
                 eprintln!("retype: `config set` needs a key and a value");
                 return ExitCode::FAILURE;
             };
-            if let Err(error) = config.set(key, value) {
+            // Join like the other commands so an unquoted value with spaces
+            // is not silently cut; an explicit empty argument still clears.
+            let value = args[2..].join(" ");
+            if let Err(error) = config.set(key, &value) {
                 eprintln!("retype: {error}");
                 return ExitCode::FAILURE;
             }

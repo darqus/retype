@@ -173,6 +173,8 @@ impl Diary {
 
     /// Parse the persistence format. Unknown lines are rejected.
     pub fn from_text(text: &str) -> Result<Self, String> {
+        // Windows editors may add a UTF-8 BOM before the header.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut diary = Self::default();
         let mut lines = text.lines();
         match lines.next() {
@@ -338,6 +340,12 @@ mod tests {
     #[test]
     fn text_requires_the_header() {
         assert!(Diary::from_text("1\t\t\ttext\n").is_err());
+    }
+
+    #[test]
+    fn a_byte_order_mark_before_the_header_is_ignored() {
+        let text = format!("\u{feff}{HEADER}\n1\tapp\twin\ttext\n");
+        assert_eq!(Diary::from_text(&text).unwrap().len(), 1);
     }
 
     #[test]

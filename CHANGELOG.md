@@ -25,6 +25,9 @@ Current in-development version: 0.1.0.
 - Global hotkeys on X11 grabs, evdev chords, and the portal, with `pause` and
   `f1`–`f24` chords; Pause converts the last word and Shift+Pause the
   selection.
+- Alt tap converts the pending word or undoes the last switch
+  (`alt-tap-undo`), matching the macOS original.
+- Diary export to RTF (readable records) when the path ends with `.rtf`.
 - Feedback sounds: four synthesized built-ins (`click`, `tick`, `chime`,
   `pop`), system sound themes (`system:<theme>/<name>`), custom files imported
   into the data directory, and the `retype sound` command.

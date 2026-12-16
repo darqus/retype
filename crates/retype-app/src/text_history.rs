@@ -466,7 +466,7 @@ pub fn run_history_command(args: &[String], config_path: Option<&Path>) -> ExitC
 }
 
 /// `retype diary list|search <query>|export <path>|clear`
-pub fn run_diary_command(args: &[String]) -> ExitCode {
+pub fn run_diary_command(args: &[String], config_path: Option<&Path>) -> ExitCode {
     let mut diary = load_diary();
     match args.first().map(String::as_str) {
         Some("list") | None => {
@@ -526,7 +526,7 @@ pub fn run_diary_command(args: &[String]) -> ExitCode {
             }
         }
         Some("save") => {
-            let config = Config::load(None).unwrap_or_default();
+            let config = Config::load(config_path).unwrap_or_default();
             let history = load_history(&config);
             let Some(text) = entry_at(&history, args.get(1)) else {
                 return ExitCode::FAILURE;

@@ -337,6 +337,50 @@ pub fn remove_history_file(path: Option<PathBuf>) -> bool {
     }
 }
 
+/// Export text for the diary: readable records as RTF for an `.rtf` path,
+/// the plain storage format otherwise.
+fn diary_export(diary: &Diary, path: &str) -> String {
+    if !path.to_lowercase().ends_with(".rtf") {
+        return diary.export_text();
+    }
+    let mut body = String::new();
+    for record in diary.records() {
+        body.push_str(&format!(
+            "[{}] {}: {}\n",
+            stamp(record.timestamp),
+            record.application.as_deref().unwrap_or("?"),
+            record.text
+        ));
+    }
+    format!(
+        "{{\\rtf1\\ansi\\deff0{{\\fonttbl{{\\f0\\fswiss Helvetica;}}}}\\f0\\fs20 {}}}",
+        rtf_escape(&body)
+    )
+}
+
+/// Escape text for an RTF document.
+fn rtf_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '{' => out.push_str("\\{"),
+            '}' => out.push_str("\\}"),
+            '\n' => out.push_str("\\par\n"),
+            '\r' => {}
+            ' '..='~' => out.push(c),
+            c => {
+                // RTF writes non-ASCII as UTF-16 code units.
+                let mut units = [0u16; 2];
+                for unit in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{}?", *unit as i16));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Write an exported file with user-only permissions.
 ///
 /// The diary holds typed text, so an export must not be world-readable just
@@ -498,7 +542,7 @@ pub fn run_diary_command(args: &[String], config_path: Option<&Path>) -> ExitCod
                 eprintln!("retype: diary export needs a path");
                 return ExitCode::FAILURE;
             };
-            match write_export(path, &diary.export_text()) {
+            match write_export(path, &diary_export(&diary, path)) {
                 Ok(()) => {
                     println!("exported to {path}");
                     ExitCode::SUCCESS
@@ -911,6 +955,23 @@ mod tests {
             assert_eq!(file_mode, 0o600);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rtf_export_escapes_and_encodes() {
+        assert_eq!(rtf_escape("a{b}\\c"), "a\\{b\\}\\\\c");
+        assert!(rtf_escape("привет").starts_with("\\u"));
+        assert!(rtf_escape("🦀").contains("\\u-"));
+        let mut diary = Diary::new();
+        diary.set_enabled(true);
+        diary.set_min_words(1);
+        diary.record(0, Some("app"), None, "text");
+        let rtf = diary_export(&diary, "diary.rtf");
+        assert!(rtf.starts_with("{\\rtf1"), "{rtf}");
+        assert!(rtf.ends_with('}'), "{rtf}");
+        assert!(rtf.contains("app"));
+        // A non-RTF path keeps the storage format.
+        assert_eq!(diary_export(&diary, "diary.txt"), diary.export_text());
     }
 
     #[test]

@@ -54,7 +54,7 @@ N/A not applicable on Linux.
 
 - ✅ Recording per window, word minimum, retention, excluded applications.
 - ✅ Sources: clipboard auto-save, selected text on demand.
-- 🟡 Viewer: list/search/copy/delete and text export; RTF export is missing.
+- ✅ Viewer: list/search/copy/delete and text or RTF export (an `.rtf` path).
 - ✅ Password encryption.
 
 ## Exceptions

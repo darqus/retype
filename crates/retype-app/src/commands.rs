@@ -61,7 +61,7 @@ pub(crate) fn run_tool_command(
 }
 
 pub(crate) fn run_clipboard_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
-    use retype_agent::clipboard::{transform, ClipboardTool};
+    use retype_agent::clipboard::ClipboardTool;
 
     let tool = match args.first().map(String::as_str) {
         Some("convert") => ClipboardTool::Convert,
@@ -75,44 +75,39 @@ pub(crate) fn run_clipboard_command(args: &[String], path: Option<&std::path::Pa
             return ExitCode::FAILURE;
         }
     };
-    let mut platform = match X11Platform::connect() {
-        Ok(platform) => platform,
-        Err(error) => {
-            eprintln!("retype: {error}");
-            return ExitCode::FAILURE;
+    match convert_clipboard(tool) {
+        Ok(converted) => {
+            println!("{converted}");
+            ExitCode::SUCCESS
         }
-    };
-    let text = match platform.get_text() {
-        Ok(Some(text)) => text,
-        Ok(None) => {
-            eprintln!("retype: clipboard has no text");
-            return ExitCode::FAILURE;
-        }
-        Err(error) => {
-            eprintln!("retype: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let from = platform
-        .active_layout()
-        .ok()
-        .and_then(|layout| layout.language);
-    match transform(tool, &text, from.as_deref()) {
-        Ok(converted) => match platform.set_text(&converted) {
-            Ok(()) => {
-                println!("{converted}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("retype: {error}");
-                ExitCode::FAILURE
-            }
-        },
         Err(error) => {
             eprintln!("retype: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Convert the clipboard text in place with one tool and return the result.
+pub(crate) fn convert_clipboard(
+    tool: retype_agent::clipboard::ClipboardTool,
+) -> Result<String, String> {
+    use retype_agent::clipboard::transform;
+
+    let mut platform = X11Platform::connect().map_err(|error| error.to_string())?;
+    let text = match platform.get_text() {
+        Ok(Some(text)) => text,
+        Ok(None) => return Err("clipboard has no text".into()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let from = platform
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    let converted = transform(tool, &text, from.as_deref())?;
+    platform
+        .set_text(&converted)
+        .map_err(|error| error.to_string())?;
+    Ok(converted)
 }
 
 pub(crate) fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {

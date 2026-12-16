@@ -25,6 +25,8 @@ Current in-development version: 0.1.0.
 - Global hotkeys on X11 grabs, evdev chords, and the portal, with `pause` and
   `f1`–`f24` chords; Pause converts the last word and Shift+Pause the
   selection.
+- User transliteration tables (`translit-en`, `translit-ru`) that extend the
+  built-in mapping, in a documented line-based format.
 - Nearest-word autocorrection is opt-in (`autocorrect-nearest`) and off by
   default: it rewrote plausible abbreviations like `Intl`.
 - Alt tap converts the pending word or undoes the last switch

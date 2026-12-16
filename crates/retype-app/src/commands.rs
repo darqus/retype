@@ -40,7 +40,14 @@ pub(crate) fn run_text_command(convert: bool, args: &[String]) -> ExitCode {
     }
 }
 
-pub(crate) fn run_tool_command(kind: &str, args: &[String]) -> ExitCode {
+pub(crate) fn run_tool_command(
+    kind: &str,
+    args: &[String],
+    path: Option<&std::path::Path>,
+) -> ExitCode {
+    if kind == "translit" {
+        apply_transliteration(path);
+    }
     match retype_agent::text::run_tool(kind, args) {
         Ok(output) => {
             println!("{output}");
@@ -53,12 +60,15 @@ pub(crate) fn run_tool_command(kind: &str, args: &[String]) -> ExitCode {
     }
 }
 
-pub(crate) fn run_clipboard_command(args: &[String]) -> ExitCode {
+pub(crate) fn run_clipboard_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
     use retype_agent::clipboard::{transform, ClipboardTool};
 
     let tool = match args.first().map(String::as_str) {
         Some("convert") => ClipboardTool::Convert,
-        Some("translit") => ClipboardTool::Transliterate,
+        Some("translit") => {
+            apply_transliteration(path);
+            ClipboardTool::Transliterate
+        }
         Some("case") => ClipboardTool::Case,
         _ => {
             eprintln!("retype: clipboard needs convert, translit, or case");
@@ -400,6 +410,12 @@ pub(crate) fn run_snippets_command(args: &[String], path: Option<&std::path::Pat
             ExitCode::FAILURE
         }
     }
+}
+
+/// Install the configured transliteration tables for this process.
+fn apply_transliteration(path: Option<&std::path::Path>) {
+    let config = Config::load(path).unwrap_or_default();
+    crate::daemon::configure_transliteration(&config);
 }
 
 pub(crate) fn run_sound_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {

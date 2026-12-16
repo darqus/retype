@@ -1,6 +1,8 @@
 //! Text tools that do not depend on the OS: transliteration, case inversion,
 //! and Russian number-to-words.
 
+use std::sync::Mutex;
+
 /// Invert the case of every character.
 pub fn invert_case(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -97,60 +99,149 @@ const EN_TO_RU: &[(&str, &str)] = &[
 /// Transliterate Russian to Latin. `from` is `ru` or `en`; unknown characters
 /// are copied unchanged.
 pub fn transliterate(from: &str, text: &str) -> Result<String, String> {
+    let (ru_to_en, en_to_ru) = user_tables();
+    transliterate_with(from, text, &ru_to_en, &en_to_ru)
+}
+
+/// Transliterate with explicit user overrides, `(source, target)` entries.
+///
+/// A user entry wins over the built-in table and longer sources match first.
+pub fn transliterate_with(
+    from: &str,
+    text: &str,
+    ru_to_en: &[(String, String)],
+    en_to_ru: &[(String, String)],
+) -> Result<String, String> {
     match from {
-        "ru" => Ok(ru_to_en(text)),
-        "en" => Ok(en_to_ru(text)),
+        "ru" => Ok(ru_to_en_text(text, ru_to_en)),
+        "en" => Ok(en_to_ru_text(text, en_to_ru)),
         other => Err(format!(
             "unknown transliteration direction `{other}`; expected ru or en"
         )),
     }
 }
 
-fn ru_to_en(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        let lower = c.to_lowercase().next().unwrap_or(c);
-        match RU_TO_EN.iter().find(|(source, _)| *source == lower) {
-            Some((_, replacement)) => {
-                if c.is_uppercase() {
-                    push_capitalized(&mut out, replacement);
-                } else {
-                    out.push_str(replacement);
-                }
-            }
-            None => out.push(c),
+/// Transliteration overrides: `(source, target)`, longest source first.
+type TranslitEntries = Vec<(String, String)>;
+
+static USER_TABLES: Mutex<Option<(TranslitEntries, TranslitEntries)>> = Mutex::new(None);
+
+/// Install user transliteration tables (Russian to English, English to
+/// Russian). Later calls replace them.
+pub fn set_user_transliteration(ru_to_en: TranslitEntries, en_to_ru: TranslitEntries) {
+    if let Ok(mut tables) = USER_TABLES.lock() {
+        *tables = Some((ru_to_en, en_to_ru));
+    }
+}
+
+fn user_tables() -> (TranslitEntries, TranslitEntries) {
+    USER_TABLES
+        .lock()
+        .ok()
+        .and_then(|tables| tables.clone())
+        .unwrap_or_default()
+}
+
+/// Parse a transliteration table: one `source = target` mapping per line,
+/// `#` starts a comment, a UTF-8 BOM is ignored.
+pub fn parse_translit_table(text: &str) -> Result<TranslitEntries, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut entries = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
         }
+        let Some((source, target)) = line.split_once('=') else {
+            return Err(format!("line {}: expected `source = target`", index + 1));
+        };
+        let (source, target) = (source.trim(), target.trim());
+        if source.is_empty() || target.is_empty() {
+            return Err(format!("line {}: empty source or target", index + 1));
+        }
+        entries.push((source.to_string(), target.to_string()));
+    }
+    Ok(entries)
+}
+
+/// Push a replacement, capitalizing it when the source was upper case.
+fn push_with_case(out: &mut String, replacement: &str, uppercase: bool) {
+    if uppercase {
+        push_capitalized(out, replacement);
+    } else {
+        out.push_str(replacement);
+    }
+}
+
+/// Longest user pattern matching at `index`.
+fn match_user<'a>(
+    patterns: &'a [(String, String)],
+    lower: &[char],
+    index: usize,
+) -> Option<(usize, &'a str)> {
+    patterns
+        .iter()
+        .filter_map(|(source, target)| {
+            let pattern: Vec<char> = source.to_lowercase().chars().collect();
+            (index + pattern.len() <= lower.len()
+                && lower[index..index + pattern.len()] == pattern[..])
+                .then_some((pattern.len(), target.as_str()))
+        })
+        // The longest source wins, whatever the file order.
+        .max_by_key(|(length, _)| *length)
+}
+
+fn ru_to_en_text(text: &str, user: &[(String, String)]) -> String {
+    let original: Vec<char> = text.chars().collect();
+    let lower: Vec<char> = original
+        .iter()
+        .map(|c| c.to_lowercase().next().unwrap_or(*c))
+        .collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < original.len() {
+        if let Some((length, target)) = match_user(user, &lower, index) {
+            push_with_case(&mut out, target, original[index].is_uppercase());
+            index += length;
+            continue;
+        }
+        match RU_TO_EN.iter().find(|(source, _)| *source == lower[index]) {
+            Some((_, replacement)) => {
+                push_with_case(&mut out, replacement, original[index].is_uppercase())
+            }
+            None => out.push(original[index]),
+        }
+        index += 1;
     }
     out
 }
 
-fn en_to_ru(text: &str) -> String {
+fn en_to_ru_text(text: &str, user: &[(String, String)]) -> String {
     let lower: Vec<char> = text.to_lowercase().chars().collect();
     let original: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
     while index < lower.len() {
-        let mut matched = None;
-        for (pattern, target) in EN_TO_RU {
-            let length = pattern.chars().count();
-            if index + length <= lower.len()
-                && lower[index..index + length]
-                    .iter()
-                    .copied()
-                    .eq(pattern.chars())
-            {
-                matched = Some((length, *target));
-                break;
+        let user_match = match_user(user, &lower, index);
+        let mut matched = user_match.map(|(length, target)| (length, target.to_string()));
+        if matched.is_none() {
+            for (pattern, target) in EN_TO_RU {
+                let length = pattern.chars().count();
+                if index + length <= lower.len()
+                    && lower[index..index + length]
+                        .iter()
+                        .copied()
+                        .eq(pattern.chars())
+                {
+                    matched = Some((length, (*target).to_string()));
+                    break;
+                }
             }
         }
         match matched {
             Some((length, target)) => {
                 let uppercase = original.get(index).is_some_and(|c| c.is_uppercase());
-                if uppercase {
-                    push_capitalized(&mut out, target);
-                } else {
-                    out.push_str(target);
-                }
+                push_with_case(&mut out, &target, uppercase);
                 index += length;
             }
             None => {
@@ -426,6 +517,47 @@ mod tests {
     fn transliterates_latin_to_russian() {
         assert_eq!(transliterate("en", "Privet").unwrap(), "Привет");
         assert_eq!(transliterate("en", "shchuka").unwrap(), "щука");
+    }
+
+    #[test]
+    fn user_tables_override_the_builtins() {
+        let ru_to_en = vec![("ж".to_string(), "j".to_string())];
+        let en_to_ru = vec![("jo".to_string(), "ё".to_string())];
+        assert_eq!(
+            transliterate_with("ru", "жар", &ru_to_en, &en_to_ru).unwrap(),
+            "jar"
+        );
+        assert_eq!(
+            transliterate_with("en", "jo", &ru_to_en, &en_to_ru).unwrap(),
+            "ё"
+        );
+        // Without overrides the built-in tables apply.
+        assert_eq!(transliterate_with("ru", "жар", &[], &[]).unwrap(), "zhar");
+    }
+
+    #[test]
+    fn longer_user_patterns_win() {
+        let en_to_ru = vec![
+            ("j".to_string(), "дж".to_string()),
+            ("jo".to_string(), "ё".to_string()),
+        ];
+        assert_eq!(transliterate_with("en", "jo", &[], &en_to_ru).unwrap(), "ё");
+        assert_eq!(transliterate_with("en", "j", &[], &en_to_ru).unwrap(), "дж");
+    }
+
+    #[test]
+    fn transliteration_tables_parse() {
+        let table = parse_translit_table("# comment\nж = j\n\nshch=щ\n").unwrap();
+        assert_eq!(
+            table,
+            [
+                ("ж".to_string(), "j".to_string()),
+                ("shch".to_string(), "щ".to_string())
+            ]
+        );
+        let error = parse_translit_table("bad line\n").unwrap_err();
+        assert!(error.contains("line 1"), "{error}");
+        assert!(parse_translit_table("x =\n").is_err());
     }
 
     #[test]

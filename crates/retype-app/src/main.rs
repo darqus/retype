@@ -135,10 +135,12 @@ fn main() -> ExitCode {
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
         Command::Convert => run_text_command(true, &cli.positionals),
         Command::Detect => run_text_command(false, &cli.positionals),
-        Command::Translit => run_tool_command("translit", &cli.positionals),
-        Command::InvertCase => run_tool_command("case", &cli.positionals),
-        Command::Number => run_tool_command("number", &cli.positionals),
-        Command::Clipboard => run_clipboard_command(&cli.positionals),
+        Command::Translit => {
+            run_tool_command("translit", &cli.positionals, cli.config_path.as_deref())
+        }
+        Command::InvertCase => run_tool_command("case", &cli.positionals, None),
+        Command::Number => run_tool_command("number", &cli.positionals, None),
+        Command::Clipboard => run_clipboard_command(&cli.positionals, cli.config_path.as_deref()),
         Command::History => {
             text_history::run_history_command(&cli.positionals, cli.config_path.as_deref())
         }

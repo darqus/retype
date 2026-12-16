@@ -33,8 +33,9 @@ N/A not applicable on Linux.
 - ✅ Undo a conversion (Pause after a switch, `2b4e5b1`); `ctrl-alt-super-z`.
 - ❌ Alt-tap as undo/convert (macOS documentation): the chord format cannot
   express a modifier tap for this action.
-- ❌ User transliteration tables (`translit-en.dat`/`translit-ru.dat`
-  equivalent).
+- ✅ User transliteration tables (`translit-en`, `translit-ru`): the
+  original file format is undocumented, so Retype defines a documented
+  `source = target` line format; longer sources win.
 
 ## Autocorrect
 
@@ -100,7 +101,6 @@ N/A not applicable on Linux.
 
 1. Valid-abbreviation protection in the detector (the reported `Intl` case).
 2. Configurable expansion key.
-3. User transliteration tables.
 4. Alt-tap undo where the platform can report a modifier tap.
 5. Search bar and double-click search.
 6. Diary RTF export, clipboard result window.

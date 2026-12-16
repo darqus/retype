@@ -13,7 +13,18 @@ use retype_platform::{InjectionMode, LayoutSwitchShortcut, PasteShortcut};
 
 use super::{remove_user_data, sound, user_data_paths, ProcessCommand, Stdio, BUILD, VERSION};
 
+/// Whether a graphical display is available for the dialogs.
+///
+/// Without one, GTK can hang instead of failing, so every dialog checks
+/// first and behaves as cancelled.
+fn has_display() -> bool {
+    std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
+}
+
 pub(crate) fn zenity_output(args: &[&str]) -> Option<String> {
+    if !has_display() {
+        return None;
+    }
     let output = ProcessCommand::new("zenity")
         .args(args)
         .stdin(Stdio::null())
@@ -368,6 +379,10 @@ pub(crate) fn zenity_entry(text: &str, value: &str) -> Option<String> {
 }
 
 pub(crate) fn zenity_info(text: &str) {
+    if !has_display() {
+        eprintln!("retype: {text}");
+        return;
+    }
     let _ = ProcessCommand::new("zenity")
         .args([
             "--info",
@@ -378,6 +393,9 @@ pub(crate) fn zenity_info(text: &str) {
 }
 
 pub(crate) fn zenity_confirm(text: &str) -> bool {
+    if !has_display() {
+        return false;
+    }
     ProcessCommand::new("zenity")
         .args([
             "--question",
@@ -389,6 +407,9 @@ pub(crate) fn zenity_confirm(text: &str) -> bool {
 }
 
 pub(crate) fn zenity_file(save: bool, text: &str) -> Option<String> {
+    if !has_display() {
+        return None;
+    }
     let mut args = vec!["--file-selection".to_string(), format!("--title={text}")];
     if save {
         args.push("--save".to_string());

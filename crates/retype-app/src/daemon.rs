@@ -208,13 +208,18 @@ pub(crate) fn url_encode(text: &str) -> String {
     out
 }
 
+/// Fill the search URL template with an encoded query.
+pub(crate) fn search_url_for(template: &str, text: &str) -> String {
+    template.replace("{query}", &url_encode(text))
+}
+
 /// Open the configured search URL for some selected text.
 pub(crate) fn search_for(text: Option<String>, search_url: &str) {
     let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
         notify_user("Nothing selected to search");
         return;
     };
-    let url = search_url.replace("{query}", &url_encode(text.trim()));
+    let url = search_url_for(search_url, text.trim());
     if let Err(error) = ProcessCommand::new("xdg-open")
         .arg(&url)
         .stdin(Stdio::null())
@@ -570,6 +575,7 @@ pub(crate) fn handle_app_hotkey(id: &str, config: &Config) -> bool {
                 Err(error) => eprintln!("retype: {error}"),
             }
         }
+        "open-search" => spawn_self(&["search"]),
         "clipboard-history" => spawn_self(&["history", "view"]),
         "open-diary" => spawn_self(&["diary", "view"]),
         _ => return false,
@@ -3065,6 +3071,18 @@ mod tests {
         assert_eq!(pending.converted, "x ");
         assert_eq!(pending.tail, "x ");
         assert!(pending.valid);
+    }
+
+    #[test]
+    fn search_urls_are_encoded() {
+        assert_eq!(
+            search_url_for("https://example.com/?q={query}", "привет мир"),
+            "https://example.com/?q=%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82+%D0%BC%D0%B8%D1%80"
+        );
+        assert_eq!(
+            search_url_for("https://example.com/", "x"),
+            "https://example.com/"
+        );
     }
 
     #[test]

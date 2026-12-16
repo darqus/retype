@@ -86,8 +86,9 @@ language (`selection-layout`, on by default), as the macOS settings offer.
 
 ## Searching
 
-- 🟡 Selected text search hotkey and configurable URL exist; the search bar and
-  double-click search do not (they need an overlay window and mouse capture).
+- 🟡 Selected text search hotkey and configurable URL exist, plus
+  `retype search [text]` and an `open-search` hotkey that opens a query
+  dialog; double-click search does not (it needs mouse capture).
 
 ## Troubleshooting options
 

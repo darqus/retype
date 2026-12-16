@@ -1902,10 +1902,10 @@ pub(crate) fn sync_layout(
 
 pub(crate) fn refresh_tray_layout(state: &Arc<Mutex<String>>, platform: &impl LayoutController) {
     if let Ok(layout) = platform.active_layout() {
-        let label = layout.language.unwrap_or(layout.name).to_uppercase();
+        // The id, not the label: two layouts can share a language label.
         let changed = if let Ok(mut current) = state.lock() {
-            let changed = *current != label;
-            *current = label;
+            let changed = *current != layout.id;
+            *current = layout.id.clone();
             changed
         } else {
             false

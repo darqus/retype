@@ -59,20 +59,21 @@ impl RetypeTray {
         self.autocorrect.store(next, Ordering::Relaxed);
     }
 
-    fn layout_label(&self) -> String {
+    /// The active layout id, as reported by the daemon.
+    fn layout_id(&self) -> String {
         self.layout
             .lock()
             .map(|layout| layout.clone())
             .unwrap_or_else(|_| "?".into())
     }
 
+    fn layout_label(&self) -> String {
+        layout_label(&self.layouts, &self.layout_id())
+    }
+
     /// The layout to switch to when the indicator is clicked.
     fn other_layout(&self) -> Option<String> {
-        let current = self.layout_label();
-        self.layouts
-            .iter()
-            .find(|(_, label)| *label != current)
-            .map(|(id, _)| id.clone())
+        other_layout(&self.layouts, &self.layout_id())
     }
 
     /// Ask the running daemon to switch layouts through its instance socket.
@@ -126,7 +127,6 @@ impl ksni::Tray for RetypeTray {
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
         use ksni::menu::{CheckmarkItem, MenuItem, StandardItem, SubMenu};
-        let layout = self.layout_label();
         let (auto_switch_label, auto_switch_icon) =
             auto_switch_action(self.auto_switch(), self.language);
         vec![
@@ -147,7 +147,7 @@ impl ksni::Tray for RetypeTray {
                         let id = id.clone();
                         CheckmarkItem {
                             label: label.clone(),
-                            checked: *label == layout,
+                            checked: id == self.layout_id(),
                             activate: Box::new(move |tray: &mut Self| tray.request_layout(&id)),
                             ..Default::default()
                         }
@@ -274,6 +274,25 @@ impl ksni::Tray for RetypeTray {
             .into(),
         ]
     }
+}
+
+/// Display label for a layout id.
+fn layout_label(layouts: &[(String, String)], id: &str) -> String {
+    layouts
+        .iter()
+        .find(|(known, _)| known == id)
+        .map(|(_, label)| label.clone())
+        .unwrap_or_else(|| id.to_uppercase())
+}
+
+/// The first layout id with another label, else any other id.
+fn other_layout(layouts: &[(String, String)], current: &str) -> Option<String> {
+    let current_label = layout_label(layouts, current);
+    layouts
+        .iter()
+        .find(|(_, label)| *label != current_label)
+        .or_else(|| layouts.iter().find(|(id, _)| id != current))
+        .map(|(id, _)| id.clone())
 }
 
 /// Spawn the tray service. The handle is kept for the process lifetime so the
@@ -524,11 +543,42 @@ mod tests {
             auto_switch: Arc::new(AtomicBool::new(true)),
             sound: Arc::new(AtomicBool::new(true)),
             autocorrect: Arc::new(AtomicBool::new(true)),
-            layout: Arc::new(Mutex::new("EN".into())),
+            layout: Arc::new(Mutex::new("0".into())),
             layouts: vec![("0".into(), "EN".into()), ("1".into(), "RU".into())],
             language: UiLanguage::En,
         };
         assert_eq!(tray.other_layout(), Some("1".into()));
+        assert_eq!(tray.layout_label(), "EN");
+    }
+
+    fn layouts() -> Vec<(String, String)> {
+        vec![
+            ("0".into(), "EN".into()),
+            ("1".into(), "RU".into()),
+            ("2".into(), "RU".into()),
+        ]
+    }
+
+    #[test]
+    fn labels_come_from_ids() {
+        assert_eq!(layout_label(&layouts(), "1"), "RU");
+        // An unknown id still has a label.
+        assert_eq!(layout_label(&layouts(), "?"), "?");
+    }
+
+    #[test]
+    fn the_other_layout_prefers_another_label() {
+        // Two Russian layouts share a label but not an id.
+        assert_eq!(other_layout(&layouts(), "1").as_deref(), Some("0"));
+        assert_eq!(other_layout(&layouts(), "2").as_deref(), Some("0"));
+        assert_eq!(other_layout(&layouts(), "0").as_deref(), Some("1"));
+        // With one language left, any other id is fine.
+        let same = vec![
+            ("0".to_string(), "RU".to_string()),
+            ("1".to_string(), "RU".to_string()),
+        ];
+        assert_eq!(other_layout(&same, "0").as_deref(), Some("1"));
+        assert_eq!(other_layout(&[], "1"), None);
     }
 
     #[test]

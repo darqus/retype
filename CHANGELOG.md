@@ -27,6 +27,8 @@ Current in-development version: 0.1.0.
   selection.
 - User transliteration tables (`translit-en`, `translit-ru`) that extend the
   built-in mapping, in a documented line-based format.
+- `retype search [text]` and an `open-search` hotkey for searching typed or
+  selected text; dialogs exit cleanly when no display is available.
 - The layout follows the converted selection's language
   (`selection-layout`) on Linux.
 - Optional result window after converting the clipboard from a hotkey

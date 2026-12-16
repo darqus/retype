@@ -338,6 +338,7 @@ pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
         ("clipboard-history", "ctrl-alt-super-h"),
         ("open-diary", "ctrl-alt-super-d"),
         ("search-selection", "super-s"),
+        ("open-search", ""),
         ("convert-selection", "shift+pause"),
         ("convert-last-word", "pause"),
     ]

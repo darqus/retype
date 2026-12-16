@@ -110,6 +110,23 @@ pub(crate) fn convert_clipboard(
     Ok(converted)
 }
 
+pub(crate) fn run_search_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let config = Config::load(path).unwrap_or_default();
+    let mut text = args.join(" ");
+    if text.trim().is_empty() {
+        let Some(entered) = crate::zenity_entry("Search", "") else {
+            return ExitCode::SUCCESS;
+        };
+        text = entered;
+    }
+    let text = text.trim();
+    if text.is_empty() {
+        return ExitCode::SUCCESS;
+    }
+    crate::daemon::search_for(Some(text.to_string()), &config.search_url);
+    ExitCode::SUCCESS
+}
+
 pub(crate) fn run_config_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
     let mut config = match Config::load(path) {
         Ok(config) => config,

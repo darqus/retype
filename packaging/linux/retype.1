@@ -75,6 +75,9 @@ retype \- keyboard layout switcher
 \fBsound\fR \fIlist [event]|preview <value>|set <event> <value>|import <event> <file>|reset [event]\fR
 .br
 .B retype
+\fBsearch\fR [\fItext\fR]
+.br
+.B retype
 \fB\-\-autostart-enable\fR | \fB\-\-autostart-disable\fR | \fB\-\-autostart-status\fR
 .br
 .B retype
@@ -171,6 +174,11 @@ Inspect or delete all local Retype data.
 .B sound \fIlist [event]|preview <value>|set <event> <value>|import <event> <file>|reset [event]\fR
 List the available feedback sounds, preview one, choose one per event, or
 copy a custom file into the data directory and use it.
+.TP
+.B search \fI[text]\fR
+Search the text in the configured
+.B search-url
+(or type the query in a dialog when no text is given).
 .TP
 .B \-\-diagnose
 Print the session, layouts, configuration, and backend capabilities.

@@ -133,6 +133,8 @@ impl ClipboardHistory {
 
     /// Parse persisted history with the given limits.
     pub fn from_text(text: &str, capacity: usize, max_entry_chars: usize) -> Result<Self, String> {
+        // Windows editors may add a UTF-8 BOM before the header.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut lines = text.lines();
         match lines.next() {
             Some(HEADER) => {}
@@ -250,6 +252,13 @@ mod tests {
     #[test]
     fn text_requires_the_header() {
         assert!(ClipboardHistory::from_text("entry\n", 5, 100).is_err());
+    }
+
+    #[test]
+    fn a_byte_order_mark_before_the_header_is_ignored() {
+        let text = format!("\u{feff}{HEADER}\nentry\n");
+        let history = ClipboardHistory::from_text(&text, 5, 100).unwrap();
+        assert_eq!(history.entries().collect::<Vec<_>>(), ["entry"]);
     }
 
     #[test]

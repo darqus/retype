@@ -356,6 +356,8 @@ impl std::error::Error for ConfigError {}
 impl Config {
     /// Parse the configuration file format, rejecting invalid values.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        // Windows editors may add a UTF-8 BOM; it is not part of the first key.
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let mut config = Self::default();
         for (index, raw) in text.lines().enumerate() {
             let line_no = index + 1;
@@ -1097,6 +1099,12 @@ mod tests {
         // The saved text always parses back.
         config.set("update-url", "https://a").unwrap();
         assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_ignored() {
+        let config = Config::parse("\u{feff}version = 1\nauto-switch = false\n").unwrap();
+        assert!(!config.auto_switch);
     }
 
     #[test]

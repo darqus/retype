@@ -318,7 +318,10 @@ pub(crate) fn zenity_checklist(text: &str, items: &[(String, bool)]) -> Option<V
     ];
     for (item, enabled) in items {
         args.push(if *enabled { "TRUE" } else { "FALSE" }.to_string());
-        args.push(item.clone());
+        // A leading space keeps an item that starts with `-` from being
+        // parsed as a zenity option (which aborts the whole dialog);
+        // split_checklist trims it back.
+        args.push(format!(" {item}"));
     }
     zenity_args(&args).map(|output| split_checklist(&output))
 }

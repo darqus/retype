@@ -7,10 +7,12 @@
 #   - "exact" cases must match the expected text,
 #   - "contains" cases must contain the expected fragment.
 #
-# Known limitation: xdotool toggles the XKB group while typing characters that
-# are not in the current group, so after a layout switch the group seen at the
-# next boundary is not deterministic. Compound phrases that convert twice can
-# fail for that reason alone; the same words pass when typed in isolation.
+# Known limitation: this matrix is a smoke test, not a gate. xdotool toggles
+# the XKB group while typing characters that are not in the current group, and
+# a paste replacement is asynchronous, so a fast synthetic burst can interleave
+# with the replacement. Failures move between runs; the same case often passes
+# on a rerun. Treat it as a source of leads, then reproduce a case in
+# isolation before believing it.
 #
 # usage: scripts/e2e-matrix.sh [daemon binary] [testbed binary]
 set -u
@@ -71,6 +73,16 @@ cases=(
     'contains|hello|10|paste|руддщ '
     'contains|Windows|10|paste|Цштвщцы '
     'contains|привет|10|paste|(ghbdtn) '
+    'contains|ПРИВЕТ|10|paste|GHBDTN '
+    'contains|Привет|10|paste|gHBDTN '
+    'contains|привет|10|paste|'"'"'ghbdtn'"'"' '
+    'exact|привет  мир |10|paste|привет  мир '
+    'exact|ghbdtn123 |10|paste|ghbdtn123 '
+    'contains|привет|1|early|ghbdtn '
+    'contains|привет|200|early|ghbdtn '
+    'contains|привет|1|paste|ghbdtn, ok '
+    'contains|дела|100|paste|ltkf '
+    'exact|ghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtn |10|paste|ghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtnghbdtn '
 )
 
 for case in "${cases[@]}"; do

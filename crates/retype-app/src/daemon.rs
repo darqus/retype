@@ -1354,7 +1354,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 pending_selection = None;
             } else if !event.ctrl && !event.alt && !event.shift && !event.meta {
                 pending_selection = None;
-                convert_selected_text(&mut platform, &secure, &hotkey_exclusions, tool);
+                convert_selected_text(&mut platform, &secure, &hotkey_exclusions, &config, tool);
             }
             continue;
         }
@@ -1789,6 +1789,7 @@ pub(crate) fn convert_selected_text(
     platform: &mut X11Platform,
     secure: &secure_input::SharedSecureInput,
     exclusions: &ExclusionSet,
+    config: &Config,
     tool: SelectionTool,
 ) {
     if secure.get() {
@@ -1814,10 +1815,43 @@ pub(crate) fn convert_selected_text(
         .and_then(|layout| layout.language);
     if let Some(converted) = converted_selection(tool, selection, from) {
         match platform.replace_selection(&converted, secure.is_terminal()) {
-            Ok(()) => sound::play(sound::SoundEvent::Selection),
+            Ok(()) => {
+                sound::play(sound::SoundEvent::Selection);
+                if config.selection_layout {
+                    switch_layout_for_text(platform, &converted);
+                }
+            }
             Err(error) => eprintln!("retype: cannot replace selection: {error}"),
         }
     }
+}
+
+/// Switch to the layout of `text`, by its script, when possible.
+fn switch_layout_for_text(platform: &mut impl LayoutController, text: &str) {
+    let language = match text_language(text) {
+        Some(language) => language,
+        None => return,
+    };
+    if let Some(id) = group_for_language(platform, language) {
+        if let Err(error) = platform.set_layout(&id) {
+            eprintln!("retype: could not switch layout: {error}");
+        }
+    }
+}
+
+/// Layout language a text belongs to, by the script of its last letters.
+///
+/// The last script is what the user will most likely type next.
+pub(crate) fn text_language(text: &str) -> Option<&'static str> {
+    let mut language = None;
+    for c in text.chars() {
+        if ('\u{0400}'..='\u{04ff}').contains(&c) {
+            language = Some("ru");
+        } else if c.is_ascii_alphabetic() {
+            language = Some("en");
+        }
+    }
+    language
 }
 
 /// Wayland variant of [`convert_selected_text`].
@@ -1856,7 +1890,12 @@ pub(crate) fn convert_selected_text_wayland(
             config.paste_shortcut
         });
         match input.replace_selection(&converted) {
-            Ok(()) => sound::play(sound::SoundEvent::Selection),
+            Ok(()) => {
+                sound::play(sound::SoundEvent::Selection);
+                if config.selection_layout {
+                    switch_layout_for_text(input, &converted);
+                }
+            }
             Err(error) => eprintln!("retype: cannot replace selection: {error}"),
         }
     }
@@ -2972,6 +3011,17 @@ mod tests {
     #[test]
     fn different_key_counts_are_refused() {
         assert!(pair_layouts(layout("a", 3), layout("b", 4)).is_none());
+    }
+
+    #[test]
+    fn the_selection_language_follows_the_script() {
+        assert_eq!(text_language("привет"), Some("ru"));
+        assert_eq!(text_language("hello"), Some("en"));
+        // The last script wins in mixed text.
+        assert_eq!(text_language("hello мир"), Some("ru"));
+        assert_eq!(text_language("мир hello"), Some("en"));
+        assert_eq!(text_language("123 !?"), None);
+        assert_eq!(text_language(""), None);
     }
 
     #[test]

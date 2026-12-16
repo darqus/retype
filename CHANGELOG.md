@@ -27,6 +27,8 @@ Current in-development version: 0.1.0.
   selection.
 - User transliteration tables (`translit-en`, `translit-ru`) that extend the
   built-in mapping, in a documented line-based format.
+- The layout follows the converted selection's language
+  (`selection-layout`) on Linux.
 - Optional result window after converting the clipboard from a hotkey
   (`clipboard-result`).
 - Separate switches for capital/Caps Lock repair and abbreviation switching

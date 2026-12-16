@@ -654,6 +654,7 @@ impl X11Platform {
         for modifier in modifier_keycodes.iter().rev() {
             self.fake_key(*modifier, false)?;
         }
+        self.conn.flush().map_err(xerr)?;
         Ok(())
     }
 
@@ -1287,10 +1288,13 @@ impl X11Platform {
         } else {
             xproto::KEY_RELEASE_EVENT
         };
+        // No per-event round trip: checking every request lets the user's
+        // next key slip between the injected ones and scramble the
+        // replacement (reproduced by the soak). Key codes come from the
+        // keymap, so a server error is not expected here; the whole burst is
+        // flushed at the end of the operation instead.
         self.conn
             .xtest_fake_input(event_type, keycode, 0, self.root, 0, 0, 0)
-            .map_err(xerr)?
-            .check()
             .map_err(xerr)?;
         self.injected.push(RawKey {
             keycode,
@@ -1308,6 +1312,7 @@ impl X11Platform {
         if shift {
             self.fake_key(self.keymap.shift, false)?;
         }
+        self.conn.flush().map_err(xerr)?;
         Ok(())
     }
 }

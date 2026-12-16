@@ -209,7 +209,9 @@ impl RootAccessible {
     }
 
     fn get_state(&self) -> Vec<u32> {
-        vec![(1 << 8) | (1 << 24) | (1 << 25) | (1 << 30)]
+        // AT-SPI sends the state as two u32 words (low, high); consumers
+        // deserialize exactly two.
+        vec![INDICATOR_STATES, 0]
     }
 
     fn get_attributes(&self) -> HashMap<String, String> {
@@ -368,10 +370,11 @@ impl IndicatorAccessibleObject {
     }
 
     fn get_state(&self) -> Vec<u32> {
+        // Two words: the low state bits and the high ones.
         if self.snapshot().visible {
-            vec![INDICATOR_STATES]
+            vec![INDICATOR_STATES, 0]
         } else {
-            vec![INDICATOR_STATES & !(1 << 25) & !(1 << 30)]
+            vec![INDICATOR_STATES & !(1 << 25) & !(1 << 30), 0]
         }
     }
 
@@ -680,6 +683,19 @@ mod tests {
         let role: u32 = reply.body().deserialize().expect("role");
         assert_eq!(role, ROLE_STATUS_BAR);
 
+        // AT-SPI clients deserialize the state as exactly two u32 words.
+        let reply = bus
+            .call_method(
+                Some(indicator_name.as_str()),
+                &indicator_path,
+                Some("org.a11y.atspi.Accessible"),
+                "GetState",
+                &(),
+            )
+            .expect("indicator state");
+        let state: Vec<u32> = reply.body().deserialize().expect("state");
+        assert_eq!(state, vec![INDICATOR_STATES, 0]);
+
         let read_name = |bus: &Connection| -> String {
             let reply = bus
                 .call_method(
@@ -722,5 +738,15 @@ mod tests {
             INDICATOR_STATES & !(1 << 25) & !(1 << 30),
             (1 << 8) | (1 << 24)
         );
+    }
+
+    #[test]
+    fn the_state_reply_has_two_words() {
+        let indicator = IndicatorAccessibleObject {
+            app: String::new(),
+            state: Arc::new(Mutex::new(IndicatorState::default())),
+        };
+        // `StateSet` deserialization indexes both words.
+        assert_eq!(indicator.get_state(), vec![INDICATOR_STATES, 0]);
     }
 }

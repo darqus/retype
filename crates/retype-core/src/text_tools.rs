@@ -435,13 +435,20 @@ mod tests {
 
     #[test]
     fn huge_numbers_do_not_panic() {
-        for value in [
-            "1000000000000",
-            "1234567890123456",
-            "9223372036854775807",
-            "-9223372036854775808",
-        ] {
-            let words = number_to_words(value).unwrap_or_else(|error| panic!("{value}: {error}"));
+        let mut values: Vec<String> = Vec::new();
+        // Every power of ten and its neighbours are the group boundaries.
+        for power in 0..=18u32 {
+            let base = 10i64.pow(power.min(18));
+            for value in [base.saturating_sub(1), base, base.saturating_add(1)] {
+                values.push(value.to_string());
+                values.push(format!("{value}-99"));
+            }
+        }
+        values.push(i64::MAX.to_string());
+        values.push(i64::MIN.to_string());
+        values.push(format!("{}-99", i64::MAX));
+        for value in values {
+            let words = number_to_words(&value).unwrap_or_else(|error| panic!("{value}: {error}"));
             assert!(!words.is_empty(), "{value}");
         }
         assert_eq!(number_to_words("1000000000000").unwrap(), "Один триллион");

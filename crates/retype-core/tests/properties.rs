@@ -147,5 +147,8 @@ fn parsers_never_panic_on_random_text() {
         let _ = ClipboardHistory::from_text(&text, 10, 100);
         let _ = Layout::from_text(&text);
         let _ = LanguageModel::from_text("en", &text);
+        let _ = retype_core::text_tools::number_to_words(&text);
+        let _ = retype_core::text_tools::transliterate("ru", &text);
+        let _ = retype_core::text_tools::invert_case(&text);
     }
 }

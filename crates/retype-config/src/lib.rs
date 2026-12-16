@@ -166,6 +166,8 @@ pub struct Config {
     pub unreachable_paste: bool,
     /// Left/right Shift tapped alone selects the layout.
     pub shift_switch: bool,
+    /// Tap Alt alone converts the pending word or undoes the last switch.
+    pub alt_tap_undo: bool,
     /// Suppress hotkey actions while automatic switching is off.
     pub ignore_hotkeys_paused: bool,
     /// Check for updates (off: no network activity).
@@ -256,6 +258,7 @@ impl Default for Config {
             sounds: SoundSettings::default(),
             unreachable_paste: false,
             shift_switch: true,
+            alt_tap_undo: true,
             ignore_hotkeys_paused: false,
             update_check: false,
             update_url: String::new(),
@@ -414,6 +417,7 @@ impl Config {
             "sound" => self.sound = parse_bool(line, value)?,
             "unreachable-paste" => self.unreachable_paste = parse_bool(line, value)?,
             "shift-switch" => self.shift_switch = parse_bool(line, value)?,
+            "alt-tap-undo" => self.alt_tap_undo = parse_bool(line, value)?,
             "ignore-hotkeys-paused" => self.ignore_hotkeys_paused = parse_bool(line, value)?,
             "update-check" => self.update_check = parse_bool(line, value)?,
             "update-url" => self.update_url = value.trim().to_string(),
@@ -550,6 +554,7 @@ impl Config {
             "sound" => Some(self.sound.to_string()),
             "unreachable-paste" => Some(self.unreachable_paste.to_string()),
             "shift-switch" => Some(self.shift_switch.to_string()),
+            "alt-tap-undo" => Some(self.alt_tap_undo.to_string()),
             "ignore-hotkeys-paused" => Some(self.ignore_hotkeys_paused.to_string()),
             "update-check" => Some(self.update_check.to_string()),
             "update-url" => Some(self.update_url.clone()),
@@ -611,6 +616,7 @@ impl Config {
         out.push_str(&format!("sound = {}\n", self.sound));
         out.push_str(&format!("unreachable-paste = {}\n", self.unreachable_paste));
         out.push_str(&format!("shift-switch = {}\n", self.shift_switch));
+        out.push_str(&format!("alt-tap-undo = {}\n", self.alt_tap_undo));
         out.push_str(&format!(
             "ignore-hotkeys-paused = {}\n",
             self.ignore_hotkeys_paused

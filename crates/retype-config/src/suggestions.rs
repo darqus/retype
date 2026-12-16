@@ -73,9 +73,6 @@ impl Suggestions {
         let Some(path) = &self.path else {
             return Ok(());
         };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         if self.items.is_empty() {
             match fs::remove_file(path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
@@ -84,8 +81,30 @@ impl Suggestions {
         }
         let mut text = self.items.join("\n");
         text.push('\n');
-        fs::write(path, text)
+        write_private(path, &text)
     }
+}
+
+/// Write with user-only permissions: the tokens come from typed text.
+fn write_private(path: &std::path::Path, text: &str) -> io::Result<()> {
+    use std::io::Write as _;
+
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
+    }
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 fn parse(text: &str) -> Vec<String> {
@@ -134,6 +153,21 @@ mod tests {
         loaded.remove("two");
         loaded.save().unwrap();
         assert!(!path.exists());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn saved_file_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = temp_path("private");
+        let _ = fs::remove_file(&path);
+        let mut list = Suggestions::load_at(path.clone());
+        list.add("secret-token");
+        list.save().unwrap();
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
         let _ = fs::remove_file(&path);
     }
 

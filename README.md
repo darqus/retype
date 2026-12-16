@@ -18,8 +18,9 @@ type-check for their targets. Linux/X11 is the only runtime-verified backend.
   Checked with `aarch64-apple-darwin`.
 
 Windows and macOS runtime behavior has not been tested yet. Remaining work
-includes real-machine runtime matrices, 24-hour and burst testing, signed
-packages, and platform-specific hardening.
+includes real-machine runtime matrices, the 24-hour soak re-run (the first run
+found an X11 injection interleaving bug, now fixed), signed packages, and the
+parity items tracked in `openspec/changes/punto-parity/tasks.md`.
 
 ## Build and test
 

@@ -726,31 +726,36 @@ impl X11Platform {
             }
             Event::MotionNotify(event) if Some(event.event) == indicator_window => {
                 if let Some((start_x, start_y, base_x, base_y)) = self.indicator_drag {
-                    let (x, y) = self.clamp_indicator(
-                        base_x + (event.root_x - start_x),
-                        base_y + (event.root_y - start_y),
-                    );
-                    if (x, y) != self.indicator_position {
-                        self.indicator_position = (x, y);
-                        if let Some(accessible) = &self.indicator_accessible {
-                            if let Some(indicator) = &self.indicator {
-                                accessible.set_extents(x, y, indicator.width, indicator.height);
-                            }
-                        }
-                        if let Some(indicator) = &self.indicator {
-                            let moved = self.conn.configure_window(
-                                indicator.window,
-                                &xproto::ConfigureWindowAux::new()
-                                    .x(i32::from(x))
-                                    .y(i32::from(y)),
-                            );
-                            match moved.map(|cookie| cookie.check()) {
-                                Ok(Ok(())) => {}
-                                Ok(Err(error)) => {
-                                    eprintln!("retype: cannot move the indicator: {error}");
+                    if !event.state.contains(xproto::KeyButMask::BUTTON1) {
+                        // The button was released outside the window.
+                        self.indicator_drag = None;
+                    } else {
+                        let (x, y) = self.clamp_indicator(
+                            base_x + (event.root_x - start_x),
+                            base_y + (event.root_y - start_y),
+                        );
+                        if (x, y) != self.indicator_position {
+                            self.indicator_position = (x, y);
+                            if let Some(accessible) = &self.indicator_accessible {
+                                if let Some(indicator) = &self.indicator {
+                                    accessible.set_extents(x, y, indicator.width, indicator.height);
                                 }
-                                Err(error) => {
-                                    eprintln!("retype: cannot move the indicator: {error}");
+                            }
+                            if let Some(indicator) = &self.indicator {
+                                let moved = self.conn.configure_window(
+                                    indicator.window,
+                                    &xproto::ConfigureWindowAux::new()
+                                        .x(i32::from(x))
+                                        .y(i32::from(y)),
+                                );
+                                match moved.map(|cookie| cookie.check()) {
+                                    Ok(Ok(())) => {}
+                                    Ok(Err(error)) => {
+                                        eprintln!("retype: cannot move the indicator: {error}");
+                                    }
+                                    Err(error) => {
+                                        eprintln!("retype: cannot move the indicator: {error}");
+                                    }
                                 }
                             }
                         }

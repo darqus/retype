@@ -4,6 +4,7 @@
 //! would need the X11 connection (layout switching) are intentionally left to
 //! the floating indicator.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -36,6 +37,8 @@ struct RetypeTray {
     /// Installed layouts as `(id, label)`, used by the layout menu.
     layouts: Vec<(String, String)>,
     language: UiLanguage,
+    /// Settings file, read when the menu is rebuilt.
+    config_path: Option<PathBuf>,
 }
 
 impl RetypeTray {
@@ -57,6 +60,20 @@ impl RetypeTray {
     fn toggle_autocorrect(&self) {
         let next = !self.autocorrect.load(Ordering::Relaxed);
         self.autocorrect.store(next, Ordering::Relaxed);
+    }
+
+    /// Enabled snippets, read from the settings so a reload refreshes them.
+    fn snippets(&self) -> Vec<(String, String)> {
+        retype_config::Config::load(self.config_path.as_deref())
+            .map(|config| {
+                config
+                    .snippets
+                    .into_iter()
+                    .filter(|snippet| snippet.enabled)
+                    .map(|snippet| (snippet.trigger, snippet.replacement))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// The active layout id, as reported by the daemon.
@@ -228,6 +245,37 @@ impl ksni::Tray for RetypeTray {
                 ..Default::default()
             }
             .into(),
+            SubMenu {
+                label: i18n::tr(self.language, Msg::Autocorrect).into(),
+                icon_name: "accessories-character-map".into(),
+                submenu: {
+                    let snippets = self.snippets();
+                    if snippets.is_empty() {
+                        vec![StandardItem {
+                            label: "\u{2014}".into(),
+                            enabled: false,
+                            ..Default::default()
+                        }
+                        .into()]
+                    } else {
+                        snippets
+                            .into_iter()
+                            .map(|(trigger, replacement)| {
+                                StandardItem {
+                                    label: format!("{trigger} => {replacement}"),
+                                    activate: Box::new(move |_| {
+                                        command(&format!("expand-snippet {trigger}"));
+                                    }),
+                                    ..Default::default()
+                                }
+                                .into()
+                            })
+                            .collect()
+                    }
+                },
+                ..Default::default()
+            }
+            .into(),
             StandardItem {
                 label: i18n::tr(self.language, Msg::Settings).into(),
                 icon_name: "preferences-system".into(),
@@ -307,6 +355,7 @@ pub fn spawn(
     layout: Arc<Mutex<String>>,
     layouts: Vec<(String, String)>,
     language: UiLanguage,
+    config_path: Option<PathBuf>,
 ) -> Result<(), String> {
     let tray = RetypeTray {
         auto_switch,
@@ -315,6 +364,7 @@ pub fn spawn(
         layout,
         layouts,
         language,
+        config_path,
     };
     let handle = tray.spawn().map_err(|error| error.to_string())?;
     let _ = TRAY.set(handle);
@@ -546,6 +596,7 @@ mod tests {
             layout: Arc::new(Mutex::new("0".into())),
             layouts: vec![("0".into(), "EN".into()), ("1".into(), "RU".into())],
             language: UiLanguage::En,
+            config_path: None,
         };
         assert_eq!(tray.other_layout(), Some("1".into()));
         assert_eq!(tray.layout_label(), "EN");

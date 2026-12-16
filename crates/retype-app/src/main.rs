@@ -33,6 +33,7 @@ const BUILD: &str = env!("RETYPE_BUILD");
 
 enum Command {
     Run,
+    RunX11,
     RunWayland,
     Diagnose,
     Convert,
@@ -113,6 +114,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::RunX11 => match run(cli.config_path.as_deref()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("retype: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::RunWayland => {
             let result = if ensure_input_access() {
                 run_wayland(cli.config_path.as_deref())
@@ -228,7 +236,8 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
     let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
-            "run" | "x11" | "--x11" => cli.command = Command::Run,
+            "run" => cli.command = Command::Run,
+            "x11" | "--x11" => cli.command = Command::RunX11,
             "wayland" | "--wayland-input" => cli.command = Command::RunWayland,
             "convert" => cli.command = Command::Convert,
             "detect" => cli.command = Command::Detect,
@@ -798,6 +807,24 @@ mod tests {
         ));
         assert_eq!(diary.records().len(), 1);
         assert_eq!(diary.records()[0].application.as_deref(), Some("app"));
+    }
+
+    #[test]
+    fn x11_forces_the_x11_backend() {
+        assert!(matches!(
+            parse_args(vec!["x11".into()]),
+            Ok(Cli {
+                command: Command::RunX11,
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse_args(vec!["run".into()]),
+            Ok(Cli {
+                command: Command::Run,
+                ..
+            })
+        ));
     }
 
     #[test]

@@ -84,6 +84,10 @@ language (`selection-layout`, on by default), as the macOS settings offer.
 - ✅ Per-event choice among bundled sounds, system theme sounds, files, beep,
   or off; master switch.
 
+A tray submenu lists the enabled snippets and inserts the chosen expansion
+through the instance socket (`expand-snippet`), with a notification when the
+snippet is gone or input access is missing.
+
 ## Searching
 
 - 🟡 Selected text search hotkey and configurable URL exist, plus

@@ -98,7 +98,9 @@ impl Learning {
         }
         let count = self.counts.entry(key.clone()).or_insert(0);
         *count += 1;
-        if *count >= self.threshold as u32 {
+        // u32 to usize is lossless; the other direction would truncate a
+        // large configured threshold and suggest after the first undo.
+        if *count as usize >= self.threshold {
             self.counts.remove(&key);
             return Some(Suggestion {
                 token: token.to_string(),
@@ -152,6 +154,13 @@ mod tests {
         learning.set_enabled(false);
         assert_eq!(learning.record_undo("word"), None);
         assert_eq!(learning.tracked(), 0);
+    }
+
+    #[test]
+    fn a_huge_threshold_never_suggests_early() {
+        // Above u32 on 64-bit targets: the old cast wrapped to a small value.
+        let mut learning = Learning::new(usize::MAX / 2 + 2);
+        assert_eq!(learning.record_undo("word"), None);
     }
 
     #[test]

@@ -108,6 +108,8 @@ fn write_private(path: &std::path::Path, text: &str) -> io::Result<()> {
 }
 
 fn parse(text: &str) -> Vec<String> {
+    // Windows editors may add a UTF-8 BOM; it is not part of the first token.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     let mut items: Vec<String> = Vec::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
         if !items.iter().any(|item| item == line) {
@@ -174,6 +176,8 @@ mod tests {
     #[test]
     fn parses_deduplicated_lines() {
         assert_eq!(parse("a\n\nb\na\n"), ["a", "b"]);
+        // A byte order mark is not glued to the first token.
+        assert_eq!(parse("\u{feff}a\nb\n"), ["a", "b"]);
     }
 
     #[test]

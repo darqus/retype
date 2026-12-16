@@ -160,7 +160,9 @@ async fn monitor(
         .register_event::<FocusEvents>()
         .await
         .map_err(|error| error.to_string())?;
-    known.store(true, Ordering::Relaxed);
+    // The state stays unknown until the first focus event: the object that
+    // is focused right now was never reported, and it may be a password
+    // field. Failing closed here matches the documented policy.
     let mut events = connection.event_stream();
 
     while let Some(event) = events.next().await {

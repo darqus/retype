@@ -1013,7 +1013,8 @@ pub fn data_dir() -> Option<PathBuf> {
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn linux_data_dir(xdg_data_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
-    if let Some(dir) = xdg_data_home {
+    // The XDG spec treats an empty variable as unset.
+    if let Some(dir) = xdg_data_home.filter(|dir| !dir.is_empty()) {
         return Some(PathBuf::from(dir).join("retype"));
     }
     home.map(|home| {
@@ -1041,7 +1042,8 @@ fn windows_data_dir(appdata: Option<&OsStr>) -> Option<PathBuf> {
 
 #[cfg_attr(not(test), allow(dead_code))]
 fn linux_path(xdg_config_home: Option<&OsStr>, home: Option<&OsStr>) -> Option<PathBuf> {
-    if let Some(dir) = xdg_config_home {
+    // The XDG spec treats an empty variable as unset.
+    if let Some(dir) = xdg_config_home.filter(|dir| !dir.is_empty()) {
         return Some(PathBuf::from(dir).join("retype").join("config.conf"));
     }
     home.map(|home| {
@@ -1176,6 +1178,11 @@ mod tests {
             linux_data_dir(None, Some(OsStr::new("/home/u"))),
             Some(PathBuf::from("/home/u/.local/share/retype"))
         );
+        // An empty XDG_DATA_HOME means unset, not the current directory.
+        assert_eq!(
+            linux_data_dir(Some(OsStr::new("")), Some(OsStr::new("/home/u"))),
+            Some(PathBuf::from("/home/u/.local/share/retype"))
+        );
         assert_eq!(linux_data_dir(None, None), None);
     }
 
@@ -1297,6 +1304,9 @@ exclude-folder = /opt/games
     fn linux_path_prefers_xdg() {
         let path = linux_path(Some(OsStr::new("/xdg")), Some(OsStr::new("/home/u"))).unwrap();
         assert_eq!(path, PathBuf::from("/xdg/retype/config.conf"));
+        // An empty XDG_CONFIG_HOME means unset, not the current directory.
+        let path = linux_path(Some(OsStr::new("")), Some(OsStr::new("/home/u"))).unwrap();
+        assert_eq!(path, PathBuf::from("/home/u/.config/retype/config.conf"));
     }
 
     #[test]

@@ -40,8 +40,10 @@ N/A not applicable on Linux.
 ## Autocorrect
 
 - ✅ Snippets (case preservation, cursor marker, cross-layout trigger).
-- ❌ Configurable expansion key (Space/Enter/Tab/hotkey): every terminator
-  expands today.
+- 🟠 Configurable expansion key (Space/Enter/Tab/hotkey): only Space (and the
+  expansion hotkey) can expand safely. After Enter or Tab the caret is past
+  the terminator, so the replacement would delete it and merge lines; the
+  original avoids this by owning the input pipeline.
 - ✅ Typo repair (doubled capital, Caps Lock, abbreviations).
 - ✅ Edit-distance correction is opt-in (`autocorrect-nearest`, default off):
   it rewrote plausible abbreviations (`Intl` -> `Into`), while the original

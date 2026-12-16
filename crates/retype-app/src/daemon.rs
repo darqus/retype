@@ -62,6 +62,8 @@ pub(crate) enum IpcCommand {
     UpdateCheck,
     /// Open the settings window as a child of the running daemon.
     Settings,
+    /// Insert a configured snippet's expansion at the caret.
+    ExpandSnippet(String),
 }
 
 /// How long the daemon waits for a key before checking commands again.
@@ -613,6 +615,21 @@ fn markup_escape(text: &str) -> String {
     out
 }
 
+/// Expansion text of an enabled snippet, without the cursor marker.
+fn snippet_replacement(config: &Config, trigger: &str) -> Option<String> {
+    config
+        .snippets
+        .iter()
+        .find(|snippet| snippet.enabled && snippet.trigger == trigger)
+        .map(|snippet| {
+            let mut text = snippet.replacement.clone();
+            if let Some(index) = text.find('|') {
+                text.remove(index);
+            }
+            text
+        })
+}
+
 /// Restart after the privileged input backend failed.
 ///
 /// A fresh process reopens the devices and the virtual keyboard; when the
@@ -685,6 +702,10 @@ pub(crate) fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
         "update-check" => return Some(IpcCommand::UpdateCheck),
         "settings" => return Some(IpcCommand::Settings),
         _ => {}
+    }
+    if let Some(trigger) = line.strip_prefix("expand-snippet ") {
+        let trigger = trigger.trim();
+        return (!trigger.is_empty()).then(|| IpcCommand::ExpandSnippet(trigger.to_string()));
     }
     let id = line.strip_prefix("switch-layout ")?.trim();
     (!id.is_empty()).then(|| IpcCommand::SwitchLayout(id.to_string()))
@@ -1033,6 +1054,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             Arc::clone(&layout_state),
             layouts,
             config.ui_language,
+            config_path.map(std::path::Path::to_path_buf),
         ) {
             eprintln!("retype: tray unavailable: {error}");
         }
@@ -1109,6 +1131,18 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                         }
                         refresh_tray_layout(&layout_state, &platform);
                         tray::refresh();
+                    }
+                    IpcCommand::ExpandSnippet(trigger) => {
+                        match snippet_replacement(&config, &trigger) {
+                            Some(replacement) => {
+                                if let Err(error) =
+                                    platform.replace_selection(&replacement, secure.is_terminal())
+                                {
+                                    eprintln!("retype: cannot insert the snippet: {error}");
+                                }
+                            }
+                            None => notify_user(&format!("No snippet `{trigger}`")),
+                        }
                     }
                     IpcCommand::Quit => return Ok(()),
                     IpcCommand::Restart => {
@@ -1561,6 +1595,7 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
             Arc::clone(&layout_state),
             layouts,
             config.ui_language,
+            config_path.map(std::path::Path::to_path_buf),
         ) {
             eprintln!("retype: tray unavailable: {error}");
         }
@@ -1599,6 +1634,20 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
                             refresh_tray_layout(&layout_state, platform);
                         }
                         tray::refresh();
+                    }
+                    IpcCommand::ExpandSnippet(trigger) => {
+                        match (x11.as_mut(), snippet_replacement(&config, &trigger)) {
+                            (Some(platform), Some(replacement)) => {
+                                if let Err(error) = platform.replace_selection(&replacement, false)
+                                {
+                                    eprintln!("retype: cannot insert the snippet: {error}");
+                                }
+                            }
+                            (None, Some(_)) => {
+                                notify_user("Cannot insert text without input access")
+                            }
+                            (_, None) => notify_user(&format!("No snippet `{trigger}`")),
+                        }
                     }
                     IpcCommand::Quit => return Ok(()),
                     IpcCommand::Restart => {
@@ -2092,6 +2141,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             Arc::clone(&layout_state),
             layouts,
             config.ui_language,
+            config_path.map(std::path::Path::to_path_buf),
         ) {
             eprintln!("retype: tray unavailable: {error}");
         }
@@ -2180,6 +2230,16 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         }
                         refresh_tray_layout(&layout_state, &input);
                         tray::refresh();
+                    }
+                    IpcCommand::ExpandSnippet(trigger) => {
+                        match snippet_replacement(&config, &trigger) {
+                            Some(replacement) => {
+                                if let Err(error) = input.paste_text(&replacement) {
+                                    eprintln!("retype: cannot insert the snippet: {error}");
+                                }
+                            }
+                            None => notify_user(&format!("No snippet `{trigger}`")),
+                        }
                     }
                     IpcCommand::Quit => return Ok(()),
                     IpcCommand::Restart => {
@@ -3071,6 +3131,19 @@ mod tests {
         assert_eq!(pending.converted, "x ");
         assert_eq!(pending.tail, "x ");
         assert!(pending.valid);
+    }
+
+    #[test]
+    fn ipc_commands_parse() {
+        assert!(matches!(
+            parse_ipc_command("expand-snippet привет мир\n"),
+            Some(IpcCommand::ExpandSnippet(trigger)) if trigger == "привет мир"
+        ));
+        assert!(parse_ipc_command("expand-snippet ").is_none());
+        assert!(matches!(
+            parse_ipc_command("switch-layout my layout"),
+            Some(IpcCommand::SwitchLayout(id)) if id == "my layout"
+        ));
     }
 
     #[test]

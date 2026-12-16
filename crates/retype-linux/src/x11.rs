@@ -1335,11 +1335,7 @@ impl X11Platform {
         let layout = self.layouts.get(group)?;
         let slot = *self.keymap.keycode_to_slot.get(&keycode)?;
         let key = layout.keys.get(slot)?;
-        let shifted = if key.unshifted.is_alphabetic() {
-            shift ^ caps_lock
-        } else {
-            shift
-        };
+        let shifted = caps_inverts_shift(shift, caps_lock, key.unshifted);
         Some(if shifted { key.shifted } else { key.unshifted })
     }
 
@@ -1385,12 +1381,16 @@ impl X11Platform {
                         layout.name
                     ))
                 })?;
-                // Caps Lock inverts Shift for letters, like the X server does.
-                let shift = if c.is_alphabetic() {
-                    shift ^ caps_lock
-                } else {
-                    shift
-                };
+                // Caps Lock inverts Shift by the key's base symbol, exactly
+                // like the X server and `character_for_keycode`.
+                let base = self
+                    .keymap
+                    .keycode_to_slot
+                    .get(&keycode)
+                    .and_then(|slot| layout.keys.get(*slot))
+                    .map(|key| key.unshifted)
+                    .unwrap_or('\0');
+                let shift = caps_inverts_shift(shift, caps_lock, base);
                 Ok(PlannedKey { keycode, shift })
             })
             .collect()
@@ -1692,6 +1692,17 @@ pub fn process_executable(pid: u32) -> Option<PathBuf> {
     fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
+/// Whether Caps Lock inverts Shift for a key, as the X server does.
+///
+/// Only keys whose unshifted symbol is a letter are affected.
+fn caps_inverts_shift(shift: bool, caps_lock: bool, unshifted: char) -> bool {
+    if unshifted.is_alphabetic() {
+        shift ^ caps_lock
+    } else {
+        shift
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1702,6 +1713,18 @@ mod tests {
         assert_eq!(layout_for_name("English (US)", 0).language, "en");
         assert_eq!(layout_for_name("Russian", 1).language, "ru");
         assert_eq!(layout_for_name("German", 2).language, "unknown");
+    }
+
+    #[test]
+    fn caps_lock_inverts_shift_only_for_letter_keys() {
+        // A letter key: Caps Lock swaps the shift level.
+        assert!(!caps_inverts_shift(true, true, 'a'));
+        assert!(caps_inverts_shift(false, true, 'a'));
+        // A digit key: Caps Lock changes nothing.
+        assert!(caps_inverts_shift(true, true, '1'));
+        assert!(!caps_inverts_shift(false, true, '1'));
+        // Without Caps Lock the shift level is kept.
+        assert!(caps_inverts_shift(true, false, 'a'));
     }
 
     #[test]

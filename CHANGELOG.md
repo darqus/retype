@@ -25,6 +25,9 @@ Current in-development version: 0.1.0.
 - Global hotkeys on X11 grabs, evdev chords, and the portal, with `pause` and
   `f1`–`f24` chords; Pause converts the last word and Shift+Pause the
   selection.
+- Diary lines that look like a password are skipped (best effort,
+  `diary-skip-passwords`), and an About entry in the settings window shares
+  its text with the tray.
 - StatusNotifier tray with layout submenu, toggles, and tools, and a floating
   X11 layout indicator with flags, HiDPI scaling, drag, pinning, and an
   AT-SPI accessible object.

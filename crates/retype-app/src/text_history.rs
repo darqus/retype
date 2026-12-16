@@ -532,7 +532,12 @@ pub fn run_diary_command(args: &[String]) -> ExitCode {
                 return ExitCode::FAILURE;
             };
             diary.set_enabled(true);
-            diary.record(now_secs(), Some("clipboard"), None, &text);
+            diary.set_min_words(config.diary_min_words);
+            diary.set_skip_passwords(config.diary_skip_passwords);
+            if !diary.record(now_secs(), Some("clipboard"), None, &text) {
+                println!("not saved: too short or password-like (see diary-min-words and diary-skip-passwords)");
+                return ExitCode::SUCCESS;
+            }
             match save_diary(&diary) {
                 Ok(()) => {
                     println!("saved to diary");

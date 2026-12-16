@@ -22,6 +22,8 @@ pub enum Msg {
     AboutDescription,
     License,
     CheckUpdates,
+    ConfigPath,
+    DataPath,
 }
 
 pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
@@ -61,7 +63,32 @@ pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
         (Ru, Msg::License) => "Лицензия MIT",
         (En, Msg::CheckUpdates) => "Check for updates",
         (Ru, Msg::CheckUpdates) => "Проверить обновления",
+        (En, Msg::ConfigPath) => "Settings",
+        (Ru, Msg::ConfigPath) => "Настройки",
+        (En, Msg::DataPath) => "Data",
+        (Ru, Msg::DataPath) => "Данные",
     }
+}
+
+/// Full "about" text: version, build, license, and where files live.
+///
+/// Shared by the tray menu and the settings window so they never disagree.
+pub fn about_text(language: UiLanguage) -> String {
+    let config = retype_config::default_path()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "?".into());
+    let data = retype_config::data_dir()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "?".into());
+    format!(
+        "Retype {}\nbuild {}\n\n{}.\n{}.\n\n{}: {config}\n{}: {data}",
+        crate::VERSION,
+        crate::BUILD,
+        tr(language, Msg::AboutDescription),
+        tr(language, Msg::License),
+        tr(language, Msg::ConfigPath),
+        tr(language, Msg::DataPath),
+    )
 }
 
 /// `on` or `paused` for the current auto-switch state.
@@ -77,7 +104,7 @@ pub fn auto_switch_state(language: UiLanguage, active: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    const ALL: [Msg; 17] = [
+    const ALL: [Msg; 19] = [
         Msg::Layout,
         Msg::AutoSwitch,
         Msg::AutoSwitchOn,
@@ -95,6 +122,8 @@ mod tests {
         Msg::AboutDescription,
         Msg::License,
         Msg::CheckUpdates,
+        Msg::ConfigPath,
+        Msg::DataPath,
     ];
 
     #[test]
@@ -106,6 +135,13 @@ mod tests {
             assert!(!ru.is_empty(), "{message:?}");
             assert_ne!(en, ru, "{message:?}");
         }
+    }
+
+    #[test]
+    fn about_text_has_the_version_and_license() {
+        let text = about_text(UiLanguage::En);
+        assert!(text.contains(crate::VERSION), "{text}");
+        assert!(text.contains("MIT"), "{text}");
     }
 
     #[test]

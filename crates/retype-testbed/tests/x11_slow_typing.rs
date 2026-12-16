@@ -4,6 +4,11 @@
 //! that key is still held, or sleeps first, the next character can land in
 //! the middle of the replacement and the text is mangled.
 //!
+//! Known flake: under heavy CPU load a single injected event can be swallowed
+//! by the X server (a key is still held); the injected-event guard then
+//! desynchronizes and the rest of the burst is treated as user input, which
+//! duplicates fragments. A rerun on an idle machine is the quick check.
+//!
 //! Needs `Xvfb`, `xterm` and `xdotool`, and a built daemon:
 //! `cargo build -p retype-app && cargo test -p retype-testbed -- --ignored`.
 
@@ -37,7 +42,8 @@ fn typed_text_is_not_mangled() {
         ("300", "ghbdtn x", "привет x"),
         ("300", "ghjljk;fq ", "продолжай "),
         ("300", "ghbdtn rfr ltkf& ", "привет как дела? "),
-        ("300", "прилдожения ", "приложения "),
+        // Nearest-word correction is opt-in now; caps repair is not.
+        ("300", "пРИВЕТ ", "Привет "),
         ("60", "ghbdtn ghbdtn ghbdtn ", "привет привет привет "),
         ("600", "Ghbdtn Rfr Ltkf ", "Привет Как Дела "),
         ("600", "GHBDTN ", "ПРИВЕТ "),

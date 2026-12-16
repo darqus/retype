@@ -373,6 +373,14 @@ impl Config {
 
     /// Apply one `key = value` setting.
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), ConfigError> {
+        // The file format is one setting per line with no escaping, so a line
+        // break in the value would silently split it into a broken config.
+        if value.contains(['\n', '\r']) {
+            return Err(ConfigError::at(
+                0,
+                "a setting value cannot contain a line break",
+            ));
+        }
         self.apply(0, key.trim(), value.trim())
     }
 
@@ -1077,6 +1085,16 @@ mod tests {
             }
             seen.push((id, chord));
         }
+    }
+
+    #[test]
+    fn setting_a_value_with_a_line_break_is_refused() {
+        let mut config = Config::default();
+        let error = config.set("update-url", "https://a\nb").unwrap_err();
+        assert!(error.to_string().contains("line break"), "{error}");
+        // The saved text always parses back.
+        config.set("update-url", "https://a").unwrap();
+        assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
     }
 
     #[test]

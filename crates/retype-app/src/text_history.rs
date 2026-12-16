@@ -337,6 +337,23 @@ pub fn remove_history_file(path: Option<PathBuf>) -> bool {
     }
 }
 
+/// Write an exported file with user-only permissions.
+///
+/// The diary holds typed text, so an export must not be world-readable just
+/// because of the umask. An existing file keeps its own mode.
+fn write_export(path: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
+}
+
 /// Write atomically with user-only permissions.
 fn write_private(path: Option<PathBuf>, text: &str) -> Result<(), String> {
     let Some(path) = path else {
@@ -481,7 +498,7 @@ pub fn run_diary_command(args: &[String]) -> ExitCode {
                 eprintln!("retype: diary export needs a path");
                 return ExitCode::FAILURE;
             };
-            match fs::write(path, diary.export_text()) {
+            match write_export(path, &diary.export_text()) {
                 Ok(()) => {
                     println!("exported to {path}");
                     ExitCode::SUCCESS

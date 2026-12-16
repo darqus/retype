@@ -261,6 +261,13 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                     .ok_or_else(|| "`--config` needs a path".to_string())?;
                 cli.config_path = Some(PathBuf::from(path));
             }
+            other if other.starts_with("--config=") => {
+                let path = &other["--config=".len()..];
+                if path.is_empty() {
+                    return Err("`--config` needs a path".to_string());
+                }
+                cli.config_path = Some(PathBuf::from(path));
+            }
             other
                 if matches!(
                     cli.command,

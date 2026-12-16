@@ -513,10 +513,11 @@ pub(crate) fn run_layouts_command(args: &[String]) -> ExitCode {
 
 /// Switch the layout of the running daemon through its instance socket.
 pub(crate) fn run_layout_command(args: &[String]) -> ExitCode {
-    let Some(target) = args.first() else {
+    let target = args.join(" ");
+    if target.is_empty() {
         eprintln!("retype: layout needs `next` or a layout id");
         return ExitCode::FAILURE;
-    };
+    }
     if retype_startup::instance::send_command(&format!("switch-layout {target}")) {
         ExitCode::SUCCESS
     } else {

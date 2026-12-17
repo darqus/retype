@@ -9,7 +9,7 @@
 set -u
 seconds=${1:-60}
 daemon=${2:-target/release/retype}
-work=${TMPDIR:-/tmp}/opencode/soak
+work=${TMPDIR:-/tmp}/opencode/soak-$$
 
 # Re-run inside a private session bus: the daemon needs an accessibility bus
 # (secure-input state), and the user's buses must stay untouched.

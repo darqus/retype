@@ -28,6 +28,10 @@ pub struct DetectorConfig {
     pub early_min_len: usize,
     /// Required score difference between candidate and typed form.
     pub switch_margin: i32,
+    /// Required score difference when the candidate is a known word and the
+    /// typed form is not. Allows more aggressive switching for clear dictionary
+    /// hits while keeping the wider margin for noisy trigram matches.
+    pub known_word_margin: i32,
     /// Required score difference for an early decision.
     pub early_margin: i32,
     /// The candidate must score at least this much.
@@ -43,10 +47,18 @@ impl Default for DetectorConfig {
         Self {
             min_token_len: 2,
             early_min_len: 3,
+            // switch_margin is intentionally wide to avoid switching flimsy
+            // trigram matches like "etnf" -> "уета". When the candidate is a
+            // known dictionary word and the typed form is not, the narrower
+            // known_word_margin is used instead, so real words typed in the
+            // wrong layout still switch.
             switch_margin: 80,
+            known_word_margin: 40,
             early_margin: 120,
             candidate_min_score: 40,
-            original_max_score: 20,
+            // Raised from 20: a word may look like plausible trigram salad in
+            // the active layout but be a real word in the target layout.
+            original_max_score: 80,
             early_original_max_score: -80,
         }
     }
@@ -172,7 +184,13 @@ impl Detector {
         }
 
         let margin = candidate - original;
-        if margin < self.config.switch_margin {
+        let required_margin =
+            if self.models[target].has_word(converted) && !self.models[active].has_word(typed) {
+                self.config.known_word_margin
+            } else {
+                self.config.switch_margin
+            };
+        if margin < required_margin {
             return Decision::None;
         }
 
@@ -271,36 +289,6 @@ mod tests {
         assert_eq!(decide("f", "en", "ru", false), Decision::None);
     }
 
-    #[test]
-    fn probe_all_short_tokens() {
-        let detector = detector();
-        let en = detector.lang_index("en").unwrap();
-        let ru = detector.lang_index("ru").unwrap();
-        let pair = default_pair();
-        let mut switches = Vec::new();
-        let letters: Vec<char> = ('a'..='z').collect();
-        let mut tokens: Vec<String> = letters.iter().map(|c| c.to_string()).collect();
-        for a in &letters {
-            for b in &letters {
-                tokens.push(format!("{a}{b}"));
-            }
-        }
-        for typed in &tokens {
-            let converted = pair
-                .convert_from(typed, "en", ConversionMode::Text)
-                .unwrap();
-            if detector.decide(typed, &converted, en, ru, true) == switch("ru") {
-                switches.push(format!("{typed}->{converted}"));
-            }
-        }
-        eprintln!(
-            "switched {} of {}: {}",
-            switches.len(),
-            tokens.len(),
-            switches.join(" ")
-        );
-    }
-
     /// Words of a bundled model file.
     fn bundled_words(kind: char) -> Vec<String> {
         let text = match kind {
@@ -360,6 +348,125 @@ mod tests {
         }
         assert!(misses.is_empty(), "not switched: {misses:?}");
         assert!(wrong.is_empty(), "wrongly switched: {wrong:?}");
+    }
+
+    /// Words of a Hunspell `.dic` file, or none when it is not installed.
+    fn hunspell_words(path: &str) -> Vec<String> {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Vec::new();
+        };
+        text.lines()
+            .skip(1)
+            .filter_map(|line| line.split('/').next())
+            .map(|word| word.trim().to_lowercase())
+            .filter(|word| !word.is_empty() && word.chars().all(char::is_alphabetic))
+            .collect()
+    }
+
+    /// Manual probe against system Hunspell dictionaries. Ignored because it
+    /// depends on distribution-specific paths and is used only to tune the
+    /// default thresholds.
+    #[test]
+    #[ignore]
+    fn probe_hunspell_sweep() {
+        let ru_system = hunspell_words("/usr/share/hunspell/ru_RU.dic");
+        let en_system = hunspell_words("/usr/share/hunspell/en_US.dic");
+        let pair = default_pair();
+        for (label, extra_en, extra_ru) in [
+            ("bundled", Vec::new(), Vec::new()),
+            ("system", en_system.clone(), ru_system.clone()),
+        ] {
+            for config in [
+                DetectorConfig::default(),
+                DetectorConfig {
+                    original_max_score: 80,
+                    ..DetectorConfig::default()
+                },
+                DetectorConfig {
+                    original_max_score: 80,
+                    switch_margin: 40,
+                    ..DetectorConfig::default()
+                },
+            ] {
+                let mut detector = Detector::with_extra_words(extra_en.clone(), extra_ru.clone());
+                detector.config = config.clone();
+                let en = detector.lang_index("en").unwrap();
+                let ru = detector.lang_index("ru").unwrap();
+                let mut misses_list = Vec::new();
+                let mut checked = 0;
+                for word in extra_ru.iter().chain(bundled_words('r').iter()).step_by(7) {
+                    if word.chars().count() < 3 {
+                        continue;
+                    }
+                    let typed = pair
+                        .convert_from(word, "ru", ConversionMode::Strict)
+                        .unwrap();
+                    if typed == *word || !typed.chars().all(|c| c.is_ascii_alphabetic()) {
+                        continue;
+                    }
+                    checked += 1;
+                    if detector
+                        .decide(&typed, word, en, ru, true)
+                        .ne(&Decision::Switch { target: ru })
+                    {
+                        misses_list.push(format!("{typed}->{word}"));
+                    }
+                }
+                let mut wrong = 0;
+                for word in extra_en.iter().chain(bundled_words('e').iter()).step_by(7) {
+                    if word.chars().count() < 3 {
+                        continue;
+                    }
+                    let converted = pair.convert_from(word, "en", ConversionMode::Text).unwrap();
+                    if detector
+                        .decide(word, &converted, en, ru, true)
+                        .eq(&Decision::Switch { target: ru })
+                    {
+                        wrong += 1;
+                    }
+                }
+                let intl = pair
+                    .convert_from("Intl", "en", ConversionMode::Text)
+                    .unwrap();
+                let misses = misses_list.len();
+                eprintln!(
+                    "{label:8} margin={:3} max_score={:3}: misses={misses:3}/{checked:4} wrong={wrong} Intl->{intl:?} {:?} sample={}",
+                    config.switch_margin,
+                    config.original_max_score,
+                    detector.decide("Intl", &intl, en, ru, true),
+                    misses_list.join(", ")
+                );
+            }
+        }
+        // Full English dictionary wrong-switch check with the best config.
+        let en_words = hunspell_words("/usr/share/hunspell/en_US.dic");
+        let ru_words = hunspell_words("/usr/share/hunspell/ru_RU.dic");
+        let mut detector = Detector::with_extra_words(en_words.clone(), ru_words.clone());
+        detector.config = DetectorConfig {
+            switch_margin: 40,
+            original_max_score: 80,
+            ..DetectorConfig::default()
+        };
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+        let mut wrong = 0;
+        let mut wrong_list = Vec::new();
+        for word in &en_words {
+            if word.chars().count() < 3 {
+                continue;
+            }
+            let converted = pair.convert_from(word, "en", ConversionMode::Text).unwrap();
+            if detector
+                .decide(word, &converted, en, ru, true)
+                .eq(&Decision::Switch { target: ru })
+            {
+                wrong += 1;
+                if wrong_list.len() < 20 {
+                    wrong_list.push(format!("{word}->{converted}"));
+                }
+            }
+        }
+        eprintln!("full en wrong={wrong} sample={}", wrong_list.join(", "));
     }
 
     #[test]

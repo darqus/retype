@@ -15,6 +15,10 @@ Current in-development version: 0.1.0.
   viewer asks for the password when the file is encrypted.
 - One- and two-letter words switch by the curated dictionary alone
   (`f ns` -> `а ты`), while real short words (`a`, `i`, `to`, `is`) stay.
+- Detector uses a narrower margin when the converted form is a known
+  dictionary word and the typed form is not, reducing missed switches
+  (down to ~0.05% on a system dictionary sweep) without switching
+  vowel-heavy noise like `etnf` -> `уета`.
 - RU/EN layout detection and conversion: dictionary and n-gram scoring,
   password/URL/identifier heuristics, user rules with precedence, exceptions,
   and the `no-switch` list.

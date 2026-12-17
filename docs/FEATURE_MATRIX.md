@@ -18,7 +18,7 @@ Legend:
 | Feature | Status | Notes |
 | --- | --- | --- |
 | Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries only |
-| Early switch before the word ends | 🟠 | Applied in layout-switch mode when the exact layout source is available; paste mode still waits for a boundary |
+| Early switch before the word ends | 🟠 | Applied in layout-switch mode when the exact layout source is available; early switches now wait while the typed prefix can still become a matching rule or snippet. Paste mode still waits for a boundary |
 | Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends, and reverses the last switch when nothing is pending; Alt tap does the same (`alt-tap-undo`) |
 | Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check |
 | Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |

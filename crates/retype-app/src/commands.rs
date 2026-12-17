@@ -869,75 +869,105 @@ pub(crate) fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
 /// Verify the detector against the bundled and optional system dictionaries.
 pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
     let config = Config::load(path).unwrap_or_default();
-    let detector = dictionaries::detector_for(
-        config.dictionary_en.as_deref(),
-        config.dictionary_ru.as_deref(),
-    );
-    let pair = retype_core::layout::default_pair();
-    let Some(en) = detector.lang_index("en") else {
-        eprintln!("retype: detector has no English model");
+    let detector = dictionaries::detector_for_config(&config);
+    let (layouts, _) = retype_config::layouts::load_layouts();
+    let find = |id: &str| layouts.iter().find(|layout| layout.id == id).cloned();
+    let (Some(a), Some(b)) = (find(&config.layout_a), find(&config.layout_b)) else {
+        eprintln!(
+            "retype: layout pair `{}`/`{}` not found",
+            config.layout_a, config.layout_b
+        );
         return ExitCode::FAILURE;
     };
-    let Some(ru) = detector.lang_index("ru") else {
-        eprintln!("retype: detector has no Russian model");
+    let pair = match crate::daemon::pair_layouts(a.clone(), b.clone()) {
+        Some(pair) => pair,
+        None => {
+            eprintln!(
+                "retype: layouts `{}` and `{}` cannot be paired",
+                config.layout_a, config.layout_b
+            );
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let Some(a_lang_idx) = detector.lang_index(&a.language) else {
+        eprintln!("retype: detector has no model for `{}`", a.language);
+        return ExitCode::FAILURE;
+    };
+    let Some(b_lang_idx) = detector.lang_index(&b.language) else {
+        eprintln!("retype: detector has no model for `{}`", b.language);
         return ExitCode::FAILURE;
     };
 
-    let mut failures = 0;
-    let mut checked = 0;
+    let mut failures = 0usize;
+    let mut checked = 0usize;
 
-    // Russian words typed on English keys must switch to Russian.
-    for word in detector.models()[ru].words() {
-        if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
-            continue;
+    // For each language, words typed on the other layout must switch to this
+    // language, and words typed correctly must not switch away.
+    for (word_lang_idx, typed_layout, typed_lang_idx, word_layout) in [
+        (b_lang_idx, &a, a_lang_idx, &b),
+        (a_lang_idx, &b, b_lang_idx, &a),
+    ] {
+        for word in detector.models()[word_lang_idx].words() {
+            if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
+                continue;
+            }
+            let typed = match pair.convert_from(
+                word,
+                &word_layout.id,
+                retype_core::layout::ConversionMode::Strict,
+            ) {
+                Some(t) => t,
+                None => continue,
+            };
+            // Skip words that map to punctuation/symbols on the other layout
+            // (e.g. `ё` -> backtick). The detector intentionally refuses such
+            // tokens, and they are not the kind of mistyped text we verify.
+            if typed == *word || !typed.chars().all(char::is_alphabetic) {
+                continue;
+            }
+            if typed.chars().count() <= 2 && !detector.models()[word_lang_idx].has_core_word(word) {
+                continue;
+            }
+            checked += 1;
+            if detector.models()[typed_lang_idx].has_word(&typed) {
+                continue;
+            }
+            if detector.decide(&typed, word, typed_lang_idx, word_lang_idx, true)
+                != (retype_core::detect::Decision::Switch {
+                    target: word_lang_idx,
+                })
+            {
+                failures += 1;
+                eprintln!("not switched: {typed} (want {word})");
+            }
         }
-        let typed = match pair.convert_from(word, "ru", retype_core::layout::ConversionMode::Strict)
-        {
-            Some(t) => t,
-            None => continue,
-        };
-        if typed == *word || !typed.chars().all(|c| c.is_ascii_alphabetic()) {
-            continue;
-        }
-        // One- and two-letter tokens are decided only by the curated word
-        // list, so system-dictionary entries of that length are not expected
-        // to switch (abbreviations would otherwise make every token a word).
-        if typed.chars().count() <= 2 && !detector.models()[ru].has_core_word(word) {
-            continue;
-        }
-        checked += 1;
-        if detector.models()[en].has_word(&typed) {
-            // The typed form is also a known English word: ambiguous.
-            continue;
-        }
-        if detector.decide(&typed, word, en, ru, true)
-            != (retype_core::detect::Decision::Switch { target: ru })
-        {
-            failures += 1;
-            eprintln!("not switched: {typed} (want {word})");
-        }
-    }
 
-    // English words typed correctly must stay English.
-    for word in detector.models()[en].words() {
-        if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
-            continue;
-        }
-        let converted =
-            match pair.convert_from(word, "en", retype_core::layout::ConversionMode::Text) {
+        // Correctly typed words must not switch to the other language.
+        for word in detector.models()[typed_lang_idx].words() {
+            if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
+                continue;
+            }
+            let converted = match pair.convert_from(
+                word,
+                &typed_layout.id,
+                retype_core::layout::ConversionMode::Text,
+            ) {
                 Some(c) => c,
                 None => continue,
             };
-        checked += 1;
-        if detector.models()[ru].has_word(&converted) {
-            // The converted form is also a known Russian word: ambiguous.
-            continue;
-        }
-        if detector.decide(word, &converted, en, ru, true)
-            == (retype_core::detect::Decision::Switch { target: ru })
-        {
-            failures += 1;
-            eprintln!("wrongly switched: {word} -> {converted}");
+            checked += 1;
+            if detector.models()[word_lang_idx].has_word(&converted) {
+                continue;
+            }
+            if detector.decide(word, &converted, typed_lang_idx, word_lang_idx, true)
+                == (retype_core::detect::Decision::Switch {
+                    target: word_lang_idx,
+                })
+            {
+                failures += 1;
+                eprintln!("wrongly switched: {word} -> {converted}");
+            }
         }
     }
 

@@ -462,6 +462,41 @@ fn is_vowel(c: char) -> bool {
     )
 }
 
+/// Provider of language models for the detector.
+///
+/// A production loader searches bundled models first, then user-supplied
+/// model files in `~/.config/retype/models`. For tests a simple closure or
+/// a map is enough.
+pub trait ModelProvider {
+    /// Return the model for a language tag such as `en` or `ru`.
+    fn model_for(&self, language: &str) -> Option<LanguageModel>;
+}
+
+/// A provider backed by a map.
+impl ModelProvider for std::collections::HashMap<String, LanguageModel> {
+    fn model_for(&self, language: &str) -> Option<LanguageModel> {
+        self.get(language).cloned()
+    }
+}
+
+/// A provider that only knows the bundled English and Russian models.
+pub struct BundledModels;
+
+impl ModelProvider for BundledModels {
+    fn model_for(&self, language: &str) -> Option<LanguageModel> {
+        bundled_model(language).cloned()
+    }
+}
+
+/// The bundled model for a language, if one exists.
+pub fn bundled_model(language: &str) -> Option<&'static LanguageModel> {
+    match language {
+        "en" => Some(english_model()),
+        "ru" => Some(russian_model()),
+        _ => None,
+    }
+}
+
 /// Built-in English model.
 pub fn english_model() -> &'static LanguageModel {
     static MODEL: OnceLock<LanguageModel> = OnceLock::new();

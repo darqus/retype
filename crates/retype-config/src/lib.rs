@@ -417,6 +417,15 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 impl Config {
+    /// Dictionary path configured for a language tag.
+    pub fn dictionary_for(&self, language: &str) -> Option<&str> {
+        match language {
+            "en" => self.dictionary_en.as_deref(),
+            "ru" => self.dictionary_ru.as_deref(),
+            _ => None,
+        }
+    }
+
     /// Parse the configuration file format, rejecting invalid values.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         // Windows editors may add a UTF-8 BOM; it is not part of the first key.

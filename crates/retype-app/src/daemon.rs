@@ -1002,14 +1002,9 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     spawn_update_check(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut hotkey_exclusions = exclusions.clone();
-    let mut agent = Agent::new_with_detector(
-        exclusions,
-        dictionaries::detector_for(
-            config.dictionary_en.as_deref(),
-            config.dictionary_ru.as_deref(),
-        ),
-    )
-    .with_auto_switch(config.auto_switch);
+    let mut agent =
+        Agent::new_with_detector(exclusions, dictionaries::detector_for_config(&config))
+            .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
     agent.set_autocorrect_caps(config.autocorrect_caps);
     agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
@@ -2143,14 +2138,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     spawn_update_check(&config);
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut context_exclusions = exclusions.clone();
-    let mut agent = Agent::new_with_detector(
-        exclusions,
-        dictionaries::detector_for(
-            config.dictionary_en.as_deref(),
-            config.dictionary_ru.as_deref(),
-        ),
-    )
-    .with_auto_switch(config.auto_switch);
+    let mut agent =
+        Agent::new_with_detector(exclusions, dictionaries::detector_for_config(&config))
+            .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
     agent.set_autocorrect_caps(config.autocorrect_caps);
     agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);

@@ -3,10 +3,12 @@
 //! The bundled models are small on purpose. At startup the app supplements
 //! them with the user's installed Hunspell dictionaries when available.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
 
+use retype_core::model::{bundled_model, LanguageModel};
 use retype_core::prelude::*;
 
 /// Detector with system dictionary words added.
@@ -16,25 +18,70 @@ pub fn detector() -> Detector {
 
 /// Detector with optional user-selected dictionary files.
 pub fn detector_for(english_path: Option<&str>, russian_path: Option<&str>) -> Detector {
-    let mut english = Vec::new();
-    let mut russian = Vec::new();
+    let mut paths = HashMap::new();
     if let Some(path) = english_path {
-        if let Ok(words) = load_words(Path::new(path)) {
-            english.extend(words);
-        }
+        paths.insert("en".to_string(), path.to_string());
     }
     if let Some(path) = russian_path {
-        if let Ok(words) = load_words(Path::new(path)) {
-            russian.extend(words);
+        paths.insert("ru".to_string(), path.to_string());
+    }
+    detector_for_languages(&["en", "ru"], &paths)
+}
+
+/// Detector for the configured layout pair.
+///
+/// Uses the layout pair's language tags and the per-language dictionary
+/// paths from config. Falls back to the bundled en/ru pair when the
+/// configured layouts are unavailable.
+pub fn detector_for_config(config: &retype_config::Config) -> Detector {
+    let (layouts, _) = retype_config::layouts::load_layouts();
+    let mut languages = Vec::new();
+    for id in [&config.layout_a, &config.layout_b] {
+        if let Some(layout) = layouts.iter().find(|layout| layout.id == *id) {
+            if !languages.iter().any(|l| l == &layout.language) {
+                languages.push(layout.language.clone());
+            }
         }
     }
-    if english.is_empty() {
-        english = load_first(ENGLISH_PATHS);
+    if languages.is_empty() {
+        languages = vec!["en".to_string(), "ru".to_string()];
     }
-    if russian.is_empty() {
-        russian = load_first(RUSSIAN_PATHS);
+    let mut paths = HashMap::new();
+    for lang in &languages {
+        if let Some(path) = config.dictionary_for(lang) {
+            paths.insert(lang.clone(), path.to_string());
+        }
     }
-    Detector::with_extra_words(english, russian)
+    let refs: Vec<&str> = languages.iter().map(String::as_str).collect();
+    detector_for_languages(&refs, &paths)
+}
+
+/// Detector for an ordered list of language tags.
+///
+/// For each language, loads extra words from `paths[lang]` if present,
+/// otherwise from built-in system dictionary locations. If no bundled model
+/// exists for a language, that language is skipped.
+pub fn detector_for_languages(languages: &[&str], paths: &HashMap<String, String>) -> Detector {
+    let models = languages
+        .iter()
+        .filter_map(|lang| model_for_language(lang, paths.get(*lang).map(String::as_str)))
+        .collect();
+    Detector::new(models, retype_core::detect::DetectorConfig::default())
+}
+
+fn model_for_language(language: &str, custom_path: Option<&str>) -> Option<LanguageModel> {
+    let mut model = bundled_model(language)?.clone();
+    let mut words = Vec::new();
+    if let Some(path) = custom_path {
+        if let Ok(loaded) = load_words(Path::new(path)) {
+            words.extend(loaded);
+        }
+    }
+    if words.is_empty() {
+        words = load_first(system_paths(language));
+    }
+    model.extend_words(words);
+    Some(model)
 }
 
 fn load_first(paths: &[&str]) -> Vec<String> {
@@ -44,6 +91,14 @@ fn load_first(paths: &[&str]) -> Vec<String> {
         }
     }
     Vec::new()
+}
+
+fn system_paths(language: &str) -> &'static [&'static str] {
+    match language {
+        "en" => ENGLISH_PATHS,
+        "ru" => RUSSIAN_PATHS,
+        _ => &[],
+    }
 }
 
 /// Paths searched for installed English and Russian word lists.

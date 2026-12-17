@@ -104,8 +104,8 @@ snippet is gone or input access is missing.
   switch (as the original does) is not attempted because the caret has
   already moved. The undo key is the supported recovery.
 - ✅ No replacement on Tab/Enter terminators.
-- 🟡 Separate "only ru/en" and "don't interact with exclusions" options exist
-  as different settings (pair vs `hard-exclusions`).
+- ✅ Separate "only ru/en" and "don't interact with exclusions" options exist
+  as different settings (`layout-a`/`layout-b` vs `hard-exclusions`).
 
 ## Verification
 

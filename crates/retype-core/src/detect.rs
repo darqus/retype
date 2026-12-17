@@ -272,6 +272,96 @@ mod tests {
     }
 
     #[test]
+    fn probe_all_short_tokens() {
+        let detector = detector();
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+        let pair = default_pair();
+        let mut switches = Vec::new();
+        let letters: Vec<char> = ('a'..='z').collect();
+        let mut tokens: Vec<String> = letters.iter().map(|c| c.to_string()).collect();
+        for a in &letters {
+            for b in &letters {
+                tokens.push(format!("{a}{b}"));
+            }
+        }
+        for typed in &tokens {
+            let converted = pair
+                .convert_from(typed, "en", ConversionMode::Text)
+                .unwrap();
+            if detector.decide(typed, &converted, en, ru, true) == switch("ru") {
+                switches.push(format!("{typed}->{converted}"));
+            }
+        }
+        eprintln!(
+            "switched {} of {}: {}",
+            switches.len(),
+            tokens.len(),
+            switches.join(" ")
+        );
+    }
+
+    /// Words of a bundled model file.
+    fn bundled_words(kind: char) -> Vec<String> {
+        let text = match kind {
+            'e' => include_str!("../data/en.txt"),
+            _ => include_str!("../data/ru.txt"),
+        };
+        let mut in_words = false;
+        let mut words = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.starts_with('[') {
+                in_words = line == "[words]";
+            } else if in_words && !line.is_empty() && !line.starts_with('#') {
+                words.push(line.to_string());
+            }
+        }
+        words
+    }
+
+    #[test]
+    fn sweep_bundled_dictionary() {
+        let detector = detector();
+        let pair = default_pair();
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+
+        let mut misses = Vec::new();
+        for word in bundled_words('r') {
+            if word.chars().count() < 3 || !word.chars().all(char::is_alphabetic) {
+                continue;
+            }
+            // Strict: the physical key, punctuation included, as typed.
+            let typed = pair
+                .convert_from(&word, "ru", ConversionMode::Strict)
+                .unwrap();
+            // Only pure Latin tokens: an edge punctuation sign would be
+            // trimmed from the token core and change the comparison.
+            if typed == word || !typed.chars().all(|c| c.is_ascii_alphabetic()) {
+                continue;
+            }
+            if detector.decide(&typed, &word, en, ru, true) != switch("ru") {
+                misses.push(format!("{typed} (want {word})"));
+            }
+        }
+        let mut wrong = Vec::new();
+        for word in bundled_words('e') {
+            if word.chars().count() < 3 || !word.chars().all(char::is_alphabetic) {
+                continue;
+            }
+            let converted = pair
+                .convert_from(&word, "en", ConversionMode::Text)
+                .unwrap();
+            if detector.decide(&word, &converted, en, ru, true) == switch("ru") {
+                wrong.push(format!("{word} -> {converted}"));
+            }
+        }
+        assert!(misses.is_empty(), "not switched: {misses:?}");
+        assert!(wrong.is_empty(), "wrongly switched: {wrong:?}");
+    }
+
+    #[test]
     fn switches_wrong_english_layout() {
         assert_eq!(decide("ghbdtn", "en", "ru", true), switch("ru"));
     }

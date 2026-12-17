@@ -10,7 +10,7 @@ use std::time::Duration;
 use crate::secure_input::SharedSecureInput;
 
 use retype_agent::clipboard::{transform, ClipboardTool};
-use retype_config::Config;
+use retype_config::{Config, UiLanguage};
 use retype_core::diary::{Diary, DiaryRecord, SearchOptions};
 use retype_core::history::ClipboardHistory;
 use retype_linux::clipboard::SystemClipboard;
@@ -496,7 +496,7 @@ pub fn run_history_command(args: &[String], config_path: Option<&Path>) -> ExitC
                 None => ExitCode::SUCCESS,
             }
         }
-        Some("view") => history_view(&history),
+        Some("view") => history_view(&history, config.ui_language),
         Some("convert") => {
             let Some(text) = entry_at(&history, args.get(1)) else {
                 return ExitCode::FAILURE;
@@ -612,7 +612,7 @@ pub fn run_diary_command(args: &[String], config_path: Option<&Path>) -> ExitCod
                 }
             }
         }
-        Some("view") => diary_view(),
+        Some("view") => diary_view(config_path),
         Some("clear") => {
             diary.clear();
             match save_diary(&diary) {
@@ -723,20 +723,25 @@ fn zenity_text_info(title: &str, text: &str) {
 }
 
 /// `retype history view`: browse clipboard entries and act on them.
-fn history_view(history: &ClipboardHistory) -> ExitCode {
+fn history_view(history: &ClipboardHistory, language: UiLanguage) -> ExitCode {
+    let t = |en: &'static str, ru: &'static str| crate::t(language, en, ru);
     let mut current = history.clone();
     loop {
         let entries: Vec<String> = current.entries().map(str::to_string).collect();
-        let mut items: Vec<(String, bool)> = entries
+        let mut items: Vec<(String, String)> = entries
             .iter()
             .enumerate()
-            .map(|(index, entry)| (format!("{index}: {}", preview(entry)), false))
+            .map(|(index, entry)| (index.to_string(), format!("{index}: {}", preview(entry))))
             .collect();
-        items.push(("Clear all entries".to_string(), false));
-        let Some(choice) = crate::zenity_radio("Clipboard history", &items) else {
+        items.push((
+            "clear".to_string(),
+            t("Clear all entries", "Очистить всё").to_string(),
+        ));
+        let Some(choice) = pick_radio(t("Clipboard history", "История буфера"), &items)
+        else {
             return ExitCode::SUCCESS;
         };
-        if choice == "Clear all entries" {
+        if choice == "clear" {
             let mut cleared = current.clone();
             cleared.clear();
             match save_history(&cleared) {
@@ -748,33 +753,42 @@ fn history_view(history: &ClipboardHistory) -> ExitCode {
             }
             continue;
         }
-        let Some(index) = choice
-            .split(':')
-            .next()
-            .and_then(|index| index.parse::<usize>().ok())
-        else {
+        let Some(index) = choice.parse::<usize>().ok() else {
             continue;
         };
         let Some(entry) = entries.get(index).cloned() else {
             continue;
         };
-        let Some(action) = crate::zenity_radio(
-            &format!("Action for: {}", preview(&entry)),
-            &[
-                ("Copy to clipboard".to_string(), true),
-                ("Change layout".to_string(), false),
-                ("Transliterate".to_string(), false),
-                ("Save to diary".to_string(), false),
-            ],
+        let actions = vec![
+            (
+                "copy".to_string(),
+                t("Copy to clipboard", "Скопировать в буфер").to_string(),
+            ),
+            (
+                "layout".to_string(),
+                t("Change layout", "Сменить раскладку").to_string(),
+            ),
+            (
+                "translit".to_string(),
+                t("Transliterate", "Транслитерировать").to_string(),
+            ),
+            (
+                "diary".to_string(),
+                t("Save to diary", "Сохранить в дневник").to_string(),
+            ),
+        ];
+        let Some(action) = pick_radio(
+            &format!("{} {}", t("Action for:", "Действие для:"), preview(&entry)),
+            &actions,
         ) else {
             continue;
         };
         match action.as_str() {
-            "Copy to clipboard" => {
+            "copy" => {
                 let _ = copy_to_clipboard(&entry);
             }
-            "Change layout" | "Transliterate" => {
-                let tool = if action == "Change layout" {
+            "layout" | "translit" => {
+                let tool = if action == "layout" {
                     ClipboardTool::Convert
                 } else {
                     ClipboardTool::Transliterate
@@ -791,11 +805,14 @@ fn history_view(history: &ClipboardHistory) -> ExitCode {
                     Err(error) => eprintln!("retype: {error}"),
                 }
             }
-            "Save to diary" => {
+            "diary" => {
                 let mut diary = load_diary();
                 let stored = diary.record(now_secs(), None, None, &entry);
                 if !stored {
-                    crate::zenity_info("The diary is disabled; enable it first.");
+                    crate::zenity_info(t(
+                        "The diary is disabled; enable it first.",
+                        "Дневник выключен; сначала включите его.",
+                    ));
                 } else if let Err(error) = save_diary(&diary) {
                     eprintln!("retype: {error}");
                 }
@@ -803,6 +820,26 @@ fn history_view(history: &ClipboardHistory) -> ExitCode {
             _ => {}
         }
     }
+}
+
+/// Map a chosen display label back to its stable key.
+fn key_for_label(items: &[(String, String)], label: &str) -> Option<String> {
+    items
+        .iter()
+        .find(|(_, item_label)| item_label == label)
+        .map(|(key, _)| key.clone())
+}
+
+/// Ask a radio list of `(key, label)` items and return the chosen key.
+///
+/// Matching on the key keeps the code independent of the display language.
+fn pick_radio(text: &str, items: &[(String, String)]) -> Option<String> {
+    let labels: Vec<(String, bool)> = items
+        .iter()
+        .map(|(_, label)| (label.clone(), false))
+        .collect();
+    let chosen = crate::zenity_radio(text, &labels)?;
+    key_for_label(items, &chosen)
 }
 
 /// Local time zone offset in seconds, read once from `date`.
@@ -872,13 +909,17 @@ fn date_string(timestamp: u64) -> String {
     format!("{year:04}-{month:02}-{day:02}")
 }
 
-fn show_records<'a>(title: &str, records: impl IntoIterator<Item = &'a DiaryRecord>) {
+fn show_records<'a>(
+    title: &str,
+    records: impl IntoIterator<Item = &'a DiaryRecord>,
+    language: UiLanguage,
+) {
     let mut text = String::new();
     for record in records {
         text.push_str(&format!("[{}] {}\n", stamp(record.timestamp), record.text));
     }
     if text.is_empty() {
-        text = "No records.".to_string();
+        text = crate::t(language, "No records.", "Записей нет.").to_string();
     }
     zenity_text_info(title, &text);
 }
@@ -886,7 +927,7 @@ fn show_records<'a>(title: &str, records: impl IntoIterator<Item = &'a DiaryReco
 /// Ask for the diary password when the file is encrypted and none is known.
 ///
 /// Returns false when the user cancelled the prompt.
-fn unlock_diary() -> bool {
+fn unlock_diary(language: UiLanguage) -> bool {
     if diary_password().is_some() {
         return true;
     }
@@ -899,7 +940,8 @@ fn unlock_diary() -> bool {
     if !crate::secure_text::is_encrypted(&text, crate::secure_text::DIARY_MAGIC) {
         return true;
     }
-    match crate::zenity_password("Diary password") {
+    match crate::zenity_password(crate::t(language, "Diary password", "Пароль дневника"))
+    {
         Some(password) if !password.is_empty() => {
             set_diary_password(password);
             true
@@ -909,36 +951,59 @@ fn unlock_diary() -> bool {
 }
 
 /// `retype diary view`: browse, search, filter, export, and clear records.
-fn diary_view() -> ExitCode {
-    if !unlock_diary() {
+fn diary_view(config_path: Option<&Path>) -> ExitCode {
+    let language = Config::load(config_path).unwrap_or_default().ui_language;
+    let t = |en: &'static str, ru: &'static str| crate::t(language, en, ru);
+    if !unlock_diary(language) {
         return ExitCode::SUCCESS;
     }
     loop {
         let mut diary = load_diary();
-        let action = crate::zenity_radio(
-            &format!("Diary: {} records", diary.len()),
-            &[
-                ("Browse all".to_string(), true),
-                ("Search".to_string(), false),
-                ("Filter by date".to_string(), false),
-                ("Filter by period".to_string(), false),
-                ("Export".to_string(), false),
-                ("Clear diary".to_string(), false),
-            ],
-        );
-        match action.as_deref() {
-            None => return ExitCode::SUCCESS,
-            Some("Browse all") => show_records("Diary", diary.records().iter()),
-            Some("Search") => {
-                if let Some(query) = crate::zenity_entry("Search the diary", "") {
+        let actions = vec![
+            (
+                "browse".to_string(),
+                t("Browse all", "Показать всё").to_string(),
+            ),
+            ("search".to_string(), t("Search", "Поиск").to_string()),
+            (
+                "date".to_string(),
+                t("Filter by date", "Фильтр по дате").to_string(),
+            ),
+            (
+                "period".to_string(),
+                t("Filter by period", "Фильтр по периоду").to_string(),
+            ),
+            ("export".to_string(), t("Export", "Экспорт").to_string()),
+            (
+                "clear".to_string(),
+                t("Clear diary", "Очистить дневник").to_string(),
+            ),
+        ];
+        let title = match language {
+            UiLanguage::En => format!("Diary: {} records", diary.len()),
+            UiLanguage::Ru => format!("Дневник: записей {}", diary.len()),
+        };
+        let Some(action) = pick_radio(&title, &actions) else {
+            return ExitCode::SUCCESS;
+        };
+        match action.as_str() {
+            "browse" => show_records(t("Diary", "Дневник"), diary.records().iter(), language),
+            "search" => {
+                if let Some(query) =
+                    crate::zenity_entry(t("Search the diary", "Поиск по дневнику"), "")
+                {
                     let query = query.trim().to_string();
                     if !query.is_empty() {
                         let matches = diary.search(&query, SearchOptions::default());
-                        show_records(&format!("Matches for {query:?}"), matches);
+                        show_records(
+                            &format!("{} {query:?}", t("Matches for", "Совпадения для")),
+                            matches,
+                            language,
+                        );
                     }
                 }
             }
-            Some("Filter by date") => {
+            "date" => {
                 let mut dates: Vec<String> = diary
                     .records()
                     .iter()
@@ -953,26 +1018,39 @@ fn diary_view() -> ExitCode {
                 }
                 let items: Vec<(String, bool)> =
                     dates.iter().map(|date| (date.clone(), false)).collect();
-                if let Some(date) = crate::zenity_radio("Show records from", &items) {
+                if let Some(date) =
+                    crate::zenity_radio(t("Show records from", "Показать записи за"), &items)
+                {
                     let shown = diary.records().iter().filter(|record| {
                         date_string((record.timestamp as i64 + local_offset()).max(0) as u64)
                             == date
                     });
-                    show_records(&format!("Diary {date}"), shown);
+                    show_records(
+                        &format!("{} {date}", t("Diary", "Дневник")),
+                        shown,
+                        language,
+                    );
                 }
             }
-            Some("Filter by period") => {
-                let Some(since) = crate::zenity_entry("First date (YYYY-MM-DD)", "") else {
+            "period" => {
+                let Some(since) = crate::zenity_entry(
+                    t("First date (YYYY-MM-DD)", "Первая дата (ГГГГ-ММ-ДД)"),
+                    "",
+                ) else {
                     continue;
                 };
-                let Some(until) = crate::zenity_entry("Last date (YYYY-MM-DD)", "") else {
+                let Some(until) = crate::zenity_entry(
+                    t("Last date (YYYY-MM-DD)", "Последняя дата (ГГГГ-ММ-ДД)"),
+                    "",
+                ) else {
                     continue;
                 };
                 let (since, until) = (since.trim(), until.trim());
                 if !is_date(since) || !is_date(until) || since > until {
-                    crate::zenity_info(
+                    crate::zenity_info(t(
                         "Enter two dates as YYYY-MM-DD, the first not after the second.",
-                    );
+                        "Введите две даты ГГГГ-ММ-ДД, первая не позже второй.",
+                    ));
                     continue;
                 }
                 // Dates sort as text, so no timestamp parsing is needed.
@@ -981,18 +1059,33 @@ fn diary_view() -> ExitCode {
                         date_string((record.timestamp as i64 + local_offset()).max(0) as u64);
                     date.as_str() >= since && date.as_str() <= until
                 });
-                show_records(&format!("Diary {since}..{until}"), shown);
+                show_records(
+                    &format!("{} {since}..{until}", t("Diary", "Дневник")),
+                    shown,
+                    language,
+                );
             }
-            Some("Export") => {
-                if let Some(file) = crate::zenity_file(true, "Export the diary to") {
+            "export" => {
+                if let Some(file) =
+                    crate::zenity_file(true, t("Export the diary to", "Экспортировать дневник в"))
+                {
                     match write_export(&file, &diary_export(&diary, &file)) {
-                        Ok(()) => crate::zenity_info(&format!("Exported to {file}")),
-                        Err(error) => crate::zenity_info(&format!("Cannot write {file}: {error}")),
+                        Ok(()) => crate::zenity_info(&format!(
+                            "{} {file}",
+                            t("Exported to", "Экспортировано в")
+                        )),
+                        Err(error) => crate::zenity_info(&format!(
+                            "{} {file}: {error}",
+                            t("Cannot write", "Не удалось записать")
+                        )),
                     }
                 }
             }
-            Some("Clear diary") => {
-                let confirmed = crate::zenity_confirm("Delete every diary record?");
+            "clear" => {
+                let confirmed = crate::zenity_confirm(t(
+                    "Delete every diary record?",
+                    "Удалить все записи дневника?",
+                ));
                 if confirmed {
                     diary.clear();
                     if let Err(error) = save_diary(&diary) {
@@ -1076,6 +1169,16 @@ mod tests {
         );
         assert_eq!(effective_password(None, Some(String::new())), None);
         assert_eq!(effective_password(None, None), None);
+    }
+
+    #[test]
+    fn labels_map_back_to_keys() {
+        let items = [
+            ("copy".to_string(), "Скопировать".to_string()),
+            ("clear".to_string(), "Очистить".to_string()),
+        ];
+        assert_eq!(key_for_label(&items, "Очистить").as_deref(), Some("clear"));
+        assert_eq!(key_for_label(&items, "missing"), None);
     }
 
     #[test]

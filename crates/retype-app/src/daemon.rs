@@ -435,14 +435,7 @@ pub(crate) fn run_update_command(args: &[String], path: Option<&std::path::Path>
                     return ExitCode::FAILURE;
                 }
             };
-            let written = std::fs::write(key_path, format!("{private}\n")).and_then(|()| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600))?;
-                }
-                Ok(())
-            });
+            let written = write_secret_file(key_path, &format!("{private}\n"));
             if let Err(error) = written {
                 eprintln!("retype: {key_path}: {error}");
                 return ExitCode::FAILURE;
@@ -613,6 +606,23 @@ fn markup_escape(text: &str) -> String {
         }
     }
     out
+}
+
+/// Write a secret file that is private from the first byte.
+///
+/// Writing and then chmodding would leave the key readable by others for a
+/// moment when the directory is not private.
+fn write_secret_file(path: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// Expansion text of an enabled snippet, without the cursor marker.

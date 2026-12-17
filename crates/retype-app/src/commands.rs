@@ -887,7 +887,7 @@ pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
     let mut checked = 0;
 
     // Russian words typed on English keys must switch to Russian.
-    for word in detector.models()[ru].core_words() {
+    for word in detector.models()[ru].words() {
         if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
             continue;
         }
@@ -897,6 +897,12 @@ pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
             None => continue,
         };
         if typed == *word || !typed.chars().all(|c| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        // One- and two-letter tokens are decided only by the curated word
+        // list, so system-dictionary entries of that length are not expected
+        // to switch (abbreviations would otherwise make every token a word).
+        if typed.chars().count() <= 2 && !detector.models()[ru].has_core_word(word) {
             continue;
         }
         checked += 1;
@@ -913,7 +919,7 @@ pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
     }
 
     // English words typed correctly must stay English.
-    for word in detector.models()[en].core_words() {
+    for word in detector.models()[en].words() {
         if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
             continue;
         }
@@ -923,6 +929,10 @@ pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
                 None => continue,
             };
         checked += 1;
+        if detector.models()[ru].has_word(&converted) {
+            // The converted form is also a known Russian word: ambiguous.
+            continue;
+        }
         if detector.decide(word, &converted, en, ru, true)
             == (retype_core::detect::Decision::Switch { target: ru })
         {

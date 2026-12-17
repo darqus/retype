@@ -113,6 +113,9 @@ snippet is gone or input access is missing.
 
 - ✅ Documented examples are encoded in tests (`documented_examples_match`,
   the number/currency examples, the hotkey table).
+- ✅ `retype verify` sweeps every bundled word plus user and installed system
+  dictionary entries against the detector; ambiguous cross-language forms are
+  skipped.
 
 ## Startup
 

@@ -19,6 +19,9 @@ Current in-development version: 0.1.0.
   dictionary word and the typed form is not, reducing missed switches
   (down to ~0.05% on a system dictionary sweep) without switching
   vowel-heavy noise like `etnf` -> `уета`.
+- `retype verify` checks the detector offline against bundled, custom, and
+  installed system dictionaries; known dictionary words are no longer held
+  back by vowel-balance, doubled-letter, or forbidden-bigram penalties.
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

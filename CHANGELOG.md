@@ -91,6 +91,8 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Early layout switching no longer preempts a configured rule or snippet that
+  the typed prefix can still become; those wait for the word boundary.
 - Multi-word conversions, stuck modifier keys, Caps Lock delivery, `,` to `?`
   conversion, ambiguous autocorrect candidates, read-only fields, and clean
   shutdown on signals.

@@ -78,6 +78,27 @@ impl SnippetSet {
         self.expand_as(token, token)
     }
 
+    /// Whether an enabled trigger starts with `text`, so a snippet could
+    /// still match once the word is complete.
+    pub fn may_match_prefix(&self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        self.snippets
+            .iter()
+            .filter(|snippet| snippet.enabled && !snippet.trigger.is_empty())
+            .any(|snippet| {
+                if snippet.case_sensitive {
+                    snippet.trigger.starts_with(text)
+                } else {
+                    snippet
+                        .trigger
+                        .to_lowercase()
+                        .starts_with(&text.to_lowercase())
+                }
+            })
+    }
+
     /// Expand `token`, but take the replacement case from `case_source`.
     ///
     /// This lets a trigger match after layout conversion while the case still
@@ -233,5 +254,19 @@ mod tests {
             SnippetSet::new(vec![Snippet::new("", "y")]).expand(""),
             None
         );
+    }
+
+    #[test]
+    fn prefix_matching_tracks_pending_triggers() {
+        let set = SnippetSet::new(vec![
+            Snippet::new("привет", "здравствуйте"),
+            Snippet::new("API", "application").case_sensitive(),
+        ]);
+        assert!(set.may_match_prefix("прив"));
+        assert!(set.may_match_prefix("ПРИВ"));
+        assert!(!set.may_match_prefix("приветик"));
+        assert!(set.may_match_prefix("API"));
+        assert!(!set.may_match_prefix("api"));
+        assert!(!set.may_match_prefix(""));
     }
 }

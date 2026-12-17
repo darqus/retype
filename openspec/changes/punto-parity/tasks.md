@@ -31,8 +31,8 @@ N/A not applicable on Linux.
 - ✅ Convert last word (`hotkey-convert-last-word`) and selection tools
   (layout, case, transliteration, number to words).
 - ✅ Undo a conversion (Pause after a switch, `2b4e5b1`); `ctrl-alt-super-z`.
-- ❌ Alt-tap as undo/convert (macOS documentation): the chord format cannot
-  express a modifier tap for this action.
+- ✅ Alt-tap as undo/convert (macOS documentation), `alt-tap-undo`; unit
+  tested, runtime on Windows/macOS not verified.
 - ✅ User transliteration tables (`translit-en`, `translit-ru`): the
   original file format is undocumented, so Retype defines a documented
   `source = target` line format; longer sources win.

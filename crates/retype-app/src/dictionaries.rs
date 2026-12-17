@@ -78,7 +78,7 @@ fn model_for_language(language: &str, custom_path: Option<&str>) -> Option<Langu
         }
     }
     if words.is_empty() {
-        words = load_first(system_paths(language));
+        words = load_first(&system_paths(language));
     }
     model.extend_words(words);
     Some(model)
@@ -99,7 +99,7 @@ fn load_user_model(language: &str) -> Option<LanguageModel> {
     LanguageModel::from_text(language, &text).ok()
 }
 
-fn load_first(paths: &[&str]) -> Vec<String> {
+fn load_first(paths: &[String]) -> Vec<String> {
     for path in paths {
         if let Ok(words) = load_words(Path::new(path)) {
             return words;
@@ -108,12 +108,43 @@ fn load_first(paths: &[&str]) -> Vec<String> {
     Vec::new()
 }
 
-fn system_paths(language: &str) -> &'static [&'static str] {
+fn system_paths(language: &str) -> Vec<String> {
+    let mut paths = Vec::new();
     match language {
-        "en" => ENGLISH_PATHS,
-        "ru" => RUSSIAN_PATHS,
-        _ => &[],
+        "en" => {
+            paths.extend(ENGLISH_PATHS.iter().map(|s| (*s).to_string()));
+        }
+        "ru" => {
+            paths.extend(RUSSIAN_PATHS.iter().map(|s| (*s).to_string()));
+        }
+        _ => {}
     }
+    // Generic Hunspell locations: exact name, then locale variants like de_DE.dic.
+    for dir in ["/usr/share/hunspell", "/usr/share/myspell/dicts"] {
+        let exact = format!("{dir}/{language}.dic");
+        if !paths.iter().any(|p| p == &exact) {
+            paths.push(exact);
+        }
+        if let Ok(entries) = fs::read_dir(dir) {
+            let mut candidates: Vec<String> = entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .filter(|name| {
+                    let lower = name.to_ascii_lowercase();
+                    lower.starts_with(&format!("{}_", language.to_ascii_lowercase()))
+                        && lower.ends_with(".dic")
+                })
+                .map(|name| format!("{dir}/{name}"))
+                .collect();
+            candidates.sort();
+            for candidate in candidates {
+                if !paths.iter().any(|p| p == &candidate) {
+                    paths.push(candidate);
+                }
+            }
+        }
+    }
+    paths
 }
 
 /// Paths searched for installed English and Russian word lists.
@@ -359,5 +390,14 @@ mod tests {
         let detector = detector();
         assert!(detector.lang_index("en").is_some());
         assert!(detector.lang_index("ru").is_some());
+    }
+
+    #[test]
+    fn system_paths_include_generic_hunspell_candidates() {
+        let paths = system_paths("de");
+        assert!(paths.iter().any(|p| p == "/usr/share/hunspell/de.dic"));
+        assert!(paths
+            .iter()
+            .any(|p| p.starts_with("/usr/share/myspell/dicts/de")));
     }
 }

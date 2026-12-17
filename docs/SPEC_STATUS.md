@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
+Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
 
 ## app-integration
 
@@ -100,6 +100,13 @@ Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 | Number to words | 🟡 | Core, `number` CLI, and the selection hotkey on Linux; the macOS and Windows shells now handle the selection hotkey too. Not runtime-tested on them |
 | Manual conversion target | 🟡 | CLI on all shells; last-word hotkey on Linux (Pause), Windows (Pause), and macOS (`Ctrl+Alt+Cmd+P`); selection hotkeys on all three shells (Linux/X11 and Wayland, macOS AX, Windows clipboard+retype), with the non-Linux paths not runtime-tested |
 | Conversion is non-destructive on failure | ✅ |  |
+
+## searching
+
+| Requirement | Status | Note |
+| --- | --- | --- |
+| Search selected text | ✅ | `Super+S` (configurable `search-selection`), tray item, double-click on X11, and `retype search [text]` all open `search-url` with the query URL-encoded |
+| Automatic search bar | ❌ | Out of scope: the requirement is optional ("SHALL optionally show a search bar"), the project has no UI toolkit, and the core search features above satisfy the mandatory part |
 
 ## performance-reliability
 

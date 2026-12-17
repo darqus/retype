@@ -105,6 +105,10 @@ Current in-development version: 0.1.0.
   marks the current field as heuristically secure until focus changes, so
   Retype does not switch in password-like fields that the OS did not report
   as secure input.
+- Automatic search bar is explicitly out of scope: the spec marks it
+  optional, the project has no UI toolkit, and the existing search features
+  (selected-text search, double-click search, `retype search`) cover the
+  mandatory behavior.
 - Multi-word conversions, stuck modifier keys, Caps Lock delivery, `,` to `?`
   conversion, ambiguous autocorrect candidates, read-only fields, and clean
   shutdown on signals.

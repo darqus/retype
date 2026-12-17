@@ -70,6 +70,7 @@ Legend:
 | Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset`; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` |
 | Search selected text | ✅ | `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11 |
+| Automatic search bar | ❌ | Out of scope: the spec marks it optional, no UI toolkit is present, and the core search features above already cover the requirement |
 | Multi-user mode | ❌ | Single user by design |
 
 ## Wayland and platforms
@@ -93,5 +94,6 @@ Legend:
    now fixed; the burst-input stress runs already pass repeatedly).
 3. Multi-language detection beyond the RU/EN pair.
 4. Signed packages and installers (the update public key is already embedded).
-5. Parity items that need an architecture change or a new UI surface, tracked
-   in `openspec/changes/punto-parity/tasks.md`.
+5. The automatic search bar is out of scope: the spec marks it optional, the
+   project has no UI toolkit, and the core search features already cover the
+   mandatory behavior.

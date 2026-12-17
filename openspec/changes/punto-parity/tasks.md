@@ -98,10 +98,13 @@ snippet is gone or input access is missing.
 
 ## Searching
 
-- 🟡 Selected text search hotkey and configurable URL exist, plus
+- ✅ Selected text search hotkey and configurable URL exist, plus
   `retype search [text]`, an `open-search` hotkey that opens a query dialog,
   and double-click search on X11 (the double-clicked word is read from
-  PRIMARY). The automatic search bar is not implemented.
+  PRIMARY).
+- ❌ Automatic search bar: out of scope. The spec marks it optional, the
+  project has no UI toolkit, and the core search features satisfy the
+  mandatory part of the requirement.
 
 ## Troubleshooting options
 

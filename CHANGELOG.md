@@ -100,6 +100,11 @@ Current in-development version: 0.1.0.
   Space and the `expand-snippet` hotkey work on every backend; Enter/Tab are
   honored only when the backend owns the input pipeline and can suppress the
   original event (not yet enabled on X11/Wayland).
+- Non-standard password-field heuristic: a token that looks like a password
+  (letters mixed with digits/symbols, 6–256 characters, no whitespace) now
+  marks the current field as heuristically secure until focus changes, so
+  Retype does not switch in password-like fields that the OS did not report
+  as secure input.
 - Multi-word conversions, stuck modifier keys, Caps Lock delivery, `,` to `?`
   conversion, ambiguous autocorrect candidates, read-only fields, and clean
   shutdown on signals.

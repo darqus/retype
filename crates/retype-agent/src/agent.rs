@@ -87,6 +87,9 @@ pub struct Agent {
     last_context: Option<AppContext>,
     auto_switch: bool,
     secure: bool,
+    /// True when the current field is heuristically treated as a password
+    /// field because a completed token looked like a password.
+    heuristic_secure: bool,
     excluded: bool,
     script: Script,
     learning: Learning,
@@ -122,6 +125,7 @@ impl Agent {
             last_context: None,
             auto_switch: true,
             secure: false,
+            heuristic_secure: false,
             excluded: false,
             script: Script::Unknown,
             learning: Learning::default(),
@@ -152,7 +156,7 @@ impl Agent {
 
     /// Whether the focused target is secure input.
     pub fn is_secure(&self) -> bool {
-        self.secure
+        self.secure || self.heuristic_secure
     }
 
     /// Whether the focused application is excluded.
@@ -194,9 +198,11 @@ impl Agent {
 
     /// Update the foreground application, resetting on a change.
     pub fn set_context(&mut self, app: &AppContext) {
-        if self.last_context.as_ref().is_some_and(|last| last != app) {
+        let changed = self.last_context.as_ref() != Some(app);
+        if changed {
             self.engine.reset();
             self.script = Script::Unknown;
+            self.heuristic_secure = false;
         }
         self.last_context = Some(app.clone());
         self.excluded = self.exclusions.is_excluded(app);
@@ -335,7 +341,7 @@ impl Agent {
 
     /// Process one normalized key event.
     pub fn on_key(&mut self, event: KeyEvent) -> AgentAction {
-        if self.excluded || self.secure {
+        if self.excluded || self.is_secure() {
             self.script = Script::Unknown;
             self.engine.reset();
             return AgentAction::None;
@@ -506,6 +512,14 @@ impl Agent {
 
         if boundary {
             self.script = Script::Unknown;
+        }
+
+        if self.engine.take_password_shape_seen() {
+            // A completed token looked like a password; treat the current
+            // field as secure until focus changes.
+            self.heuristic_secure = true;
+            self.engine.reset();
+            return AgentAction::None;
         }
 
         match action {
@@ -931,6 +945,49 @@ mod tests {
                 cursor_from_end: None,
             }
         );
+    }
+
+    #[test]
+    fn password_shape_marks_field_heuristically_secure() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        // A password-shaped token is not switched and arms heuristic secure.
+        assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
+        assert!(agent.is_secure());
+        // Subsequent normal-looking words in the same field are also blocked.
+        assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
+    }
+
+    #[test]
+    fn context_change_clears_heuristic_secure() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
+        assert!(agent.is_secure());
+        agent.set_context(&AppContext {
+            executable: Some(PathBuf::from("/usr/bin/other")),
+            process_name: Some("other".into()),
+            process_id: None,
+            window_title: Some("Other".into()),
+        });
+        assert!(!agent.is_secure());
+        assert_eq!(
+            typed(&mut agent, "ghbdtn "),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ghbdtn ".into(),
+                converted: "привет ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn platform_secure_false_does_not_clear_heuristic_secure() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
+        assert!(agent.is_secure());
+        agent.set_secure(false);
+        assert!(agent.is_secure());
     }
 
     #[test]

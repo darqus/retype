@@ -28,7 +28,7 @@ Legend:
 | Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss in `retype suggestions` or the settings window |
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
-| Password/secure-field protection | 🟠 | AT-SPI on Linux, UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS |
+| Password/secure-field protection | 🟠 | AT-SPI on Linux, UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS; a content-shape heuristic (letters mixed with digits/symbols, 6–256 chars) marks non-standard fields as secure until focus changes |
 | Elevated target handling | 🟠 | Windows detects and warns; does not restart elevated |
 | Caps Lock and double-capital correction | ✅ | Conservative: duplicated leading capital (`ПРивет`) and Caps Lock signatures (`пРИВЕТ`); all-caps words are left alone |
 | Abbreviation correction | ✅ | All-caps tokens are switched when the target layout knows the result; `autocorrect-abbreviations` |

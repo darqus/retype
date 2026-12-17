@@ -5,6 +5,7 @@
 //! is a plain list of records; persistence and encryption belong to the
 //! storage layer.
 
+use crate::detect::looks_like_password;
 use crate::escape::{escape_field, unescape_field};
 
 /// One recorded text.
@@ -244,21 +245,6 @@ fn matches(text: &str, query: &str, options: SearchOptions) -> bool {
     }
     text.split(|c: char| !c.is_alphanumeric())
         .any(|word| word == query)
-}
-
-/// Best-effort guess that a line is a password or another secret.
-///
-/// One whitespace-free token of moderate length that mixes letters with
-/// digits or symbols. Prose with spaces never matches; a passphrase does.
-fn looks_like_password(text: &str) -> bool {
-    let text = text.trim();
-    let length = text.chars().count();
-    if !(6..=256).contains(&length) || text.chars().any(char::is_whitespace) {
-        return false;
-    }
-    let has_letter = text.chars().any(char::is_alphabetic);
-    let has_other = text.chars().any(|c| !c.is_alphabetic());
-    has_letter && has_other
 }
 
 #[cfg(test)]

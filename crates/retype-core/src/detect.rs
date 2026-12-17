@@ -209,6 +209,21 @@ impl Detector {
     }
 }
 
+/// Best-effort guess that a token is a password or another secret.
+///
+/// One whitespace-free token of moderate length that mixes letters with
+/// digits or symbols. Prose with spaces never matches; a passphrase does.
+pub fn looks_like_password(text: &str) -> bool {
+    let text = text.trim();
+    let length = text.chars().count();
+    if !(6..=256).contains(&length) || text.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let has_letter = text.chars().any(char::is_alphabetic);
+    let has_other = text.chars().any(|c| !c.is_alphabetic());
+    has_letter && has_other
+}
+
 /// Heuristic for tokens that must never be switched automatically.
 fn is_conservative(token: &str) -> bool {
     let mut has_digit = false;

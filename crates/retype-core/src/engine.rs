@@ -7,7 +7,7 @@
 use std::collections::HashSet;
 
 use crate::buffer::{Token, TokenBuffer};
-use crate::detect::{Decision, Detector};
+use crate::detect::{looks_like_password, Decision, Detector};
 use crate::layout::{default_pair, ConversionMode, LayoutPair};
 use crate::rules::{RuleAction, RuleSet};
 use crate::snippets::{Expansion, SnippetSet, SnippetTrigger};
@@ -72,6 +72,9 @@ pub struct Engine {
     /// Terminators the current platform can safely replace together with the
     /// token. Space is always safe; Enter/Tab need input ownership.
     snippet_terminators: HashSet<char>,
+    /// Whether the last completed token looked like a password. The agent uses
+    /// this to mark the current field as heuristically secure.
+    password_shape_seen: bool,
 }
 
 impl Engine {
@@ -106,6 +109,7 @@ impl Engine {
             snippets: SnippetSet::default(),
             snippet_trigger: SnippetTrigger::Space,
             snippet_terminators: HashSet::from([' ']),
+            password_shape_seen: false,
         }
     }
 
@@ -227,6 +231,12 @@ impl Engine {
         &self.snippet_terminators
     }
 
+    /// Whether the last completed token looked like a password, and clear the
+    /// latch.
+    pub fn take_password_shape_seen(&mut self) -> bool {
+        std::mem::take(&mut self.password_shape_seen)
+    }
+
     /// Characters in the current token.
     pub fn buffer_len(&self) -> usize {
         self.buffer.len()
@@ -256,7 +266,10 @@ impl Engine {
     pub fn on_char(&mut self, c: char) -> EngineAction {
         self.last_switch = None;
         match self.buffer.push(c) {
-            Some(token) => self.evaluate(token, true),
+            Some(token) => {
+                self.password_shape_seen = looks_like_password(&token.core);
+                self.evaluate(token, true)
+            }
             // Like Punto, decide before the word ends when the prefix is
             // impossible in the active language and clearly a word after
             // conversion. Rules, snippets and autocorrect still wait for the

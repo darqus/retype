@@ -407,4 +407,20 @@ mod tests {
             .iter()
             .any(|p| p.starts_with("/usr/share/myspell/dicts/de")));
     }
+
+    #[test]
+    fn ukrainian_pair_converts_wrong_layout() {
+        use retype_core::layout::{english_layout, ukrainian_layout, LayoutPair};
+        let mut agent = retype_agent::Agent::new_with_detector(
+            retype_agent::ExclusionSet::default(),
+            detector_for_languages(&["en", "uk"], &HashMap::new()),
+        );
+        agent.set_pair(LayoutPair::new(english_layout(), ukrainian_layout()));
+        agent.set_active_layout("en");
+        // "ghbdsn " is "привіт " typed on EN layout.
+        assert_eq!(
+            type_text(&mut agent, "ghbdsn "),
+            [("ghbdsn ".into(), "привіт ".into())]
+        );
+    }
 }

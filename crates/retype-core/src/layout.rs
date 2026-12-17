@@ -152,6 +152,9 @@ const EN_SHIFTED: &str = "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?";
 const RU_UNSHIFTED: &str = "ё1234567890-=йцукенгшщзхъ\\фывапролджэячсмитьбю.";
 const RU_SHIFTED: &str = "Ё!\"№;%:?*()_+ЙЦУКЕНГШЩЗХЪ|ФЫВАПРОЛДЖЭЯЧСМИТЬБЮ,";
 
+const UK_UNSHIFTED: &str = "'1234567890-=йцукенгшщзхїґфівапролджєячсмитьбю.";
+const UK_SHIFTED: &str = "ʼ!\"№;%:?*()_+ЙЦУКЕНГШЩЗХЇҐФІВАПРОЛДЖЄЯЧСМИТЬБЮ,";
+
 /// Built-in English (US QWERTY) layout.
 pub fn english_layout() -> Layout {
     Layout::from_key_strings("en", "English (QWERTY)", "en", EN_UNSHIFTED, EN_SHIFTED)
@@ -160,6 +163,11 @@ pub fn english_layout() -> Layout {
 /// Built-in Russian (ЙЦУКЕН) layout.
 pub fn russian_layout() -> Layout {
     Layout::from_key_strings("ru", "Русская (ЙЦУКЕН)", "ru", RU_UNSHIFTED, RU_SHIFTED)
+}
+
+/// Built-in Ukrainian (ЙЦУКЕН, Unicode) layout.
+pub fn ukrainian_layout() -> Layout {
+    Layout::from_key_strings("uk", "Українська (ЙЦУКЕН)", "uk", UK_UNSHIFTED, UK_SHIFTED)
 }
 
 /// The default English/Russian pair.
@@ -439,6 +447,26 @@ shifted = QWERTZ
                 "{expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn ukrainian_layout_maps_common_words() {
+        let pair = LayoutPair::new(english_layout(), ukrainian_layout());
+        assert_eq!(
+            pair.convert_from("ghbdsn", "en", ConversionMode::Strict)
+                .unwrap(),
+            "привіт"
+        );
+        assert_eq!(
+            pair.convert_from("привіт", "uk", ConversionMode::Strict)
+                .unwrap(),
+            "ghbdsn"
+        );
+        assert_eq!(
+            pair.convert_from("Ghbdsn, cdsn!", "en", ConversionMode::Text)
+                .unwrap(),
+            "Привіт, світ!"
+        );
     }
 
     #[test]

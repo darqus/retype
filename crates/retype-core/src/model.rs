@@ -447,10 +447,13 @@ fn is_vowel(c: char) -> bool {
         'а' | 'е'
             | 'ё'
             | 'и'
+            | 'і'
+            | 'ї'
             | 'о'
             | 'у'
             | 'ы'
             | 'э'
+            | 'є'
             | 'ю'
             | 'я'
             | 'a'
@@ -493,6 +496,7 @@ pub fn bundled_model(language: &str) -> Option<&'static LanguageModel> {
     match language {
         "en" => Some(english_model()),
         "ru" => Some(russian_model()),
+        "uk" => Some(ukrainian_model()),
         _ => None,
     }
 }
@@ -512,6 +516,15 @@ pub fn russian_model() -> &'static LanguageModel {
     MODEL.get_or_init(|| {
         LanguageModel::from_text("ru", include_str!("../data/ru.txt"))
             .expect("built-in Russian model is valid")
+    })
+}
+
+/// Built-in Ukrainian model.
+pub fn ukrainian_model() -> &'static LanguageModel {
+    static MODEL: OnceLock<LanguageModel> = OnceLock::new();
+    MODEL.get_or_init(|| {
+        LanguageModel::from_text("uk", include_str!("../data/uk.txt"))
+            .expect("built-in Ukrainian model is valid")
     })
 }
 
@@ -585,6 +598,20 @@ back
         assert!(russian_model().word_count() > 10);
         assert!(english_model().has_word("hello"));
         assert!(russian_model().has_word("привет"));
+    }
+
+    #[test]
+    fn bundled_ukrainian_model_is_available() {
+        let model = ukrainian_model();
+        assert_eq!(model.id, "uk");
+        assert!(model.in_alphabet('і'));
+        assert!(model.in_alphabet('ґ'));
+        assert!(model.in_alphabet('є'));
+        assert!(model.in_alphabet('ї'));
+        assert!(!model.in_alphabet('ы'));
+        assert!(model.has_word("привіт"));
+        assert!(model.score("привіт") > model.score("привет"));
+        assert!(bundled_model("uk").is_some());
     }
 
     #[test]

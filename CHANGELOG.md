@@ -26,6 +26,8 @@ Current in-development version: 0.1.0.
   configured layout pair, custom `dictionary-<lang>` config keys are
   supported, user models can be loaded from `~/.config/retype/models/<lang>.txt`,
   and system dictionaries are auto-discovered for arbitrary language tags.
+- Bundled Ukrainian (`uk`) layout and language model as a proof-of-concept
+  third language; `retype verify` passes for an `en/uk` pair.
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

@@ -14,7 +14,9 @@ N/A not applicable on Linux.
 - ✅ Learn from repeated undos (`learn-suggestions`, `learn-threshold`).
 - 🟡 Password fields: AT-SPI + logind lock on Linux, UI Automation and
   `ES_PASSWORD` on Windows, secure input on macOS; a password-shaped heuristic
-  filters the diary. Non-standard fields can still switch.
+  filters the diary and now also marks the current field as heuristically
+  secure until focus changes, so non-standard fields are much less likely to
+  switch.
 - 🟡 Arrow cancels the switch: pressing an arrow right after an automatic
   switch reverts the conversion (`arrow-undo`). The caret still moves because
   the arrow key is delivered to the application. Default is off on X11

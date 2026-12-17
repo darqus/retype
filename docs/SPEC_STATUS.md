@@ -21,7 +21,7 @@ Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 | Exclusions by folder | ✅ |  |
 | Soft and hard exclusion modes | ✅ |  |
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
-| Secure input detection | ✅ |  |
+| Secure input detection | ✅ | AT-SPI + logind lock on Linux; a password-shaped token (letters mixed with digits/symbols, 6–256 chars) also marks the current field as heuristically secure until focus changes |
 | Password-like content protection | ✅ |  |
 | Elevated target handling on Windows | 🟡 | The foreground's integrity level is checked every 250 ms and such windows are skipped (an elevated Retype handles elevated targets); the tray offers Restart as administrator through UAC. Not runtime-tested |
 | Permission state on macOS | 🟡 | Accessibility, Input Monitoring, and event-posting access are checked and explained; missing grants refuse automatic features and restart re-checks them. Not runtime-tested |

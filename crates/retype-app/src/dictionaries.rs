@@ -70,7 +70,7 @@ pub fn detector_for_languages(languages: &[&str], paths: &HashMap<String, String
 }
 
 fn model_for_language(language: &str, custom_path: Option<&str>) -> Option<LanguageModel> {
-    let mut model = bundled_model(language)?.clone();
+    let mut model = load_model(language)?;
     let mut words = Vec::new();
     if let Some(path) = custom_path {
         if let Ok(loaded) = load_words(Path::new(path)) {
@@ -82,6 +82,21 @@ fn model_for_language(language: &str, custom_path: Option<&str>) -> Option<Langu
     }
     model.extend_words(words);
     Some(model)
+}
+
+/// Load a language model: user file overrides/extends availability, bundled is fallback.
+fn load_model(language: &str) -> Option<LanguageModel> {
+    if let Some(model) = load_user_model(language) {
+        return Some(model);
+    }
+    bundled_model(language).cloned()
+}
+
+fn load_user_model(language: &str) -> Option<LanguageModel> {
+    let dir = retype_config::default_path()?.parent()?.join("models");
+    let path = dir.join(format!("{language}.txt"));
+    let text = fs::read_to_string(path).ok()?;
+    LanguageModel::from_text(language, &text).ok()
 }
 
 fn load_first(paths: &[&str]) -> Vec<String> {

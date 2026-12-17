@@ -214,6 +214,8 @@ pub struct Config {
     pub translit_ru: Option<String>,
     /// Optional custom Russian dictionary (.dic or plain word list).
     pub dictionary_ru: Option<String>,
+    /// Extra per-language dictionary paths (`dictionary-<lang>`).
+    pub dictionary_extra: Vec<(String, String)>,
     /// Layout ids used as the conversion pair.
     pub layout_a: String,
     /// Second layout of the conversion pair.
@@ -304,6 +306,7 @@ impl Default for Config {
             translit_en: None,
             translit_ru: None,
             dictionary_ru: None,
+            dictionary_extra: Vec::new(),
             layout_a: "en".to_string(),
             layout_b: "ru".to_string(),
             per_app_layout: false,
@@ -419,6 +422,9 @@ impl std::error::Error for ConfigError {}
 impl Config {
     /// Dictionary path configured for a language tag.
     pub fn dictionary_for(&self, language: &str) -> Option<&str> {
+        if let Some((_, path)) = self.dictionary_extra.iter().find(|(l, _)| l == language) {
+            return Some(path.as_str());
+        }
         match language {
             "en" => self.dictionary_en.as_deref(),
             "ru" => self.dictionary_ru.as_deref(),
@@ -509,6 +515,19 @@ impl Config {
             "translit-en" => self.translit_en = parse_optional_path(value),
             "translit-ru" => self.translit_ru = parse_optional_path(value),
             "dictionary-ru" => self.dictionary_ru = parse_optional_path(value),
+            key if key.starts_with("dictionary-") => {
+                let lang = &key["dictionary-".len()..];
+                parse_language_tag(line, lang)?;
+                if let Some(path) = parse_optional_path(value) {
+                    if let Some(entry) = self.dictionary_extra.iter_mut().find(|(l, _)| l == lang) {
+                        entry.1 = path;
+                    } else {
+                        self.dictionary_extra.push((lang.to_string(), path));
+                    }
+                } else {
+                    self.dictionary_extra.retain(|(l, _)| l != lang);
+                }
+            }
             "layout-a" => self.layout_a = parse_layout_id(line, value)?,
             "layout-b" => self.layout_b = parse_layout_id(line, value)?,
             "per-app-layout" => self.per_app_layout = parse_bool(line, value)?,
@@ -657,6 +676,13 @@ impl Config {
             "translit-en" => self.translit_en.clone(),
             "translit-ru" => self.translit_ru.clone(),
             "dictionary-ru" => self.dictionary_ru.clone(),
+            key if key.starts_with("dictionary-") => {
+                let lang = &key["dictionary-".len()..];
+                self.dictionary_extra
+                    .iter()
+                    .find(|(l, _)| l == lang)
+                    .map(|(_, path)| path.clone())
+            }
             "layout-a" => Some(self.layout_a.clone()),
             "layout-b" => Some(self.layout_b.clone()),
             "per-app-layout" => Some(self.per_app_layout.to_string()),
@@ -749,6 +775,9 @@ impl Config {
         }
         if let Some(path) = &self.dictionary_ru {
             out.push_str(&format!("dictionary-ru = {path}\n"));
+        }
+        for (lang, path) in &self.dictionary_extra {
+            out.push_str(&format!("dictionary-{lang} = {path}\n"));
         }
         out.push_str(&format!("layout-a = {}\n", self.layout_a));
         out.push_str(&format!("layout-b = {}\n", self.layout_b));
@@ -1051,6 +1080,21 @@ fn parse_layout_id(line: usize, value: &str) -> Result<String, ConfigError> {
         return Err(ConfigError::at(line, "empty layout id"));
     }
     Ok(value.to_string())
+}
+
+fn parse_language_tag(line: usize, value: &str) -> Result<(), ConfigError> {
+    let ok = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(ConfigError::at(
+            line,
+            format!("invalid language tag `{value}`"),
+        ))
+    }
 }
 
 fn parse_modifier(line: usize, value: &str) -> Result<Option<Modifier>, ConfigError> {
@@ -1369,6 +1413,24 @@ exclude-folder = /opt/games
         let parsed = Config::parse(&config.to_text()).unwrap();
         assert_eq!(parsed.dictionary_en, config.dictionary_en);
         assert_eq!(parsed.dictionary_ru, config.dictionary_ru);
+    }
+
+    #[test]
+    fn generic_dictionary_paths_roundtrip() {
+        let config = Config::parse("dictionary-de = /usr/share/hunspell/de_DE.dic\n").unwrap();
+        assert_eq!(
+            config.dictionary_for("de"),
+            Some("/usr/share/hunspell/de_DE.dic")
+        );
+        let parsed = Config::parse(&config.to_text()).unwrap();
+        assert_eq!(
+            parsed.dictionary_for("de"),
+            Some("/usr/share/hunspell/de_DE.dic")
+        );
+        assert_eq!(
+            parsed.get("dictionary-de").as_deref(),
+            Some("/usr/share/hunspell/de_DE.dic")
+        );
     }
 
     #[test]

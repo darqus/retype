@@ -29,17 +29,10 @@ pub fn detector_for(english_path: Option<&str>, russian_path: Option<&str>) -> D
         }
     }
     if english.is_empty() {
-        english = load_first(&[
-            "/usr/share/hunspell/en_US.dic",
-            "/usr/share/myspell/dicts/en_US.dic",
-            "/usr/share/dict/words",
-        ]);
+        english = load_first(ENGLISH_PATHS);
     }
     if russian.is_empty() {
-        russian = load_first(&[
-            "/usr/share/hunspell/ru_RU.dic",
-            "/usr/share/myspell/dicts/ru_RU.dic",
-        ]);
+        russian = load_first(RUSSIAN_PATHS);
     }
     Detector::with_extra_words(english, russian)
 }
@@ -52,6 +45,17 @@ fn load_first(paths: &[&str]) -> Vec<String> {
     }
     Vec::new()
 }
+
+/// Paths searched for installed English and Russian word lists.
+const ENGLISH_PATHS: &[&str] = &[
+    "/usr/share/hunspell/en_US.dic",
+    "/usr/share/myspell/dicts/en_US.dic",
+    "/usr/share/dict/words",
+];
+const RUSSIAN_PATHS: &[&str] = &[
+    "/usr/share/hunspell/ru_RU.dic",
+    "/usr/share/myspell/dicts/ru_RU.dic",
+];
 
 /// Load words from a Hunspell `.dic` file or a plain one-word-per-line list.
 pub fn load_words(path: &Path) -> io::Result<Vec<String>> {

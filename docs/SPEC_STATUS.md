@@ -34,7 +34,7 @@ Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 | --- | --- | --- |
 | Token buffering | ✅ |  |
 | Layout pair restriction | ✅ |  |
-| Plausibility-based detection | ✅ |  |
+| Plausibility-based detection | ✅ | `retype verify` sweeps bundled and installed system dictionaries; known dictionary words are scored without heuristic penalties |
 | Early and deferred decisions | ✅ | The engine switches early on a hopeless prefix only when the daemon can switch the layout immediately (layout-switch mode with the exact layout source); weak evidence waits for a boundary, and a one-character token never switches |
 | Conservative token shapes | ✅ |  |
 | Case and surrounding text preservation | ✅ |  |

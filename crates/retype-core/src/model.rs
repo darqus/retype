@@ -180,6 +180,11 @@ impl LanguageModel {
         &self.core_words
     }
 
+    /// All dictionary words, bundled and from user or system dictionaries.
+    pub fn words(&self) -> &[String] {
+        &self.words
+    }
+
     pub fn extend_words(&mut self, words: impl IntoIterator<Item = String>) {
         self.words.extend(words);
         self.words.sort_unstable();
@@ -358,6 +363,12 @@ impl LanguageModel {
         }
 
         let unknown = chars.iter().filter(|c| !self.alphabet.contains(c)).count();
+        // A dictionary word is plausible by definition; heuristic penalties
+        // (vowel balance, doubled first letter, forbidden bigrams) must not
+        // cancel the dictionary bonus for real borrowings and abbreviations.
+        if self.has_word_lower(&lower) {
+            return 120 - (unknown as i32) * 40;
+        }
         score -= (unknown as i32) * 40;
 
         let bad_bigrams = chars
@@ -395,20 +406,16 @@ impl LanguageModel {
             }
         }
 
-        if self.has_word_lower(&lower) {
-            score += 120;
-        } else {
-            let mut bonus = if self.has_prefix_lower(&lower) { 30 } else { 0 };
-            if len >= 4 && self.all_trigrams_plausible(chars) {
-                // Likely an inflected form of a known word; this must be able
-                // to override the weaker prefix bonus.
-                bonus = bonus.max(80);
-            }
-            if bonus == 0 && len >= 4 {
-                score -= 5;
-            }
-            score += bonus;
+        let mut bonus = if self.has_prefix_lower(&lower) { 30 } else { 0 };
+        if len >= 4 && self.all_trigrams_plausible(chars) {
+            // Likely an inflected form of a known word; this must be able
+            // to override the weaker prefix bonus.
+            bonus = bonus.max(80);
         }
+        if bonus == 0 && len >= 4 {
+            score -= 5;
+        }
+        score += bonus;
 
         score
     }

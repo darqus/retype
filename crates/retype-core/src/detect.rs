@@ -350,6 +350,38 @@ mod tests {
         assert!(wrong.is_empty(), "wrongly switched: {wrong:?}");
     }
 
+    #[test]
+    fn dictionary_words_ignore_heuristic_penalties() {
+        let detector = Detector::with_extra_words(
+            ["aud".to_string()],
+            [
+                "идея".to_string(),
+                "ауди".to_string(),
+                "ооо".to_string(),
+                "дщерь".to_string(),
+            ],
+        );
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+
+        // Vowel-heavy words, abbreviations, and words with a forbidden bigram
+        // are still real dictionary entries in the target layout.
+        for (typed, converted) in [
+            ("bltz", "идея"),
+            ("felb", "ауди"),
+            ("jjj", "ооо"),
+            ("lothm", "дщерь"),
+        ] {
+            assert_eq!(
+                detector.decide(typed, converted, en, ru, true),
+                Decision::Switch { target: ru },
+                "{typed} should switch to {converted}"
+            );
+        }
+        // Known English words still stay put.
+        assert_eq!(detector.decide("aud", "фгв", en, ru, true), Decision::None);
+    }
+
     /// Words of a Hunspell `.dic` file, or none when it is not installed.
     fn hunspell_words(path: &str) -> Vec<String> {
         let Ok(text) = std::fs::read_to_string(path) else {

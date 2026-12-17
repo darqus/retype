@@ -633,6 +633,62 @@ mod tests {
     }
 
     #[test]
+    fn the_russian_menu_has_no_english_items() {
+        use ksni::menu::MenuItem;
+        use ksni::Tray;
+
+        fn labels(item: &MenuItem<RetypeTray>, out: &mut Vec<String>) {
+            match item {
+                MenuItem::Standard(item) => out.push(item.label.clone()),
+                MenuItem::Checkmark(item) => out.push(item.label.clone()),
+                MenuItem::SubMenu(item) => {
+                    out.push(item.label.clone());
+                    for child in &item.submenu {
+                        labels(child, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let tray = RetypeTray {
+            auto_switch: Arc::new(AtomicBool::new(true)),
+            sound: Arc::new(AtomicBool::new(true)),
+            autocorrect: Arc::new(AtomicBool::new(true)),
+            layout: Arc::new(Mutex::new("0".into())),
+            layouts: vec![("0".into(), "EN".into()), ("1".into(), "RU".into())],
+            language: UiLanguage::Ru,
+            config_path: None,
+        };
+        let mut found = Vec::new();
+        for item in tray.menu() {
+            labels(&item, &mut found);
+        }
+        let english: Vec<&String> = found
+            .iter()
+            .filter(|label| {
+                [
+                    "Convert clipboard",
+                    "Clipboard history",
+                    "Diary",
+                    "Settings",
+                    "About Retype",
+                    "Quit Retype",
+                    "Layout",
+                    "Sound",
+                    "Auto-switch",
+                    "Autocorrection",
+                ]
+                .contains(&label.as_str())
+            })
+            .collect();
+        assert!(
+            english.is_empty(),
+            "English items in the Russian menu: {english:?}"
+        );
+    }
+
+    #[test]
     fn badge_is_argb32() {
         let icon = render_badge("EN", true);
         assert_eq!(icon.width, ICON_SIZE);

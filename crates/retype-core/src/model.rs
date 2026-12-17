@@ -48,6 +48,12 @@ pub struct LanguageModel {
     plausible_trigrams: HashSet<u64>,
     /// Sorted and deduplicated.
     words: Vec<String>,
+    /// The curated entries of the model file, without user dictionaries.
+    ///
+    /// Short-token decisions use this: a big Hunspell dictionary lists
+    /// abbreviations like `F` or `NS` as words, which would make every
+    /// two-letter token look like a real word.
+    core_words: Vec<String>,
 }
 
 impl LanguageModel {
@@ -143,6 +149,7 @@ impl LanguageModel {
             forbidden_prefixes,
             forbidden_bigrams,
             plausible_trigrams: HashSet::new(),
+            core_words: words.clone(),
             words,
         };
         model.rebuild_trigrams();
@@ -160,6 +167,14 @@ impl LanguageModel {
     }
 
     /// Add words and keep the list sorted and unique.
+    /// Whether the curated model file (not user dictionaries) has `word`.
+    pub fn has_core_word(&self, word: &str) -> bool {
+        let lower = word.to_lowercase();
+        self.core_words
+            .binary_search_by(|entry| entry.as_str().cmp(lower.as_str()))
+            .is_ok()
+    }
+
     pub fn extend_words(&mut self, words: impl IntoIterator<Item = String>) {
         self.words.extend(words);
         self.words.sort_unstable();

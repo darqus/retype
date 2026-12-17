@@ -925,6 +925,23 @@ mod tests {
     }
 
     #[test]
+    fn short_english_tokens_are_switched() {
+        // "f ns" typed instead of "а ты".
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(engine.on_char('f'), EngineAction::None);
+        match engine.on_char(' ') {
+            EngineAction::Switch { converted, .. } => assert_eq!(converted, "а "),
+            other => panic!("expected a switch, got {other:?}"),
+        }
+        assert_eq!(engine.active_layout(), "ru");
+        // The layout switched too, so the next keys arrive as Russian and
+        // nothing else needs converting.
+        for c in "ты ".chars() {
+            assert_eq!(engine.on_char(c), EngineAction::None);
+        }
+    }
+
+    #[test]
     fn documented_examples_match() {
         // Punto docs, "Автопереключение": ghbdtn -> привет.
         let mut engine = Engine::default_ru_en();

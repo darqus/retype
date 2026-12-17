@@ -13,6 +13,8 @@ Current in-development version: 0.1.0.
 - Tray submenu with the enabled snippets: choosing one inserts its expansion
   at the caret. `retype x11` really forces the X11 backend now, and the diary
   viewer asks for the password when the file is encrypted.
+- One- and two-letter words switch by the curated dictionary alone
+  (`f ns` -> `а ты`), while real short words (`a`, `i`, `to`, `is`) stay.
 - RU/EN layout detection and conversion: dictionary and n-gram scoring,
   password/URL/identifier heuristics, user rules with precedence, exceptions,
   and the `no-switch` list.

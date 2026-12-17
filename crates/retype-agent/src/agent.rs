@@ -1119,12 +1119,29 @@ mod tests {
     }
 
     #[test]
-    fn probe_intl_pipeline() {
+    fn abbreviation_like_intl_is_not_switched() {
         let mut agent = Agent::new(ExclusionSet::default());
         for c in "Intl ".chars() {
-            let action = agent.on_key(press(Key::Char(c)));
-            eprintln!("after {c:?}: {action:?} active={}", agent.active_layout());
+            assert!(
+                agent.on_key(press(Key::Char(c))).is_none(),
+                "Intl should stay in English"
+            );
         }
+    }
+
+    #[test]
+    fn all_caps_abbreviation_switches_when_target_knows_it() {
+        // "ГЫФ" typed while the engine thinks the layout is Russian is really
+        // the English abbreviation "USA"; the autocorrect-abbreviation path
+        // switches it back because English knows the token and Russian does not.
+        let detector = Detector::with_extra_words(["usa".to_string()], std::iter::empty());
+        let mut agent = Agent::new_with_detector(ExclusionSet::default(), detector);
+        agent.set_active_layout("ru");
+        let action = typed(&mut agent, "ГЫФ ");
+        assert!(
+            matches!(action, AgentAction::Switch { target_language: ref t, .. } if t == "en"),
+            "ГЫФ should become USA: {action:?}"
+        );
     }
 
     #[test]

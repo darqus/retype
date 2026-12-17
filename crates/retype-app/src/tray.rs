@@ -223,6 +223,13 @@ impl ksni::Tray for RetypeTray {
             .into(),
             MenuItem::Separator,
             StandardItem {
+                label: i18n::tr(self.language, Msg::Search).into(),
+                icon_name: "edit-find".into(),
+                activate: Box::new(|_| spawn_self(&["search"])),
+                ..Default::default()
+            }
+            .into(),
+            StandardItem {
                 label: i18n::tr(self.language, Msg::ConvertClipboard).into(),
                 icon_name: "edit-paste".into(),
                 activate: Box::new(|_| {

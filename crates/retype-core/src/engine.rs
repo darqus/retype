@@ -340,6 +340,13 @@ impl Engine {
 
         let active_id = self.active_layout.clone();
 
+        // Rules and snippets are evaluated on the completed token, so an
+        // early layout switch must not preempt one that the typed prefix can
+        // still turn into.
+        if !is_final && self.prefix_waits_for_word_level(&token, &active_id) {
+            return EngineAction::None;
+        }
+
         if let Some(expansion) = is_final
             .then(|| self.snippet_expansion(&token.core, &active_id))
             .flatten()
@@ -528,6 +535,22 @@ impl Engine {
             return None;
         }
         self.snippets.expand_as(&converted, core)
+    }
+
+    /// Whether the typed prefix may still become a rule or snippet match at
+    /// the word boundary.
+    fn prefix_waits_for_word_level(&self, token: &Token, active: &str) -> bool {
+        if self.rules.may_intercept_prefix(&token.raw)
+            || self.snippets.may_match_prefix(&token.core)
+        {
+            return true;
+        }
+        // A trigger typed in the other layout matches after conversion.
+        self.pair
+            .convert_from(&token.core, active, ConversionMode::Text)
+            .is_some_and(|converted| {
+                converted != token.core && self.snippets.may_match_prefix(&converted)
+            })
     }
 
     fn force_switch(&mut self, token: &Token) -> EngineAction {
@@ -1187,6 +1210,78 @@ mod tests {
         for c in "hell".chars() {
             assert_eq!(engine.on_char(c), EngineAction::None);
         }
+    }
+
+    #[test]
+    fn early_switch_waits_for_a_rule() {
+        let mut engine = engine_with_rules(
+            vec![Rule::new(
+                "ghbdtn",
+                MatchMode::Exact,
+                RuleAction::DoNotConvert,
+            )],
+            "en",
+        );
+        engine.set_early_switch(true);
+        for c in "ghbdtn".chars() {
+            assert_eq!(
+                engine.on_char(c),
+                EngineAction::None,
+                "rule was preempted at {c:?}"
+            );
+        }
+        assert_eq!(engine.on_char(' '), EngineAction::None);
+        assert_eq!(engine.active_layout(), "en");
+    }
+
+    #[test]
+    fn early_switch_waits_for_a_snippet() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new(
+            "привет",
+            "здравствуйте",
+        )]));
+        engine.set_early_switch(true);
+        for c in "ghbdtn".chars() {
+            assert_eq!(
+                engine.on_char(c),
+                EngineAction::None,
+                "snippet was preempted at {c:?}"
+            );
+        }
+        assert_eq!(
+            engine.on_char(' '),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "ghbdtn ".into(),
+                converted: "здравствуйте ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn early_switch_still_fires_with_unrelated_rules_and_snippets() {
+        let mut engine = engine_with_rules(
+            vec![Rule::new("внж", MatchMode::Exact, RuleAction::DoNotConvert)],
+            "en",
+        );
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("пока", "до свидания")]));
+        engine.set_early_switch(true);
+        let mut early = None;
+        for c in "ghbdt".chars() {
+            if let EngineAction::Switch {
+                target_layout,
+                early: true,
+                ..
+            } = engine.on_char(c)
+            {
+                early = Some(target_layout);
+                break;
+            }
+        }
+        assert_eq!(early.as_deref(), Some("ru"));
     }
 
     #[test]

@@ -111,6 +111,17 @@ impl Rule {
             }
         }
     }
+
+    /// Whether `text` is still a possible prefix of the rule pattern.
+    fn prefix_of_pattern(&self, text: &str) -> bool {
+        if self.case_sensitive {
+            self.pattern.starts_with(text)
+        } else {
+            self.pattern
+                .to_lowercase()
+                .starts_with(&text.to_lowercase())
+        }
+    }
 }
 
 /// An ordered collection of rules.
@@ -138,6 +149,19 @@ impl RuleSet {
     /// Whether there are no rules.
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
+    }
+
+    /// Whether an enabled rule matches `text` or could match a longer token
+    /// starting with it. Used to keep early layout switches from preempting
+    /// explicit rules, which are evaluated at the word boundary.
+    pub fn may_intercept_prefix(&self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        self.rules
+            .iter()
+            .filter(|rule| rule.enabled && !rule.pattern.is_empty())
+            .any(|rule| rule.matches(text) || rule.prefix_of_pattern(text))
     }
 
     /// Return the action of the highest-priority matching rule.
@@ -230,5 +254,25 @@ mod tests {
             RuleAction::DoNotConvert,
         )]);
         assert_eq!(set.decide("anything"), None);
+    }
+
+    #[test]
+    fn prefix_interception_covers_matches_and_possible_matches() {
+        let set = RuleSet::new(vec![
+            Rule::new("ghbdtn", MatchMode::Exact, RuleAction::DoNotConvert),
+            Rule::new("Case", MatchMode::Prefix, RuleAction::Convert).case_sensitive(),
+        ]);
+        assert!(set.may_intercept_prefix("ghb"));
+        assert!(set.may_intercept_prefix("GHB"));
+        assert!(!set.may_intercept_prefix("ghx"));
+        assert!(set.may_intercept_prefix("Case"));
+        assert!(!set.may_intercept_prefix("case"));
+        let disabled = RuleSet::new(vec![Rule::new(
+            "ghbdtn",
+            MatchMode::Exact,
+            RuleAction::DoNotConvert,
+        )
+        .disabled()]);
+        assert!(!disabled.may_intercept_prefix("ghb"));
     }
 }

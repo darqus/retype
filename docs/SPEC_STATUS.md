@@ -35,7 +35,7 @@ Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 | Token buffering | ✅ |  |
 | Layout pair restriction | ✅ |  |
 | Plausibility-based detection | ✅ | `retype verify` sweeps bundled and installed system dictionaries; known dictionary words are scored without heuristic penalties |
-| Early and deferred decisions | ✅ | The engine switches early on a hopeless prefix only when the daemon can switch the layout immediately (layout-switch mode with the exact layout source); weak evidence waits for a boundary, and a one-character token never switches |
+| Early and deferred decisions | ✅ | The engine switches early on a hopeless prefix only when the daemon can switch the layout immediately (layout-switch mode with the exact layout source); a prefix that can still become a matching rule or snippet waits for the boundary, weak evidence waits for a boundary, and a one-character token never switches |
 | Conservative token shapes | ✅ |  |
 | Case and surrounding text preservation | ✅ |  |
 | Switch execution order | ✅ |  |
@@ -58,7 +58,7 @@ Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 | Duplicated capital correction | ✅ |  |
 | Accidental Caps Lock correction | ✅ | Conservative signatures only; all-caps words are left alone |
 | Abbreviation correction | ✅ | All-caps 2-4 letter tokens are switched when the target layout knows the result and the active one does not; `autocorrect` and rules still gate it |
-| Precedence with automatic layout switching | ✅ | Rules, then snippets, then typo corrections, then layout switching |
+| Precedence with automatic layout switching | ✅ | Rules, then snippets, then typo corrections, then layout switching; early switches wait while the typed prefix can still match a rule or snippet |
 | Undo auto-correction | ✅ | Undo hotkey and Escape cancel the last correction until more text arrives |
 | Snippet management | ✅ | CLI and the settings window (Snippets section) |
 

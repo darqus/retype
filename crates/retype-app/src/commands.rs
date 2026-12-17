@@ -865,3 +865,76 @@ pub(crate) fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
     }
     ExitCode::SUCCESS
 }
+
+/// Verify the detector against the bundled and optional system dictionaries.
+pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
+    let config = Config::load(path).unwrap_or_default();
+    let detector = dictionaries::detector_for(
+        config.dictionary_en.as_deref(),
+        config.dictionary_ru.as_deref(),
+    );
+    let pair = retype_core::layout::default_pair();
+    let Some(en) = detector.lang_index("en") else {
+        eprintln!("retype: detector has no English model");
+        return ExitCode::FAILURE;
+    };
+    let Some(ru) = detector.lang_index("ru") else {
+        eprintln!("retype: detector has no Russian model");
+        return ExitCode::FAILURE;
+    };
+
+    let mut failures = 0;
+    let mut checked = 0;
+
+    // Russian words typed on English keys must switch to Russian.
+    for word in detector.models()[ru].core_words() {
+        if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
+            continue;
+        }
+        let typed = match pair.convert_from(word, "ru", retype_core::layout::ConversionMode::Strict)
+        {
+            Some(t) => t,
+            None => continue,
+        };
+        if typed == *word || !typed.chars().all(|c| c.is_ascii_alphabetic()) {
+            continue;
+        }
+        checked += 1;
+        if detector.models()[en].has_word(&typed) {
+            // The typed form is also a known English word: ambiguous.
+            continue;
+        }
+        if detector.decide(&typed, word, en, ru, true)
+            != (retype_core::detect::Decision::Switch { target: ru })
+        {
+            failures += 1;
+            eprintln!("not switched: {typed} (want {word})");
+        }
+    }
+
+    // English words typed correctly must stay English.
+    for word in detector.models()[en].core_words() {
+        if word.chars().count() < 1 || !word.chars().all(char::is_alphabetic) {
+            continue;
+        }
+        let converted =
+            match pair.convert_from(word, "en", retype_core::layout::ConversionMode::Text) {
+                Some(c) => c,
+                None => continue,
+            };
+        checked += 1;
+        if detector.decide(word, &converted, en, ru, true)
+            == (retype_core::detect::Decision::Switch { target: ru })
+        {
+            failures += 1;
+            eprintln!("wrongly switched: {word} -> {converted}");
+        }
+    }
+
+    println!("verified {checked} words, {failures} failures");
+    if failures == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}

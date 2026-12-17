@@ -92,7 +92,11 @@ Legend:
    also lack the selection tools.
 2. The 24-hour soak re-run (a first run found the injection interleaving bug,
    now fixed; the burst-input stress runs already pass repeatedly).
-3. Multi-language detection beyond the RU/EN pair.
+3. Multi-language detection beyond the RU/EN pair. Groundwork is in place
+   (detector/verify resolve the configured pair, generic `dictionary-<lang>`
+   config, user models in `~/.config/retype/models/<lang>.txt`, system
+   Hunspell auto-discovery), but only the en/ru models are bundled and the
+   script-layout heuristic is neutral for same-script pairs.
 4. Signed packages and installers (the update public key is already embedded).
 5. The automatic search bar is out of scope: the spec marks it optional, the
    project has no UI toolkit, and the core search features already cover the

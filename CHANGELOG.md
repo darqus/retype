@@ -22,6 +22,10 @@ Current in-development version: 0.1.0.
 - `retype verify` checks the detector offline against bundled, custom, and
   installed system dictionaries; known dictionary words are no longer held
   back by vowel-balance, doubled-letter, or forbidden-bigram penalties.
+- Multi-language groundwork: detector/verify resolve models from the
+  configured layout pair, custom `dictionary-<lang>` config keys are
+  supported, user models can be loaded from `~/.config/retype/models/<lang>.txt`,
+  and system dictionaries are auto-discovered for arbitrary language tags.
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

@@ -182,7 +182,7 @@ pub(crate) fn run_config_command(args: &[String], path: Option<&std::path::Path>
         Some("export") => {
             let text = config.to_text();
             match args.get(1) {
-                Some(path) => match std::fs::write(path, text) {
+                Some(path) => match write_private(path, &text) {
                     Ok(()) => {
                         println!("exported: {path}");
                         ExitCode::SUCCESS
@@ -422,6 +422,20 @@ pub(crate) fn run_snippets_command(args: &[String], path: Option<&std::path::Pat
             ExitCode::FAILURE
         }
     }
+}
+
+/// Write a text file with user-only permissions, like the settings file.
+fn write_private(path: &str, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// Install the configured transliteration tables for this process.

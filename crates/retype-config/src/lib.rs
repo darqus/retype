@@ -174,6 +174,8 @@ pub struct Config {
     pub shift_switch: bool,
     /// Tap Alt alone converts the pending word or undoes the last switch.
     pub alt_tap_undo: bool,
+    /// Pressing an arrow key right after an automatic switch reverts it.
+    pub arrow_undo: bool,
     /// Switch the layout to the converted selection's language.
     pub selection_layout: bool,
     /// Suppress hotkey actions while automatic switching is off.
@@ -276,6 +278,7 @@ impl Default for Config {
             unreachable_paste: false,
             shift_switch: true,
             alt_tap_undo: true,
+            arrow_undo: true,
             selection_layout: true,
             ignore_hotkeys_paused: false,
             update_check: false,
@@ -462,6 +465,7 @@ impl Config {
             "unreachable-paste" => self.unreachable_paste = parse_bool(line, value)?,
             "shift-switch" => self.shift_switch = parse_bool(line, value)?,
             "alt-tap-undo" => self.alt_tap_undo = parse_bool(line, value)?,
+            "arrow-undo" => self.arrow_undo = parse_bool(line, value)?,
             "selection-layout" => self.selection_layout = parse_bool(line, value)?,
             "ignore-hotkeys-paused" => self.ignore_hotkeys_paused = parse_bool(line, value)?,
             "update-check" => self.update_check = parse_bool(line, value)?,
@@ -608,6 +612,7 @@ impl Config {
             "unreachable-paste" => Some(self.unreachable_paste.to_string()),
             "shift-switch" => Some(self.shift_switch.to_string()),
             "alt-tap-undo" => Some(self.alt_tap_undo.to_string()),
+            "arrow-undo" => Some(self.arrow_undo.to_string()),
             "selection-layout" => Some(self.selection_layout.to_string()),
             "ignore-hotkeys-paused" => Some(self.ignore_hotkeys_paused.to_string()),
             "update-check" => Some(self.update_check.to_string()),
@@ -682,6 +687,7 @@ impl Config {
             "ignore-hotkeys-paused = {}\n",
             self.ignore_hotkeys_paused
         ));
+        out.push_str(&format!("arrow-undo = {}\n", self.arrow_undo));
         out.push_str(&format!("update-check = {}\n", self.update_check));
         out.push_str(&format!("update-url = {}\n", self.update_url));
         out.push_str(&format!("update-key = {}\n", self.update_key));

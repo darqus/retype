@@ -13,9 +13,10 @@ N/A not applicable on Linux.
 - 🟡 Password fields: AT-SPI + logind lock on Linux, UI Automation and
   `ES_PASSWORD` on Windows, secure input on macOS; a password-shaped heuristic
   filters the diary. Non-standard fields can still switch.
-- ❌ Arrow cancels the switch: arrows reset the buffer, but the conversion is
-  not reverted (the caret may already have moved, so the naive revert is
-  unsafe; needs a design decision).
+- ✅ Arrow cancels the switch: pressing an arrow right after an automatic
+  switch reverts the conversion (`arrow-undo`, on by default). The caret
+  still moves because the arrow key is delivered to the application, which
+  matches the original's behavior.
 
 ## Switching keys
 

@@ -95,6 +95,8 @@ pub struct Agent {
     /// Tap Alt alone to convert the pending word or undo the last switch.
     alt_tap_undo: bool,
     alt_press_start: Option<Instant>,
+    /// Pressing an arrow key right after an automatic switch reverts it.
+    arrow_undo: bool,
     shift_used_for_text: bool,
     shift_held: bool,
     /// Map left/right Shift tapped alone to the two layouts.
@@ -126,6 +128,7 @@ impl Agent {
             short_press_start: None,
             alt_tap_undo: true,
             alt_press_start: None,
+            arrow_undo: true,
             shift_used_for_text: false,
             shift_held: false,
             shift_switch: true,
@@ -279,6 +282,11 @@ impl Agent {
     pub fn set_alt_tap_undo(&mut self, enabled: bool) {
         self.alt_tap_undo = enabled;
         self.alt_press_start = None;
+    }
+
+    /// Enable or disable arrow-key undo of the last automatic switch.
+    pub fn set_arrow_undo(&mut self, enabled: bool) {
+        self.arrow_undo = enabled;
     }
 
     /// Enable or disable left/right Shift switching the layout when tapped.
@@ -469,7 +477,14 @@ impl Agent {
             Key::Space => self.engine.on_char(' '),
             Key::Enter => self.engine.on_char('\n'),
             Key::Tab => self.engine.on_char('\t'),
-            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => {
+                if self.arrow_undo && self.engine.can_undo() {
+                    return agent_action(self.engine.undo());
+                }
+                self.engine.reset();
+                EngineAction::None
+            }
+            Key::Escape => {
                 self.engine.reset();
                 EngineAction::None
             }
@@ -1337,6 +1352,24 @@ mod tests {
         typed(&mut agent, "ghb");
         agent.on_key(press(Key::ArrowLeft));
         assert_eq!(typed(&mut agent, "dtn "), AgentAction::None);
+    }
+
+    #[test]
+    fn arrow_right_after_switch_undoes_it() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        let switch = typed(&mut agent, "ghbdtn ");
+        assert!(matches!(switch, AgentAction::Switch { .. }));
+        let undo = agent.on_key(press(Key::ArrowRight));
+        assert!(matches!(undo, AgentAction::Switch { .. }));
+    }
+
+    #[test]
+    fn arrow_does_not_undo_when_disabled() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_arrow_undo(false);
+        let switch = typed(&mut agent, "ghbdtn ");
+        assert!(matches!(switch, AgentAction::Switch { .. }));
+        assert_eq!(agent.on_key(press(Key::ArrowRight)), AgentAction::None);
     }
 
     #[test]

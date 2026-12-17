@@ -9,7 +9,7 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 120 requirements — ✅ 100 · 🟡 14 · 🟠 6 · ❌ 0.
+Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 
 ## app-integration
 
@@ -40,7 +40,7 @@ Total: 120 requirements — ✅ 100 · 🟡 14 · 🟠 6 · ❌ 0.
 | Case and surrounding text preservation | ✅ |  |
 | Switch execution order | ✅ |  |
 | No repeated switching of the same token | ✅ |  |
-| Cancel and undo | ✅ | Undo hotkey, Escape cancels the last switch until more text arrives, arrow keys reset the token |
+| Cancel and undo | ✅ | Undo hotkey, Escape cancels the last switch until more text arrives, arrow keys reset the token and revert the switch when `arrow-undo` is enabled |
 | Rules and exceptions | ✅ |  |
 | Learning suggestions | ✅ | Counts repeated undos; accept or dismiss with `retype suggestions` or in the settings window |
 | Global enable and disable | ✅ |  |

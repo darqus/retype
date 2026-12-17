@@ -19,9 +19,9 @@ Current in-development version: 0.1.0.
   dictionary word and the typed form is not, reducing missed switches
   (down to ~0.05% on a system dictionary sweep) without switching
   vowel-heavy noise like `etnf` -> `уета`.
-- Arrow keys revert the last automatic switch right after it happens
-  (`arrow-undo`, on by default), matching the original's cancel-on-arrow
-  behavior.
+- Arrow keys can revert the last automatic switch right after it happens
+  (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
+  on X11 because the original arrow event cannot be suppressed there.
 - RU/EN layout detection and conversion: dictionary and n-gram scoring,
   password/URL/identifier heuristics, user rules with precedence, exceptions,
   and the `no-switch` list.

@@ -69,7 +69,7 @@ Legend:
 | Sound on switch | ✅ | Linux; `sound = true` |
 | Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset`; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` |
-| Search selected text | ✅ | `Super+S` opens `search-url` with the primary selection (clipboard fallback) |
+| Search selected text | ✅ | `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11 |
 | Multi-user mode | ❌ | Single user by design |
 
 ## Wayland and platforms

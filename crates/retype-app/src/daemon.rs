@@ -1131,6 +1131,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     // A run of typed text whose conversion waits for the input to pause, so a
     // replacement never races the next keystroke.
     let mut deferred: Option<Deferred> = None;
+    let mut clicks = ClickTracker::default();
     let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
@@ -1390,6 +1391,19 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 }
                 let _ = platform.update_indicator(agent.auto_switch());
                 refresh_tray_layout(&layout_state, &platform);
+                continue;
+            }
+            X11Event::MouseButton(button) => {
+                // A double click selects a word, which most toolkits put in
+                // PRIMARY: search it, as the original does on macOS.
+                if clicks.register(button.button, button.pressed, Instant::now()) {
+                    match platform.read_primary_selection() {
+                        Ok(selection) => {
+                            search_for(selection, &config.search_url);
+                        }
+                        Err(error) => eprintln!("retype: {error}"),
+                    }
+                }
                 continue;
             }
         };
@@ -2729,6 +2743,30 @@ impl Deferred {
     }
 }
 
+/// Detects a double click of the left mouse button.
+#[derive(Debug, Default)]
+pub(crate) struct ClickTracker {
+    last_press: Option<Instant>,
+}
+
+impl ClickTracker {
+    /// Longest gap between the two presses.
+    const WINDOW: Duration = Duration::from_millis(400);
+
+    /// Record a button event; true on the second press of a double click.
+    pub(crate) fn register(&mut self, button: u8, pressed: bool, now: Instant) -> bool {
+        if button != 1 || !pressed {
+            return false;
+        }
+        let double = self
+            .last_press
+            .is_some_and(|last| now.duration_since(last) <= Self::WINDOW);
+        // A double click consumes the pair; the next press starts over.
+        self.last_press = (!double).then_some(now);
+        double
+    }
+}
+
 /// Apply a deferred replacement once the input is idle.
 pub(crate) fn flush_deferred(
     input: &mut WaylandInput,
@@ -3104,6 +3142,22 @@ mod tests {
     #[test]
     fn different_key_counts_are_refused() {
         assert!(pair_layouts(layout("a", 3), layout("b", 4)).is_none());
+    }
+
+    #[test]
+    fn click_tracker_detects_a_double_click() {
+        let now = Instant::now();
+        let mut clicks = ClickTracker::default();
+        assert!(!clicks.register(1, true, now));
+        // A release does not count.
+        assert!(!clicks.register(1, false, now));
+        assert!(clicks.register(1, true, now + Duration::from_millis(200)));
+        // The pair is consumed: the next press is single again.
+        assert!(!clicks.register(1, true, now + Duration::from_millis(300)));
+        // Too slow is not a double click.
+        assert!(!clicks.register(1, true, now + Duration::from_secs(2)));
+        // Other buttons are ignored.
+        assert!(!clicks.register(3, true, now + Duration::from_secs(3)));
     }
 
     #[test]

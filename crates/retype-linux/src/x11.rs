@@ -76,6 +76,17 @@ pub enum X11Event {
     IndicatorPinned(bool),
     /// The XKB group changed to the given index in the installed layouts.
     LayoutChanged(usize),
+    /// A mouse button was pressed or released.
+    MouseButton(RawButton),
+}
+
+/// One raw mouse button event.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RawButton {
+    /// X button number, `1` is the left button.
+    pub button: u8,
+    /// Whether the button went down.
+    pub pressed: bool,
 }
 
 #[derive(Debug)]
@@ -476,7 +487,12 @@ impl X11Platform {
             .map_err(xerr)?;
         let mask = xinput::EventMask {
             deviceid: u16::from(xinput::Device::ALL_MASTER),
-            mask: vec![xinput::XIEventMask::RAW_KEY_PRESS | xinput::XIEventMask::RAW_KEY_RELEASE],
+            mask: vec![
+                xinput::XIEventMask::RAW_KEY_PRESS
+                    | xinput::XIEventMask::RAW_KEY_RELEASE
+                    | xinput::XIEventMask::RAW_BUTTON_PRESS
+                    | xinput::XIEventMask::RAW_BUTTON_RELEASE,
+            ],
         };
         self.conn
             .xinput_xi_select_events(self.root, &[mask])
@@ -681,6 +697,9 @@ impl X11Platform {
     fn handle_event(&mut self, event: &Event) -> Option<X11Event> {
         if let Some(raw) = raw_key(event) {
             return Some(X11Event::Key(raw));
+        }
+        if let Some(button) = raw_button(event) {
+            return Some(X11Event::MouseButton(button));
         }
         let indicator_window = self.indicator.as_ref().map(|indicator| indicator.window);
         match event {
@@ -1412,6 +1431,7 @@ impl KeyCapture for X11Platform {
                 X11Event::IndicatorMoved(_, _) => continue,
                 X11Event::IndicatorPinned(_) => continue,
                 X11Event::LayoutChanged(_) => continue,
+                X11Event::MouseButton(_) => continue,
             }
         }
     }
@@ -1537,6 +1557,20 @@ impl SecureInputProvider for X11Platform {
         // X11 has no standard secure-input signal. Password fields are
         // handled by field heuristics in the application layer.
         Ok(false)
+    }
+}
+
+fn raw_button(event: &Event) -> Option<RawButton> {
+    match event {
+        Event::XinputRawButtonPress(event) => Some(RawButton {
+            button: event.detail as u8,
+            pressed: true,
+        }),
+        Event::XinputRawButtonRelease(event) => Some(RawButton {
+            button: event.detail as u8,
+            pressed: false,
+        }),
+        _ => None,
     }
 }
 
@@ -1766,6 +1800,40 @@ mod tests {
         platform.modifiers.caps_lock = false;
         let planned = platform.plan_text_in(0, "A").unwrap();
         assert!(planned[0].shift);
+    }
+
+    #[test]
+    #[ignore = "requires a running X server"]
+    fn live_button_events_are_reported() {
+        use std::time::{Duration, Instant};
+
+        let mut platform = X11Platform::connect().expect("X server");
+        platform.select_raw_keys().unwrap();
+        for event_type in [xproto::BUTTON_PRESS_EVENT, xproto::BUTTON_RELEASE_EVENT] {
+            platform
+                .conn
+                .xtest_fake_input(event_type, 1, 0, platform.root, 0, 0, 0)
+                .unwrap();
+        }
+        platform.conn.flush().unwrap();
+
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && seen.is_empty() {
+            while let Ok(Some(event)) = platform.poll_event() {
+                if let X11Event::MouseButton(button) = event {
+                    seen.push(button);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(
+            seen.first(),
+            Some(&RawButton {
+                button: 1,
+                pressed: true
+            })
+        );
     }
 
     #[test]

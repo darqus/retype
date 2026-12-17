@@ -119,8 +119,19 @@ while :; do
     fi
     phrase=${phrases[$((index % ${#phrases[@]}))]}
     index=$((index + 1))
-    # Never type into a window that lost the focus.
-    if [ "$(xdotool getwindowfocus 2>/dev/null)" != "$window" ]; then
+    # Never type into a window that lost the focus. In a synthetic Xvfb
+    # session focus can drift briefly, so try to restore it a few times
+    # before giving up.
+    focus_ok=false
+    for _ in $(seq 1 5); do
+        if [ "$(xdotool getwindowfocus 2>/dev/null)" = "$window" ]; then
+            focus_ok=true
+            break
+        fi
+        xdotool windowmap "$window" windowfocus "$window" >/dev/null 2>&1 || true
+        sleep 0.05
+    done
+    if [ "$focus_ok" != "true" ]; then
         echo "FAILED: the test window lost the focus" >&2
         exit 1
     fi

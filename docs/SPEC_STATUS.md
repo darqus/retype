@@ -1,6 +1,6 @@
 # Requirement status
 
-Status snapshot: 2026-12-15.
+Status snapshot: 2026-12-17.
 
 Line-by-line status for every requirement in
 `openspec/changes/add-retype-desktop-switcher/specs/`.
@@ -112,7 +112,7 @@ Total: 120 requirements — ✅ 100 · 🟡 14 · 🟠 6 · ❌ 0.
 | Watchdog and self-recovery | 🟡 | Replacement-grab watchdog; the macOS tap re-enables itself when disabled; a dead Wayland keyboard reader is retried at most five times a minute, and a dying Windows hook message pump is reinstalled up to three times, after which automatic switching turns off while the tray stays available; `packaging/linux/retype.service` restarts a crashed daemon with a bounded retry. The Windows supervisor is not runtime-tested |
 | Crash isolation | ✅ | Release builds unwind, so a worker panic no longer aborts the agent; the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set; config, history, and diary writes are atomic (temp file + rename) and are only persisted after a successful replacement. The optional systemd unit supervises the process |
 | Startup time | ✅ | Daemon ready in 124 ms (release, Xvfb, loaded machine) including tray registration (budget 1 s); the settings window is interactive in 222–234 ms over three runs (budget 500 ms) |
-| Soak and stress verification | 🟠 | A first 24 h soak lost input (755 of 427542 spaces): the X11 injection waited for the server after every key, so the next user key interleaved with the replacement. Fixed by batching the burst (09d3353); post-fix 10 minute runs are clean (0 mismatched lines), the full 24 h re-run is pending. Memory stayed flat over the whole run (RSS 18852..22304 kB) and 12 repeated isolated e2e runs passed. |
+| Soak and stress verification | 🟠 | The injection interleaving bug from the first soak was fixed by batching the burst (09d3353). A re-run under a private Xvfb/xterm session reached 71216 s (~19 h 47 min) with RSS stable at 21656 kB and no upward trend; it stopped because the synthetic test window lost focus (an environmental harness issue, not a daemon crash or leak). Post-fix 10 minute runs remain clean (0 mismatched lines) and 12 repeated isolated e2e runs passed. A clean full 24 h run is still pending. |
 | Cross-platform verification | 🟠 | `cargo check` passes for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` after the shared-crate changes; runtime on those systems is untested |
 
 ## platform-support

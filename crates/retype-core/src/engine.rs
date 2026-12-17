@@ -4,11 +4,13 @@
 //! It does not touch the OS. A platform agent feeds it user characters and
 //! executes the returned action.
 
+use std::collections::HashSet;
+
 use crate::buffer::{Token, TokenBuffer};
 use crate::detect::{Decision, Detector};
 use crate::layout::{default_pair, ConversionMode, LayoutPair};
 use crate::rules::{RuleAction, RuleSet};
-use crate::snippets::{Expansion, SnippetSet};
+use crate::snippets::{Expansion, SnippetSet, SnippetTrigger};
 
 /// An action the platform agent should perform.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +67,11 @@ pub struct Engine {
     /// Only safe where the platform can switch the layout immediately.
     early_switch: bool,
     snippets: SnippetSet,
+    /// Key that expands a snippet at a word boundary.
+    snippet_trigger: SnippetTrigger,
+    /// Terminators the current platform can safely replace together with the
+    /// token. Space is always safe; Enter/Tab need input ownership.
+    snippet_terminators: HashSet<char>,
 }
 
 impl Engine {
@@ -97,6 +104,8 @@ impl Engine {
             autocorrect_nearest: false,
             early_switch: false,
             snippets: SnippetSet::default(),
+            snippet_trigger: SnippetTrigger::Space,
+            snippet_terminators: HashSet::from([' ']),
         }
     }
 
@@ -193,6 +202,29 @@ impl Engine {
     /// The text expansions.
     pub fn snippets(&self) -> &SnippetSet {
         &self.snippets
+    }
+
+    /// Set the key that expands snippets at a word boundary.
+    pub fn set_snippet_trigger(&mut self, trigger: SnippetTrigger) {
+        self.snippet_trigger = trigger;
+    }
+
+    /// The configured snippet expansion trigger.
+    pub fn snippet_trigger(&self) -> SnippetTrigger {
+        self.snippet_trigger
+    }
+
+    /// Set the terminators the platform can safely replace.
+    ///
+    /// A backend that cannot suppress the original Enter/Tab event must not
+    /// include them, even if the user requested them as triggers.
+    pub fn set_snippet_terminators(&mut self, terminators: HashSet<char>) {
+        self.snippet_terminators = terminators;
+    }
+
+    /// Terminators the engine is allowed to expand snippets after.
+    pub fn snippet_terminators(&self) -> &HashSet<char> {
+        &self.snippet_terminators
     }
 
     /// Characters in the current token.
@@ -323,9 +355,11 @@ impl Engine {
             return EngineAction::None;
         }
         // A space can be safely deleted and retyped with the word. Other
-        // whitespace (Enter, Tab) can have side effects and is not replaced.
+        // whitespace (Enter, Tab) is only replaced when the platform owns
+        // the input pipeline and the user chose that trigger.
         let suffix = match token.terminator {
             Some(' ') => " ",
+            Some(_) if self.snippet_trigger_matches(&token) => "",
             Some(_) => return EngineAction::None,
             None => "",
         };
@@ -347,30 +381,31 @@ impl Engine {
             return EngineAction::None;
         }
 
-        if let Some(expansion) = is_final
-            .then(|| self.snippet_expansion(&token.core, &active_id))
-            .flatten()
-        {
-            let replacement_raw = self.raw_with_surroundings(
-                &token.raw,
-                &token.core,
-                &expansion.replacement,
-                &active_id,
-            );
-            let target = self.active_layout.clone();
-            // The terminator follows the marker, so the caret stays after it.
-            let cursor_from_end = expansion
-                .cursor_from_end
-                .map(|n| n + suffix.chars().count());
-            return with_cursor(
-                self.commit(
-                    target,
-                    format!("{}{suffix}", token.raw),
-                    format!("{replacement_raw}{suffix}"),
-                    false,
-                ),
-                cursor_from_end,
-            );
+        if is_final && self.snippet_trigger_matches(&token) {
+            if let Some(expansion) = self.snippet_expansion(&token.core, &active_id) {
+                let replacement_raw = self.raw_with_surroundings(
+                    &token.raw,
+                    &token.core,
+                    &expansion.replacement,
+                    &active_id,
+                );
+                let target = self.active_layout.clone();
+                let snippet_suffix: String =
+                    token.terminator.map(|c| c.to_string()).unwrap_or_default();
+                // The terminator follows the marker, so the caret stays after it.
+                let cursor_from_end = expansion
+                    .cursor_from_end
+                    .map(|n| n + snippet_suffix.chars().count());
+                return with_cursor(
+                    self.commit(
+                        target,
+                        format!("{}{snippet_suffix}", token.raw),
+                        format!("{replacement_raw}{snippet_suffix}"),
+                        false,
+                    ),
+                    cursor_from_end,
+                );
+            }
         }
 
         // A token that mixes scripts was probably typed across a layout
@@ -535,6 +570,19 @@ impl Engine {
             return None;
         }
         self.snippets.expand_as(&converted, core)
+    }
+
+    /// Whether the configured snippet trigger matches the token's terminator
+    /// and the platform can safely replace that terminator.
+    fn snippet_trigger_matches(&self, token: &Token) -> bool {
+        let expected = match self.snippet_trigger {
+            SnippetTrigger::Space => Some(' '),
+            SnippetTrigger::Enter => Some('\n'),
+            SnippetTrigger::Tab => Some('\t'),
+            SnippetTrigger::Hotkey => return false,
+        };
+        token.terminator == expected
+            && expected.is_some_and(|c| self.snippet_terminators.contains(&c))
     }
 
     /// Whether the typed prefix may still become a rule or snippet match at
@@ -1314,6 +1362,41 @@ mod tests {
                 cursor_from_end: None,
             }
         );
+    }
+
+    #[test]
+    fn snippet_does_not_expand_on_space_when_trigger_is_hotkey() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("дд", "добрый день")]));
+        engine.set_snippet_trigger(SnippetTrigger::Hotkey);
+        assert_eq!(type_text(&mut engine, "дд "), EngineAction::None);
+    }
+
+    #[test]
+    fn snippet_expands_on_enter_when_allowed() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("дд", "добрый день")]));
+        engine.set_snippet_trigger(SnippetTrigger::Enter);
+        engine.set_snippet_terminators(HashSet::from(['\n']));
+        assert_eq!(
+            type_text(&mut engine, "дд\n"),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "дд\n".into(),
+                converted: "добрый день\n".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn snippet_ignores_enter_when_not_allowed() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("дд", "добрый день")]));
+        engine.set_snippet_trigger(SnippetTrigger::Enter);
+        engine.set_snippet_terminators(HashSet::from([' ']));
+        assert_eq!(type_text(&mut engine, "дд\n"), EngineAction::None);
     }
 
     #[test]

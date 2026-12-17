@@ -497,6 +497,7 @@ mod tests {
     fn snippets_section_adds_and_enables() {
         let mut config = Config::parse("snippet-off = btw => by the way\n").unwrap();
         let mut dialogs = Scripted::new(vec![
+            Answer::Radio("space".into()),
             Answer::Checklist(vec!["btw => by the way".into()]),
             Answer::Checklist(vec![]),
             Answer::Entry("omw => on my way".into()),

@@ -96,6 +96,10 @@ Current in-development version: 0.1.0.
 - Property tests for the detector: known words are never switched in their
   own layout, decisions are deterministic, and switches always target the
   other language.
+- Configurable snippet expansion trigger (`snippet-trigger = space|enter|tab|hotkey`).
+  Space and the `expand-snippet` hotkey work on every backend; Enter/Tab are
+  honored only when the backend owns the input pipeline and can suppress the
+  original event (not yet enabled on X11/Wayland).
 - Multi-word conversions, stuck modifier keys, Caps Lock delivery, `,` to `?`
   conversion, ambiguous autocorrect candidates, read-only fields, and clean
   shutdown on signals.

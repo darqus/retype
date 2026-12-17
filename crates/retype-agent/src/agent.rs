@@ -5,8 +5,11 @@
 
 use std::time::{Duration, Instant};
 
+use std::collections::HashSet;
+
 use retype_core::buffer::is_token_terminator;
 use retype_core::prelude::*;
+use retype_core::snippets::SnippetTrigger;
 use retype_platform::{AppContext, Key, KeyEvent, Modifier};
 
 use crate::exclusion::ExclusionSet;
@@ -251,6 +254,16 @@ impl Agent {
     /// Replace the configured text expansions.
     pub fn set_snippets(&mut self, snippets: SnippetSet) {
         self.engine.set_snippets(snippets);
+    }
+
+    /// Set the key that expands snippets at a word boundary.
+    pub fn set_snippet_trigger(&mut self, trigger: SnippetTrigger) {
+        self.engine.set_snippet_trigger(trigger);
+    }
+
+    /// Set which terminators the current platform can safely replace.
+    pub fn set_snippet_terminators(&mut self, terminators: HashSet<char>) {
+        self.engine.set_snippet_terminators(terminators);
     }
 
     /// Add "do not switch" rules for the given tokens.

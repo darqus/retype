@@ -51,7 +51,7 @@ Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Snippet matching | ✅ | Exact match at a word boundary; managed in the settings window |
-| Expansion triggers | ✅ | Space/Enter/Tab/punctuation boundaries plus the `expand-snippet` hotkey |
+| Expansion triggers | 🟠 | `snippet-trigger = space|enter|tab|hotkey`; Space and the `expand-snippet` hotkey work on every backend. Enter/Tab expansion is implemented in the engine and is allowed only when the backend owns the input pipeline and can suppress the original event (currently not enabled on X11/Wayland) |
 | Cursor position in expansion | ✅ | `|` in the replacement; implemented on Linux, type-checked for Windows/macOS. |
 | Case handling in snippets | ✅ | Leading capital and all-caps preserved |
 | Cross-layout snippet matching | ✅ |  |

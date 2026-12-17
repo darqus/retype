@@ -43,7 +43,7 @@ Legend:
 | Paste without formatting | ✅ | `Ctrl+Alt+V` re-owns the clipboard as plain text and pastes it (both Linux daemons) |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ✅ | `retype clipboard convert\|translit\|case`, the `Ctrl+Alt+Super+X` hotkey, and a tray item for conversion |
-| Autocorrect snippets | ✅ | Core expansion, cross-layout matching, `snippet = trigger => replacement` config, a `|` cursor marker, and a Snippets section in the settings |
+| Autocorrect snippets | ✅ | Core expansion, cross-layout matching, `snippet = trigger => replacement` config, a `|` cursor marker, a Snippets section in the settings, and a configurable expansion trigger (`space|enter|tab|hotkey`; Enter/Tab need input ownership and are not enabled on X11/Wayland yet) |
 | Typo corrections | ✅ | Capital/Caps Lock repair on by default (`autocorrect-caps`); edit-distance correction is opt-in (`autocorrect-nearest`) because it rewrote plausible abbreviations |
 
 ## Data and history

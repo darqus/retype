@@ -1,5 +1,6 @@
 //! Dependency-free property-style tests using a small deterministic PRNG.
 
+use retype_core::detect::Decision;
 use retype_core::prelude::*;
 
 fn next(state: &mut u64) -> u32 {
@@ -128,6 +129,96 @@ fn detector_never_switches_conservative_tokens() {
                 Decision::None,
                 "switched conservative token {typed:?}"
             );
+        }
+    }
+}
+
+#[test]
+fn detector_never_switches_known_words_in_their_own_language() {
+    let pair = default_pair();
+    let detector = Detector::default_ru_en();
+    let en = detector.lang_index("en").unwrap();
+    let ru = detector.lang_index("ru").unwrap();
+    let mut state = 123;
+    for _ in 0..2_000 {
+        let (active, target, model) = if next(&mut state) & 1 == 0 {
+            (en, ru, detector.models()[en].words())
+        } else {
+            (ru, en, detector.models()[ru].words())
+        };
+        if model.is_empty() {
+            continue;
+        }
+        let word = &model[(next(&mut state) as usize) % model.len()];
+        if !word.chars().all(|c| c.is_alphabetic()) {
+            continue;
+        }
+        let converted = pair
+            .convert_from(
+                word,
+                if active == en { "en" } else { "ru" },
+                ConversionMode::Text,
+            )
+            .unwrap();
+        let decision = detector.decide(word, &converted, active, target, true);
+        assert_eq!(
+            decision,
+            Decision::None,
+            "switched known {} word {:?}",
+            if active == en { "en" } else { "ru" },
+            word
+        );
+    }
+}
+
+#[test]
+fn detector_decisions_are_deterministic() {
+    let pair = default_pair();
+    let detector = Detector::default_ru_en();
+    let en = detector.lang_index("en").unwrap();
+    let ru = detector.lang_index("ru").unwrap();
+    let alphabet = "abcdefghijklmnopqrstuvwxyzабвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+    let mut state = 202;
+    for _ in 0..1_000 {
+        let typed = random_text(&mut state, alphabet, 16);
+        if typed.is_empty() {
+            continue;
+        }
+        let converted = pair
+            .convert_from(&typed, "en", ConversionMode::Text)
+            .unwrap();
+        let first = detector.decide(&typed, &converted, en, ru, true);
+        let second = detector.decide(&typed, &converted, en, ru, true);
+        assert_eq!(first, second, "non-deterministic for {typed:?}");
+    }
+}
+
+#[test]
+fn detector_only_switches_to_the_other_language() {
+    let pair = default_pair();
+    let detector = Detector::default_ru_en();
+    let en = detector.lang_index("en").unwrap();
+    let ru = detector.lang_index("ru").unwrap();
+    let alphabet = "abcdefghijklmnopqrstuvwxyzабвгдеёжзийклмнопрстуфхцчшщъыьэюя";
+    let mut state = 303;
+    for _ in 0..1_000 {
+        let typed = random_text(&mut state, alphabet, 16);
+        if typed.is_empty() {
+            continue;
+        }
+        let converted_en_ru = pair
+            .convert_from(&typed, "en", ConversionMode::Text)
+            .unwrap();
+        if let Decision::Switch { target } = detector.decide(&typed, &converted_en_ru, en, ru, true)
+        {
+            assert_eq!(target, ru, "switched en -> {target} for {typed:?}");
+        }
+        let converted_ru_en = pair
+            .convert_from(&typed, "ru", ConversionMode::Text)
+            .unwrap();
+        if let Decision::Switch { target } = detector.decide(&typed, &converted_ru_en, ru, en, true)
+        {
+            assert_eq!(target, en, "switched ru -> {target} for {typed:?}");
         }
     }
 }

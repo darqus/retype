@@ -1417,16 +1417,19 @@ exclude-folder = /opt/games
 
     #[test]
     fn generic_dictionary_paths_roundtrip() {
-        let config = Config::parse("dictionary-de = /usr/share/hunspell/de_DE.dic\n").unwrap();
+        let mut config = Config::parse("dictionary-de = /usr/share/hunspell/de_DE.dic\n").unwrap();
         assert_eq!(
             config.dictionary_for("de"),
             Some("/usr/share/hunspell/de_DE.dic")
         );
+        config.set("dictionary-uk", "/tmp/uk.dic").unwrap();
+        assert_eq!(config.dictionary_for("uk"), Some("/tmp/uk.dic"));
         let parsed = Config::parse(&config.to_text()).unwrap();
         assert_eq!(
             parsed.dictionary_for("de"),
             Some("/usr/share/hunspell/de_DE.dic")
         );
+        assert_eq!(parsed.dictionary_for("uk"), Some("/tmp/uk.dic"));
         assert_eq!(
             parsed.get("dictionary-de").as_deref(),
             Some("/usr/share/hunspell/de_DE.dic")

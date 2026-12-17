@@ -142,10 +142,22 @@ impl Detector {
             return Decision::None;
         }
         let typed_len = typed.chars().count();
-        if typed_len < self.config.min_token_len {
+        if is_conservative(typed) || is_conservative(converted) {
             return Decision::None;
         }
-        if is_conservative(typed) || is_conservative(converted) {
+        // One or two complete letters: the score gates are too coarse there
+        // ("f" gets a prefix bonus, "ns" is short), so the dictionaries alone
+        // decide. A real short word stays, an impossible one becomes the
+        // other layout's word ("f ns" -> "а ты").
+        if is_final && typed_len <= 2 {
+            let original_known = self.models[active].has_core_word(typed);
+            let candidate_known = self.models[target].has_core_word(converted);
+            if !original_known && candidate_known {
+                return Decision::Switch { target };
+            }
+            return Decision::None;
+        }
+        if typed_len < self.config.min_token_len {
             return Decision::None;
         }
 
@@ -241,6 +253,22 @@ mod tests {
         Decision::Switch {
             target: detector.lang_index(target).unwrap(),
         }
+    }
+
+    #[test]
+    fn short_words_switch_by_word_knowledge() {
+        // "f ns" is meant to be "а ты": scores are too coarse for one or
+        // two letters, so only the dictionaries decide.
+        assert_eq!(decide("f", "en", "ru", true), switch("ru"));
+        assert_eq!(decide("ns", "en", "ru", true), switch("ru"));
+        assert_eq!(decide("yt", "en", "ru", true), switch("ru"));
+        // Real one- and two-letter English words stay.
+        assert_eq!(decide("a", "en", "ru", true), Decision::None);
+        assert_eq!(decide("i", "en", "ru", true), Decision::None);
+        assert_eq!(decide("to", "en", "ru", true), Decision::None);
+        assert_eq!(decide("is", "en", "ru", true), Decision::None);
+        // Before the word ends the normal gates still apply.
+        assert_eq!(decide("f", "en", "ru", false), Decision::None);
     }
 
     #[test]

@@ -24,6 +24,7 @@ pub enum Msg {
     CheckUpdates,
     ConfigPath,
     DataPath,
+    Search,
 }
 
 pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
@@ -67,6 +68,8 @@ pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
         (Ru, Msg::ConfigPath) => "Настройки",
         (En, Msg::DataPath) => "Data",
         (Ru, Msg::DataPath) => "Данные",
+        (En, Msg::Search) => "Search...",
+        (Ru, Msg::Search) => "Поиск...",
     }
 }
 
@@ -104,7 +107,7 @@ pub fn auto_switch_state(language: UiLanguage, active: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    const ALL: [Msg; 19] = [
+    const ALL: [Msg; 20] = [
         Msg::Layout,
         Msg::AutoSwitch,
         Msg::AutoSwitchOn,
@@ -124,6 +127,7 @@ mod tests {
         Msg::CheckUpdates,
         Msg::ConfigPath,
         Msg::DataPath,
+        Msg::Search,
     ];
 
     #[test]

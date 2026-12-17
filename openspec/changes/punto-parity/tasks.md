@@ -5,8 +5,10 @@ N/A not applicable on Linux.
 
 ## Auto-switch
 
-- 🟡 Switch on impossible combinations: the detector is score/margin based;
-  a plausible abbreviation (`Intl`) can still switch (reported live).
+- ✅ Switch on impossible combinations: the detector is score/margin based,
+  and short or mixed-case tokens are gated by conservative heuristics and
+  the curated dictionary (`Intl` stays, `f ns` switches, all-caps
+  abbreviations switch only when the target layout knows them).
 - ✅ Rules (exact/prefix/contains, case, priority, deny wins).
 - ✅ Rule exceptions (specificity precedence).
 - ✅ Learn from repeated undos (`learn-suggestions`, `learn-threshold`).

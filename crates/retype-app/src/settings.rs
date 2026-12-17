@@ -887,8 +887,27 @@ pub(crate) fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Confi
     ) else {
         return false;
     };
+    let previous = current.clone();
     match config.set(&format!("hotkey-{action}"), value.trim()) {
-        Ok(()) => true,
+        Ok(()) => {
+            // A chord shared with another action means one of them never
+            // fires, so keep the old one and say why.
+            let clash = config
+                .hotkey_collisions()
+                .into_iter()
+                .find(|(_, first, second)| first == &action || second == &action);
+            match clash {
+                Some((chord, first, second)) => {
+                    let _ = config.set(&format!("hotkey-{action}"), &previous);
+                    dialogs.info(&format!(
+                        "{} `{chord}`: {first}, {second}",
+                        t(language, "Already used by", "Уже используется действиями")
+                    ));
+                    false
+                }
+                None => true,
+            }
+        }
         Err(error) => {
             dialogs.info(&format!(
                 "{}: {error}",

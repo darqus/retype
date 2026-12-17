@@ -175,6 +175,11 @@ impl LanguageModel {
             .is_ok()
     }
 
+    /// The curated words from the model file, without user dictionaries.
+    pub fn core_words(&self) -> &[String] {
+        &self.core_words
+    }
+
     pub fn extend_words(&mut self, words: impl IntoIterator<Item = String>) {
         self.words.extend(words);
         self.words.sort_unstable();

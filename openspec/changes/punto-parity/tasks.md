@@ -101,9 +101,10 @@ snippet is gone or input access is missing.
 
 ## Troubleshooting options
 
-- 🟡 After arrows the buffer resets, so no new switch follows; reverting the
-  switch (as the original does) is not attempted because the caret has
-  already moved. The undo key is the supported recovery.
+- ✅ After arrows the buffer resets, so no new switch follows. If
+  `arrow-undo` is enabled, the arrow also reverts the last switch; on X11
+  this is opt-in because the arrow event cannot be suppressed and may race
+  the replacement injection.
 - ✅ No replacement on Tab/Enter terminators.
 - ✅ Separate "only ru/en" and "don't interact with exclusions" options exist
   as different settings (`layout-a`/`layout-b` vs `hard-exclusions`).

@@ -56,6 +56,7 @@ enum Command {
     Data,
     Sound,
     Search,
+    Verify,
     Settings,
     AutostartEnable,
     AutostartDisable,
@@ -177,6 +178,7 @@ fn main() -> ExitCode {
         Command::Data => run_data_command(&cli.positionals),
         Command::Sound => run_sound_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Search => run_search_command(&cli.positionals, cli.config_path.as_deref()),
+        Command::Verify => run_verify_command(cli.config_path.as_deref()),
         Command::Settings => run_settings(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
@@ -259,6 +261,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "data" => cli.command = Command::Data,
             "sound" => cli.command = Command::Sound,
             "search" => cli.command = Command::Search,
+            "verify" => cli.command = Command::Verify,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
@@ -370,6 +373,7 @@ USAGE:
     retype sound list|preview <value>|set <event> <value>|import <event> <file>|reset
                                   choose, preview, or install feedback sounds
     retype search [text]          search text (or a typed query) in search-url
+    retype verify                 check the detector against bundled/system dictionaries
     retype suggestions dismiss <word>
                                   keep or drop a suggestion
     retype input-access status

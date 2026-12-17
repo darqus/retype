@@ -329,7 +329,8 @@ mod tests {
 
         let mut misses = Vec::new();
         for word in bundled_words('r') {
-            if word.chars().count() < 3 || !word.chars().all(char::is_alphabetic) {
+            // Every length: the one- and two-letter words are the riskiest.
+            if word.is_empty() || !word.chars().all(char::is_alphabetic) {
                 continue;
             }
             // Strict: the physical key, punctuation included, as typed.

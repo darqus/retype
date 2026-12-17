@@ -32,6 +32,8 @@ Current in-development version: 0.1.0.
   built-in mapping, in a documented line-based format.
 - `retype search [text]` and an `open-search` hotkey for searching typed or
   selected text; dialogs exit cleanly when no display is available.
+- Double-click search on X11: the word selected by the double click is
+  searched in `search-url`.
 - The layout follows the converted selection's language
   (`selection-layout`) on Linux.
 - Optional result window after converting the clipboard from a hotkey

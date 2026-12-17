@@ -17,6 +17,52 @@ pub struct Snippet {
     pub enabled: bool,
 }
 
+/// Key that expands a snippet at a word boundary.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SnippetTrigger {
+    /// The Space bar (default).
+    #[default]
+    Space,
+    /// The Enter/Return key.
+    Enter,
+    /// The Tab key.
+    Tab,
+    /// Only the configured `expand-snippet` hotkey.
+    Hotkey,
+}
+
+impl SnippetTrigger {
+    /// Canonical text used in the configuration file.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Space => "space",
+            Self::Enter => "enter",
+            Self::Tab => "tab",
+            Self::Hotkey => "hotkey",
+        }
+    }
+}
+
+impl std::fmt::Display for SnippetTrigger {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for SnippetTrigger {
+    type Err = String;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s.trim().to_lowercase().as_str() {
+            "space" => Ok(Self::Space),
+            "enter" | "return" => Ok(Self::Enter),
+            "tab" => Ok(Self::Tab),
+            "hotkey" => Ok(Self::Hotkey),
+            other => Err(format!("unknown snippet trigger `{other}`")),
+        }
+    }
+}
+
 impl Snippet {
     /// Enabled, case-insensitive snippet.
     pub fn new(trigger: impl Into<String>, replacement: impl Into<String>) -> Self {

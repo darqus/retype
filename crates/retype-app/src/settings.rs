@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use retype_agent::ExclusionKind;
 use retype_config::suggestions::Suggestions;
-use retype_config::{Config, SnippetEntry, UiLanguage};
+use retype_config::{Config, SnippetEntry, SnippetTrigger, UiLanguage};
 use retype_core::prelude::{MatchMode, RuleAction};
 use retype_platform::{InjectionMode, LayoutSwitchShortcut, PasteShortcut};
 
@@ -925,6 +925,34 @@ pub(crate) fn snippet_line(snippet: &SnippetEntry) -> String {
 pub(crate) fn edit_snippets(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
     let mut changed = false;
     let language = config.ui_language;
+    let trigger_items = [
+        (
+            SnippetTrigger::Space.as_str().to_string(),
+            config.snippet_trigger == SnippetTrigger::Space,
+        ),
+        (
+            SnippetTrigger::Enter.as_str().to_string(),
+            config.snippet_trigger == SnippetTrigger::Enter,
+        ),
+        (
+            SnippetTrigger::Tab.as_str().to_string(),
+            config.snippet_trigger == SnippetTrigger::Tab,
+        ),
+        (
+            SnippetTrigger::Hotkey.as_str().to_string(),
+            config.snippet_trigger == SnippetTrigger::Hotkey,
+        ),
+    ];
+    if let Some(chosen) = dialogs.radio(
+        t(language, "Expand snippets with", "Расширять сниппеты по"),
+        &trigger_items,
+    ) {
+        if let Ok(trigger) = chosen.parse::<SnippetTrigger>() {
+            config.snippet_trigger = trigger;
+            changed = true;
+        }
+    }
+
     if !config.snippets.is_empty() {
         let items: Vec<(String, bool)> = config
             .snippets

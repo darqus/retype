@@ -47,11 +47,13 @@ language (`selection-layout`, on by default), as the macOS settings offer.
 ## Autocorrect
 
 - ✅ Snippets (case preservation, cursor marker, cross-layout trigger).
-- 🟠 Configurable expansion key (Space/Enter/Tab/hotkey): only Space (and the
-  expansion hotkey) can expand safely. After Enter or Tab the caret is past
-  the terminator, so the replacement would delete it and merge lines; the
-  original avoids this by owning the input pipeline, which Retype does not
-  do on X11.
+- 🟠 Configurable expansion key (Space/Enter/Tab/hotkey): `snippet-trigger`
+  accepts all four values and the settings window exposes them. Space and
+  the `expand-snippet` hotkey work on every backend. Enter/Tab expansion is
+  implemented in the engine but is only safe when the backend owns the input
+  pipeline and can suppress the original event; that is not enabled on
+  X11/Wayland yet, so those values currently fall back to no automatic
+  expansion.
 - ✅ Typo repair (doubled capital, Caps Lock, abbreviations), each part
   switchable (`autocorrect-caps`, `autocorrect-abbreviations`).
 - ✅ Edit-distance correction is opt-in (`autocorrect-nearest`, default off):

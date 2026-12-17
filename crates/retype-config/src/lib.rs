@@ -13,6 +13,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use retype_agent::{ExclusionEntry, ExclusionKind};
 use retype_core::{MatchMode, RuleAction};
 
+pub use retype_core::snippets::SnippetTrigger;
+
 pub mod layouts;
 pub mod suggestions;
 use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier, PasteShortcut};
@@ -220,6 +222,8 @@ pub struct Config {
     pub per_app_layout: bool,
     /// Configured text expansions.
     pub snippets: Vec<SnippetEntry>,
+    /// Key that expands a snippet at a word boundary.
+    pub snippet_trigger: SnippetTrigger,
     /// Applications that are left alone.
     pub exclusions: Vec<ExclusionEntry>,
     /// Opt-in clipboard history.
@@ -304,6 +308,7 @@ impl Default for Config {
             layout_b: "ru".to_string(),
             per_app_layout: false,
             snippets: Vec::new(),
+            snippet_trigger: SnippetTrigger::Space,
             exclusions: Vec::new(),
             clipboard_history: false,
             clipboard_capacity: 30,
@@ -572,6 +577,11 @@ impl Config {
                     .parse()
                     .map_err(|error| ConfigError::at(line, error))?;
             }
+            "snippet-trigger" => {
+                self.snippet_trigger = value
+                    .parse()
+                    .map_err(|error| ConfigError::at(line, error))?;
+            }
             "snippet" | "snippet-off" => {
                 let (trigger, replacement) = value
                     .split_once("=>")
@@ -641,6 +651,7 @@ impl Config {
             "layout-a" => Some(self.layout_a.clone()),
             "layout-b" => Some(self.layout_b.clone()),
             "per-app-layout" => Some(self.per_app_layout.to_string()),
+            "snippet-trigger" => Some(self.snippet_trigger.to_string()),
             "clipboard-history" => Some(self.clipboard_history.to_string()),
             "clipboard-capacity" => Some(self.clipboard_capacity.to_string()),
             "clipboard-max-entry" => Some(self.clipboard_max_entry.to_string()),
@@ -801,6 +812,10 @@ impl Config {
         out.push_str(&format!(
             "layout-switch = {}\n",
             self.layout_switch.as_str()
+        ));
+        out.push_str(&format!(
+            "snippet-trigger = {}\n",
+            self.snippet_trigger.as_str()
         ));
         for snippet in &self.snippets {
             let key = if snippet.enabled {
@@ -1578,6 +1593,28 @@ exclude-folder = /opt/games
         assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
         assert!(Config::parse("snippet = broken\n").is_err());
         assert!(Config::parse("snippet = a => \n").is_err());
+    }
+
+    #[test]
+    fn snippet_trigger_defaults_to_space_and_round_trips() {
+        let config = Config::default();
+        assert_eq!(config.snippet_trigger, SnippetTrigger::Space);
+        let parsed = Config::parse(&config.to_text()).unwrap();
+        assert_eq!(parsed.snippet_trigger, SnippetTrigger::Space);
+    }
+
+    #[test]
+    fn parses_snippet_trigger() {
+        for (text, expected) in [
+            ("snippet-trigger = enter\n", SnippetTrigger::Enter),
+            ("snippet-trigger = tab\n", SnippetTrigger::Tab),
+            ("snippet-trigger = hotkey\n", SnippetTrigger::Hotkey),
+            ("snippet-trigger = return\n", SnippetTrigger::Enter),
+        ] {
+            let config = Config::parse(text).unwrap();
+            assert_eq!(config.snippet_trigger, expected);
+        }
+        assert!(Config::parse("snippet-trigger = unknown\n").is_err());
     }
 
     #[test]

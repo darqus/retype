@@ -18,6 +18,7 @@ use retype_config::Config;
 use retype_core::layout::{Layout, LayoutPair};
 use retype_core::learning::Suggestion;
 use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
+use retype_core::snippets::SnippetTrigger;
 use retype_linux::session::SessionInfo;
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
@@ -25,7 +26,7 @@ use retype_platform::{
     PasteShortcut, Result as PlatformResult, SecureInputProvider, TextInjector,
 };
 use retype_wayland::WaylandInput;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::error::Error;
 use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
@@ -1024,6 +1025,18 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             })
             .collect(),
     ));
+    agent.set_snippet_trigger(config.snippet_trigger);
+    agent.set_snippet_terminators(HashSet::from([' ']));
+    if matches!(
+        config.snippet_trigger,
+        SnippetTrigger::Enter | SnippetTrigger::Tab
+    ) {
+        eprintln!(
+            "retype: snippet-trigger={} needs input ownership; \
+             space and the expand-snippet hotkey work on this backend",
+            config.snippet_trigger
+        );
+    }
     configure_agent(&mut agent, &config);
     apply_layout_pair(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
@@ -2153,6 +2166,18 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             })
             .collect(),
     ));
+    agent.set_snippet_trigger(config.snippet_trigger);
+    agent.set_snippet_terminators(HashSet::from([' ']));
+    if matches!(
+        config.snippet_trigger,
+        SnippetTrigger::Enter | SnippetTrigger::Tab
+    ) {
+        eprintln!(
+            "retype: snippet-trigger={} needs input ownership; \
+             space and the expand-snippet hotkey work on this backend",
+            config.snippet_trigger
+        );
+    }
     configure_agent(&mut agent, &config);
     apply_layout_pair(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();

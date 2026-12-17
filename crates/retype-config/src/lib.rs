@@ -347,6 +347,28 @@ pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
     .collect()
 }
 
+impl Config {
+    /// Hotkey chords used by more than one action, as `(chord, first, second)`.
+    ///
+    /// Both actions are grabbed, so only the first one ever fires.
+    pub fn hotkey_collisions(&self) -> Vec<(String, String, String)> {
+        let mut collisions = Vec::new();
+        let mut seen: Vec<(&retype_platform::HotkeyChord, &str)> = Vec::new();
+        for (id, chord) in &self.hotkeys {
+            let Some(chord) = chord else {
+                continue;
+            };
+            match seen.iter().find(|(known, _)| *known == chord) {
+                Some((_, first)) => {
+                    collisions.push((chord.to_string(), first.to_string(), id.clone()))
+                }
+                None => seen.push((chord, id)),
+            }
+        }
+        collisions
+    }
+}
+
 /// A configuration error. `line` is `None` for I/O errors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfigError {
@@ -1147,6 +1169,23 @@ fn windows_path(appdata: Option<&OsStr>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotkey_collisions_are_reported() {
+        let config = Config::parse(
+            "hotkey-undo-conversion = ctrl-alt-super-z\nhotkey-paste-plain = ctrl-alt-super-z\n",
+        )
+        .unwrap();
+        assert_eq!(
+            config.hotkey_collisions(),
+            [(
+                "ctrl-alt-super-z".to_string(),
+                "undo-conversion".to_string(),
+                "paste-plain".to_string()
+            )]
+        );
+        assert!(Config::default().hotkey_collisions().is_empty());
+    }
 
     #[test]
     fn default_hotkeys_do_not_collide() {

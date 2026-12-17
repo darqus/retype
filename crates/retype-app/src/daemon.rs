@@ -776,6 +776,12 @@ pub(crate) fn grab_hotkeys(platform: &mut retype_linux::X11Platform, config: &Co
     if let Err(error) = platform.unregister_all_hotkeys() {
         eprintln!("retype: cannot release the old hotkeys: {error}");
     }
+    // Both actions would be grabbed but only one can fire.
+    for (chord, first, second) in config.hotkey_collisions() {
+        eprintln!(
+            "retype: hotkeys `{first}` and `{second}` share `{chord}`; only the first will fire"
+        );
+    }
     for (id, chord) in &config.hotkeys {
         let Some(chord) = chord else {
             continue;

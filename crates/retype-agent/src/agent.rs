@@ -1374,6 +1374,7 @@ mod tests {
     #[test]
     fn arrow_right_after_switch_undoes_it() {
         let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_arrow_undo(true);
         let switch = typed(&mut agent, "ghbdtn ");
         assert!(matches!(switch, AgentAction::Switch { .. }));
         let undo = agent.on_key(press(Key::ArrowRight));

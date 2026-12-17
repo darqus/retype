@@ -278,7 +278,10 @@ impl Default for Config {
             unreachable_paste: false,
             shift_switch: true,
             alt_tap_undo: true,
-            arrow_undo: true,
+            // On X11 the arrow key races with the replacement injection, so the
+            // feature is opt-in until the platform can suppress or serialize
+            // the original arrow event. It is safe on Wayland/evdev backends.
+            arrow_undo: false,
             selection_layout: true,
             ignore_hotkeys_paused: false,
             update_check: false,

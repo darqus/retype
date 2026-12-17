@@ -15,10 +15,11 @@ N/A not applicable on Linux.
 - 🟡 Password fields: AT-SPI + logind lock on Linux, UI Automation and
   `ES_PASSWORD` on Windows, secure input on macOS; a password-shaped heuristic
   filters the diary. Non-standard fields can still switch.
-- ✅ Arrow cancels the switch: pressing an arrow right after an automatic
-  switch reverts the conversion (`arrow-undo`, on by default). The caret
-  still moves because the arrow key is delivered to the application, which
-  matches the original's behavior.
+- 🟡 Arrow cancels the switch: pressing an arrow right after an automatic
+  switch reverts the conversion (`arrow-undo`). The caret still moves because
+  the arrow key is delivered to the application. Default is off on X11
+  because the arrow event can race with the replacement injection; it is safe
+  on Wayland/evdev backends where Retype owns the input pipeline.
 
 ## Switching keys
 

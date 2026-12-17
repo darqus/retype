@@ -40,7 +40,7 @@ Total: 120 requirements — ✅ 101 · 🟡 14 · 🟠 6 · ❌ 0.
 | Case and surrounding text preservation | ✅ |  |
 | Switch execution order | ✅ |  |
 | No repeated switching of the same token | ✅ |  |
-| Cancel and undo | ✅ | Undo hotkey, Escape cancels the last switch until more text arrives, arrow keys reset the token and revert the switch when `arrow-undo` is enabled |
+| Cancel and undo | ✅ | Undo hotkey, Escape cancels the last switch until more text arrives, arrow keys reset the token and can revert the switch when `arrow-undo` is enabled (opt-in on X11 because the arrow event races the replacement; safe on Wayland/evdev) |
 | Rules and exceptions | ✅ |  |
 | Learning suggestions | ✅ | Counts repeated undos; accept or dismiss with `retype suggestions` or in the settings window |
 | Global enable and disable | ✅ |  |

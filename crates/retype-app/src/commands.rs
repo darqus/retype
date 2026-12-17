@@ -901,6 +901,10 @@ pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
 
     let mut failures = 0usize;
     let mut checked = 0usize;
+    println!(
+        "pair: {} ({}) <-> {} ({})",
+        a.name, a.language, b.name, b.language
+    );
 
     // For each language, words typed on the other layout must switch to this
     // language, and words typed correctly must not switch away.

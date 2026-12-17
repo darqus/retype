@@ -170,19 +170,29 @@ is wanted.
 
 ## Dictionaries and typo correction
 
-The detector and typo corrector use the bundled RU/EN models plus the first
+The detector and typo corrector use bundled language models plus the first
 available system Hunspell/plain dictionary. A user-defined file can override
-the system fallback for each language:
+the system fallback for a language (legacy `dictionary-en/ru` and generic
+`dictionary-<lang>` keys are both supported):
 
 ```ini
 dictionary-en = /path/to/en_US.dic
 dictionary-ru = /path/to/ru_RU.dic
+# dictionary-uk = /path/to/uk_UA.dic
 autocorrect = true
 ```
 
 Dictionary files may use Hunspell `.dic` format or plain text with one word per
 line. An unreadable custom file leaves the built-in models active. No
 dictionary is downloaded by the application.
+
+Bundled models currently ship for `en`, `ru`, and `uk`. For other languages,
+place a model at `~/.config/retype/models/<lang>.txt` and a layout in
+`~/.config/retype/layouts/<id>.conf`, then configure the pair and verify:
+
+```sh
+target/debug/retype verify --config /path/to/config.conf
+```
 
 ## Wrong-layout phrase
 

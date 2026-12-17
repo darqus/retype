@@ -543,20 +543,25 @@ impl Agent {
     /// Prefer the script that was actually typed over a possibly stale OS
     /// layout.
     fn apply_script_layout(&mut self) {
-        let language = match self.script {
-            Script::Latin => "en",
-            Script::Cyrillic => "ru",
-            Script::Unknown | Script::Other => return,
-        };
-        // Match the language, not the id: layouts may have custom ids.
-        let pair = self.engine.pair();
-        let id = [&pair.a, &pair.b]
-            .into_iter()
-            .find(|layout| layout.language == language)
-            .map(|layout| layout.id.clone());
-        if let Some(id) = id {
-            self.engine.update_active_layout(id);
+        let script = self.script;
+        if matches!(script, Script::Unknown | Script::Other) {
+            return;
         }
+        let id = {
+            let pair = self.engine.pair();
+            let mut matches = [&pair.a, &pair.b]
+                .into_iter()
+                .filter(|layout| layout_script(layout) == script);
+            let Some(first) = matches.next() else {
+                return;
+            };
+            // Only apply when the script uniquely identifies one layout in the pair.
+            if matches.next().is_some() {
+                return;
+            }
+            first.id.clone()
+        };
+        self.engine.update_active_layout(id);
     }
 
     /// Roll back the last engine action without executing it.
@@ -598,6 +603,35 @@ impl Agent {
 }
 
 /// Map an engine action onto the agent surface.
+fn layout_script(layout: &retype_core::layout::Layout) -> Script {
+    // Prefer the declared language tag when it is known.
+    match layout.language.as_str() {
+        "en" | "de" | "fr" | "es" | "it" | "pt" | "pl" | "nl" | "tr" | "sv" | "cs" | "ro"
+        | "hu" | "fi" | "da" => return Script::Latin,
+        "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "mn" => return Script::Cyrillic,
+        _ => {}
+    }
+    // Fall back to the layout's letters.
+    let mut latin = 0usize;
+    let mut cyrillic = 0usize;
+    for slot in &layout.keys {
+        for c in [slot.unshifted, slot.shifted] {
+            if c.is_ascii_alphabetic() {
+                latin += 1;
+            } else if ('\u{0400}'..='\u{04ff}').contains(&c) {
+                cyrillic += 1;
+            }
+        }
+    }
+    if cyrillic > latin {
+        Script::Cyrillic
+    } else if latin > 0 {
+        Script::Latin
+    } else {
+        Script::Other
+    }
+}
+
 fn agent_action(action: EngineAction) -> AgentAction {
     match action {
         EngineAction::None => AgentAction::None,

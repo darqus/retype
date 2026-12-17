@@ -70,11 +70,18 @@ pub fn detector_for_languages(languages: &[&str], paths: &HashMap<String, String
 }
 
 fn model_for_language(language: &str, custom_path: Option<&str>) -> Option<LanguageModel> {
-    let mut model = load_model(language)?;
+    let Some(mut model) = load_model(language) else {
+        eprintln!(
+            "retype: no language model for `{language}`; \
+             add ~/.config/retype/models/{language}.txt or use a bundled language"
+        );
+        return None;
+    };
     let mut words = Vec::new();
     if let Some(path) = custom_path {
-        if let Ok(loaded) = load_words(Path::new(path)) {
-            words.extend(loaded);
+        match load_words(Path::new(path)) {
+            Ok(loaded) => words.extend(loaded),
+            Err(error) => eprintln!("retype: cannot load dictionary `{path}`: {error}"),
         }
     }
     if words.is_empty() {

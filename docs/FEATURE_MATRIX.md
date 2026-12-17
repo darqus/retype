@@ -95,8 +95,9 @@ Legend:
 3. Multi-language detection beyond the RU/EN pair. Groundwork is in place
    (detector/verify resolve the configured pair, generic `dictionary-<lang>`
    config, user models in `~/.config/retype/models/<lang>.txt`, system
-   Hunspell auto-discovery), but only the en/ru models are bundled and the
-   script-layout heuristic is neutral for same-script pairs.
+   Hunspell auto-discovery). Ukrainian (`uk`) is bundled as a proof-of-concept
+   third language; other languages still need a layout/model (user-supplied or
+   bundled). The script-layout heuristic is neutral for same-script pairs.
 4. Signed packages and installers (the update public key is already embedded).
 5. The automatic search bar is out of scope: the spec marks it optional, the
    project has no UI toolkit, and the core search features already cover the

@@ -22,7 +22,8 @@ pub use buffer::{Token, TokenBuffer};
 pub use detect::{Decision, Detector, DetectorConfig};
 pub use engine::{Engine, EngineAction};
 pub use layout::{
-    default_pair, english_layout, russian_layout, ConversionMode, KeySlot, Layout, LayoutPair,
+    default_pair, english_layout, russian_layout, ukrainian_layout, ConversionMode, KeySlot,
+    Layout, LayoutPair,
 };
 pub use model::{english_model, russian_model, LanguageModel, ModelError};
 pub use rules::{MatchMode, Rule, RuleAction, RuleSet};
@@ -33,7 +34,8 @@ pub mod prelude {
     pub use crate::detect::{Decision, Detector, DetectorConfig};
     pub use crate::engine::{Engine, EngineAction};
     pub use crate::layout::{
-        default_pair, english_layout, russian_layout, ConversionMode, KeySlot, Layout, LayoutPair,
+        default_pair, english_layout, russian_layout, ukrainian_layout, ConversionMode, KeySlot,
+        Layout, LayoutPair,
     };
     pub use crate::learning::{Learning, Suggestion};
     pub use crate::model::{english_model, russian_model, LanguageModel};

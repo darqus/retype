@@ -6,7 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use retype_core::layout::{english_layout, russian_layout, Layout};
+use retype_core::layout::{english_layout, russian_layout, ukrainian_layout, Layout};
 
 /// Directory with user layout definitions: `<config dir>/layouts`.
 pub fn layouts_dir() -> Option<PathBuf> {
@@ -23,9 +23,9 @@ pub fn load_layouts() -> (Vec<Layout>, Vec<String>) {
     }
 }
 
-/// The shipped English and Russian layouts.
+/// The shipped layouts.
 pub fn builtin_layouts() -> Vec<Layout> {
-    vec![english_layout(), russian_layout()]
+    vec![english_layout(), russian_layout(), ukrainian_layout()]
 }
 
 /// Built-in layouts plus every valid file in `dir`, sorted by file name.

@@ -13,30 +13,20 @@ use retype_platform::{Clipboard as _, LayoutController};
 
 use super::{dictionaries, input_access, sound, BUILD, VERSION};
 
-fn configured_pair_and_detector(
-    path: Option<&std::path::Path>,
-) -> Result<
-    (
-        retype_core::layout::LayoutPair,
-        retype_core::detect::Detector,
-    ),
-    String,
-> {
-    let config = Config::load(path).unwrap_or_default();
+/// Layout pair configured in `config`.
+fn configured_pair(config: &Config) -> Result<retype_core::layout::LayoutPair, String> {
     let (layouts, _) = retype_config::layouts::load_layouts();
     let find = |id: &str| layouts.iter().find(|layout| layout.id == id).cloned();
     let a =
         find(&config.layout_a).ok_or_else(|| format!("layout `{}` not found", config.layout_a))?;
     let b =
         find(&config.layout_b).ok_or_else(|| format!("layout `{}` not found", config.layout_b))?;
-    let pair = crate::daemon::pair_layouts(a, b).ok_or_else(|| {
+    crate::daemon::pair_layouts(a, b).ok_or_else(|| {
         format!(
             "layouts `{}` and `{}` cannot be paired",
             config.layout_a, config.layout_b
         )
-    })?;
-    let detector = dictionaries::detector_for_config(&config);
-    Ok((pair, detector))
+    })
 }
 
 pub(crate) fn run_text_command(
@@ -55,8 +45,8 @@ pub(crate) fn run_text_command(
         eprintln!("retype: expected text");
         return ExitCode::FAILURE;
     }
-    let (pair, detector) = match configured_pair_and_detector(path) {
-        Ok(v) => v,
+    let pair = match configured_pair(&config) {
+        Ok(pair) => pair,
         Err(error) => {
             eprintln!("retype: {error}");
             return ExitCode::FAILURE;
@@ -65,6 +55,8 @@ pub(crate) fn run_text_command(
     let result = if convert {
         retype_agent::text::convert_with_pair(&pair, from, &text)
     } else {
+        // Only `detect` needs the language models.
+        let detector = dictionaries::detector_for_config(&config);
         retype_agent::text::detect_with(&pair, &detector, from, &text)
     };
     match result {
@@ -114,7 +106,8 @@ pub(crate) fn run_clipboard_command(args: &[String], path: Option<&std::path::Pa
             return ExitCode::FAILURE;
         }
     };
-    match convert_clipboard(tool, path) {
+    let config = Config::load(path).unwrap_or_default();
+    match convert_clipboard(tool, &config) {
         Ok(converted) => {
             println!("{converted}");
             ExitCode::SUCCESS
@@ -129,7 +122,7 @@ pub(crate) fn run_clipboard_command(args: &[String], path: Option<&std::path::Pa
 /// Convert the clipboard text in place with one tool and return the result.
 pub(crate) fn convert_clipboard(
     tool: retype_agent::clipboard::ClipboardTool,
-    path: Option<&std::path::Path>,
+    config: &Config,
 ) -> Result<String, String> {
     use retype_agent::clipboard::transform_with_pair;
 
@@ -143,7 +136,7 @@ pub(crate) fn convert_clipboard(
         .active_layout()
         .ok()
         .and_then(|layout| layout.language);
-    let (pair, _detector) = configured_pair_and_detector(path).map_err(|e| e.to_string())?;
+    let pair = configured_pair(config)?;
     let converted = transform_with_pair(tool, &text, from.as_deref(), &pair)?;
     platform
         .set_text(&converted)

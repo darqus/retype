@@ -562,7 +562,7 @@ pub(crate) fn handle_app_hotkey(id: &str, config: &Config) -> bool {
     match id {
         "open-settings" => open_settings_window(),
         "convert-clipboard" => {
-            match convert_clipboard(retype_agent::clipboard::ClipboardTool::Convert, None) {
+            match convert_clipboard(retype_agent::clipboard::ClipboardTool::Convert, config) {
                 Ok(result) => {
                     if config.clipboard_result {
                         show_result_window(&result);

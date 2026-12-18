@@ -55,6 +55,22 @@ mod tests {
     }
 
     #[test]
+    fn converts_with_configured_pair() {
+        let pair = retype_core::layout::LayoutPair::new(
+            retype_core::layout::english_layout(),
+            retype_core::layout::ukrainian_layout(),
+        );
+        assert_eq!(
+            transform_with_pair(ClipboardTool::Convert, "ghbdsn", Some("en"), &pair).unwrap(),
+            "привіт"
+        );
+        assert_eq!(
+            transform_with_pair(ClipboardTool::Convert, "привіт", Some("uk"), &pair).unwrap(),
+            "ghbdsn"
+        );
+    }
+
+    #[test]
     fn transliterates_by_script() {
         assert_eq!(
             transform(ClipboardTool::Transliterate, "Привет", None).unwrap(),

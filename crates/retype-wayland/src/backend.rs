@@ -266,12 +266,12 @@ impl WaylandInput {
             self.refresh_group();
 
             let pressed = raw.value == 1;
-            if let Some(tracked) = ModifierState::tracked(raw.keycode) {
+            if let Some(tracked) = self.tracked_key(raw.keycode) {
                 // Autorepeat (value 2) keeps the state; only 1 and 0 change it.
                 if let Some(down) = modifier_change(raw.value) {
-                    self.modifiers.update(raw.keycode, down);
+                    self.update_modifiers(raw.keycode, tracked, down);
                 }
-                if tracked == TrackedKey::CapsLock {
+                if matches!(tracked, TrackedKey::CapsLock | TrackedKey::AltGr) {
                     continue;
                 }
                 let key = match tracked {
@@ -281,6 +281,7 @@ impl WaylandInput {
                     TrackedKey::Ctrl => Key::Modifier(Modifier::Ctrl),
                     TrackedKey::Alt => Key::Modifier(Modifier::Alt),
                     TrackedKey::Meta => Key::Modifier(Modifier::Meta),
+                    TrackedKey::AltGr => Key::Other,
                     TrackedKey::CapsLock => Key::Modifier(Modifier::CapsLock),
                 };
                 if !pressed && matches!(key, Key::Modifier(_)) {
@@ -289,8 +290,8 @@ impl WaylandInput {
                         TrackedKey::Ctrl => Modifier::Ctrl,
                         TrackedKey::Alt => Modifier::Alt,
                         TrackedKey::Meta => Modifier::Meta,
-                        // Caps Lock was handled above; keep the match total.
-                        TrackedKey::CapsLock => Modifier::CapsLock,
+                        // Handled above; keep the match total.
+                        TrackedKey::AltGr | TrackedKey::CapsLock => Modifier::CapsLock,
                     };
                     return Ok(self.event(Key::Modifier(modifier), false));
                 }
@@ -334,9 +335,12 @@ impl WaylandInput {
             self.track_held(&raw);
             self.forward(&raw)?;
             let pressed = raw.value == 1;
-            if let Some(tracked) = ModifierState::tracked(raw.keycode) {
+            if let Some(tracked) = self.tracked_key(raw.keycode) {
                 if let Some(down) = modifier_change(raw.value) {
-                    self.modifiers.update(raw.keycode, down);
+                    self.update_modifiers(raw.keycode, tracked, down);
+                }
+                if tracked == TrackedKey::AltGr {
+                    continue;
                 }
                 if tracked == TrackedKey::CapsLock {
                     if raw.value == 2 {
@@ -351,8 +355,8 @@ impl WaylandInput {
                     TrackedKey::Ctrl => Key::Modifier(Modifier::Ctrl),
                     TrackedKey::Alt => Key::Modifier(Modifier::Alt),
                     TrackedKey::Meta => Key::Modifier(Modifier::Meta),
-                    // Caps Lock returned above; keep the match total.
-                    TrackedKey::CapsLock => Key::Modifier(Modifier::CapsLock),
+                    // Handled above; keep the match total.
+                    TrackedKey::AltGr | TrackedKey::CapsLock => Key::Modifier(Modifier::CapsLock),
                 };
                 return Ok(Some(self.event(key, pressed)));
             }
@@ -365,6 +369,25 @@ impl WaylandInput {
 
             let key = self.translate_key(raw.keycode);
             return Ok(Some(self.event(key, true)));
+        }
+    }
+
+    /// Modifier a key code controls, treating the layout's AltGr key as
+    /// level 3 rather than Alt.
+    fn tracked_key(&self, keycode: u16) -> Option<TrackedKey> {
+        if self.keymap.is_altgr(keycode) {
+            Some(TrackedKey::AltGr)
+        } else {
+            ModifierState::tracked(keycode)
+        }
+    }
+
+    /// Update the modifier state for one key event.
+    fn update_modifiers(&mut self, keycode: u16, tracked: TrackedKey, pressed: bool) {
+        if tracked == TrackedKey::AltGr {
+            self.modifiers.altgr = pressed;
+        } else {
+            self.modifiers.update(keycode, pressed);
         }
     }
 
@@ -388,6 +411,7 @@ impl WaylandInput {
                 keycode,
                 self.modifiers.shift,
                 self.modifiers.caps_lock,
+                self.modifiers.altgr,
                 self.group,
             ) {
                 Some(c) => Key::Char(c),
@@ -728,9 +752,9 @@ impl WaylandInput {
         let queued: Vec<RawKey> = self.pending.drain(..).collect();
         for raw in queued {
             self.track_held(&raw);
-            if ModifierState::tracked(raw.keycode).is_some() {
+            if let Some(tracked) = self.tracked_key(raw.keycode) {
                 if let Some(down) = modifier_change(raw.value) {
-                    self.modifiers.update(raw.keycode, down);
+                    self.update_modifiers(raw.keycode, tracked, down);
                 }
             } else {
                 self.pending.push_back(raw);
@@ -754,9 +778,9 @@ impl WaylandInput {
                 }
             };
             self.track_held(&raw);
-            if ModifierState::tracked(raw.keycode).is_some() {
+            if let Some(tracked) = self.tracked_key(raw.keycode) {
                 if let Some(down) = modifier_change(raw.value) {
-                    self.modifiers.update(raw.keycode, down);
+                    self.update_modifiers(raw.keycode, tracked, down);
                 }
             } else {
                 self.pending.push_back(raw);

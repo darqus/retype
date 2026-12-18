@@ -11,6 +11,8 @@ pub enum TrackedKey {
     Alt,
     /// Super/Windows/Command.
     Meta,
+    /// AltGr (level 3), when the layout maps Right Alt to it.
+    AltGr,
     /// Caps Lock.
     CapsLock,
 }
@@ -24,6 +26,8 @@ pub struct ModifierState {
     pub ctrl: bool,
     /// Alt is held.
     pub alt: bool,
+    /// AltGr (level 3) is held.
+    pub altgr: bool,
     /// Super is held.
     pub meta: bool,
     /// Caps Lock is on.
@@ -87,7 +91,7 @@ impl ModifierState {
 
     /// True while any non-lock modifier is held.
     pub fn any(&self) -> bool {
-        self.shift || self.ctrl || self.alt || self.meta
+        self.shift || self.ctrl || self.alt || self.meta || self.altgr
     }
 
     /// Update state from a key event. Returns the tracked key, if any.
@@ -194,6 +198,14 @@ mod tests {
         assert!(!state.any());
         state.update(KEY_CAPSLOCK, true);
         assert!(!state.any());
+    }
+
+    #[test]
+    fn altgr_is_a_held_modifier_without_alt() {
+        let mut state = ModifierState::default();
+        state.altgr = true;
+        assert!(state.any());
+        assert!(!state.alt);
     }
 
     #[test]

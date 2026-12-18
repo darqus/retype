@@ -28,6 +28,8 @@ Current in-development version: 0.1.0.
   and system dictionaries are auto-discovered for arbitrary language tags.
 - Bundled Ukrainian (`uk`) layout and language model as a proof-of-concept
   third language; `retype verify` passes for an `en/uk` pair.
+- `convert`/`detect` CLI commands and selection/clipboard conversion use the
+  configured layout pair instead of a hardcoded en/ru default.
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

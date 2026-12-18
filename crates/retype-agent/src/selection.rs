@@ -4,6 +4,7 @@
 //! conversion itself is the same on every platform.
 
 use crate::text;
+use retype_core::layout::LayoutPair;
 
 /// Upper bound for manual selection conversion.
 pub const MAX_SELECTION_CHARS: usize = 4096;
@@ -42,6 +43,16 @@ impl SelectionTool {
         selection: &str,
         from_layout: Option<&str>,
     ) -> Result<Option<String>, String> {
+        self.apply_with_pair(selection, from_layout, &retype_core::layout::default_pair())
+    }
+
+    /// Like [`apply`], but with an explicit layout pair.
+    pub fn apply_with_pair(
+        self,
+        selection: &str,
+        from_layout: Option<&str>,
+        pair: &LayoutPair,
+    ) -> Result<Option<String>, String> {
         if selection.chars().count() > MAX_SELECTION_CHARS {
             return Err(format!(
                 "selection is too long (limit {MAX_SELECTION_CHARS} characters)"
@@ -49,7 +60,7 @@ impl SelectionTool {
         }
         let from = from_layout.unwrap_or_default();
         let converted = match self {
-            Self::Convert => text::force_convert(from, selection),
+            Self::Convert => text::force_convert_with_pair(pair, from, selection),
             Self::Transliterate => {
                 let direction = if selection
                     .chars()

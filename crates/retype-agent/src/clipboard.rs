@@ -1,6 +1,7 @@
 //! Clipboard transformations shared by every platform shell.
 
 use crate::text;
+use retype_core::layout::LayoutPair;
 
 /// Tool applied to clipboard text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,8 +16,20 @@ pub enum ClipboardTool {
 
 /// Transform clipboard text. `from` is the active layout, when known.
 pub fn transform(tool: ClipboardTool, text: &str, from: Option<&str>) -> Result<String, String> {
+    transform_with_pair(tool, text, from, &retype_core::layout::default_pair())
+}
+
+/// Like [`transform`], but with an explicit layout pair.
+pub fn transform_with_pair(
+    tool: ClipboardTool,
+    text: &str,
+    from: Option<&str>,
+    pair: &LayoutPair,
+) -> Result<String, String> {
     match tool {
-        ClipboardTool::Convert => text::force_convert(from.unwrap_or_default(), text),
+        ClipboardTool::Convert => {
+            text::force_convert_with_pair(pair, from.unwrap_or_default(), text)
+        }
         ClipboardTool::Transliterate => {
             let direction = if text.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c)) {
                 "ru"

@@ -318,6 +318,11 @@ impl Agent {
         self.engine.set_pair(pair);
     }
 
+    /// The configured conversion pair.
+    pub fn pair(&self) -> &LayoutPair {
+        self.engine.pair()
+    }
+
     /// Whether Escape would undo the last switch right now.
     pub fn can_undo(&self) -> bool {
         self.engine.can_undo()

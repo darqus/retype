@@ -51,11 +51,20 @@ impl WaylandKeymap {
         evdev_keycode: u16,
         shift: bool,
         caps_lock: bool,
+        altgr: bool,
         group: usize,
     ) -> Option<char> {
         let x11 = x11_keycode(evdev_keycode)?;
         self.x11
-            .character_for_keycode(x11, shift, caps_lock, false, group)
+            .character_for_keycode(x11, shift, caps_lock, altgr, group)
+    }
+
+    /// Whether an evdev key code is the layout's AltGr key.
+    pub fn is_altgr(&self, evdev_keycode: u16) -> bool {
+        self.x11
+            .altgr_keycode()
+            .and_then(|keycode| u16::from(keycode).checked_sub(X11_KEYCODE_OFFSET))
+            == Some(evdev_keycode)
     }
 
     /// Plan the evdev keys needed to type `text` in the active layout.

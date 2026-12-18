@@ -42,7 +42,7 @@ Current in-development version: 0.1.0.
   Greek, Latin-2/3/4, ...) are converted too, and the bundled Russian
   layout now matches the standard XKB one (`/` on Shift+backslash).
 - AltGr (level 3/4) characters such as `@` or `€` are captured and injected
-  on X11; the Wayland injector holds AltGr for planned keys that need it.
+  on X11, and tracked and injected by the Wayland evdev backend.
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

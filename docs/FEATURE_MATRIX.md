@@ -83,15 +83,16 @@ Legend:
 | Windows backend | 🟡 | Hook, layout, injection, tray, hotkeys, autostart, elevation check |
 | macOS backend | 🟡 | Event tap, TIS, CGEvent, AX, secure input, hotkeys, menu bar |
 | Runtime tests on Windows/macOS | ❌ | Needs real machines |
-| 24-hour soak test | 🟠 | The first 24 h run lost input (X11 injection waited for the server after every key); fixed by batching the burst. A full 24 h re-run is in progress |
+| 24-hour soak test | 🟠 | The first 24 h run lost input (X11 injection waited for the server after every key); fixed by batching the burst. The re-run lasted the full 24 h with stable RSS (9–22 MB, no growth) but still lost 6 of 334365 typed spaces, so rare input loss under continuous synthetic typing remains open |
 
 ## What is still required for a full Punto equivalent
 
 1. Runtime verification of the Wayland selection path and of the Windows and
    macOS shells (they are only type-checked here); the Windows/macOS shells
    also lack the selection tools.
-2. The 24-hour soak re-run (a first run found the injection interleaving bug,
-   now fixed; the burst-input stress runs already pass repeatedly).
+2. Rare input loss under continuous typing: the 24-hour soak re-run stayed
+   alive with stable memory but lost 6 of 334365 spaces, so the remaining
+   interleaving window is not fully closed.
 3. Multi-language detection beyond the RU/EN pair. Groundwork is in place
    (detector/verify resolve the configured pair, generic `dictionary-<lang>`
    config, user models in `~/.config/retype/models/<lang>.txt`, system

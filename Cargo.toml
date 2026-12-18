@@ -28,6 +28,19 @@ codegen-units = 1
 # Unwind (the default) so a panic in a worker thread does not kill the whole
 # agent and so the input backend's Drop still releases the grab and held keys.
 
+# Keep local build artifacts small: full debug info for every dependency is
+# what makes target/ grow into gigabytes. Line tables keep useful backtraces.
+[profile.dev]
+debug = "line-tables-only"
+# The incremental cache grows by hundreds of MB; full rebuilds are cheap here.
+incremental = false
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.build-override]
+debug = false
+
 [workspace.dependencies]
 arboard = { version = "3.7", default-features = false }
 evdev = "0.13"

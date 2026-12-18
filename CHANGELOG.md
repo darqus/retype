@@ -30,6 +30,9 @@ Current in-development version: 0.1.0.
   third language; `retype verify` passes for an `en/uk` pair.
 - `convert`/`detect` CLI commands and selection/clipboard conversion use the
   configured layout pair instead of a hardcoded en/ru default.
+- Capitalization repair matches the original: `СПб` and `МГц` are left alone,
+  and a doubled capital typed in the wrong layout switches the layout and
+  repairs the converted word (`GHbdtn` -> `Привет`).
 - X11 layout names are mapped to language tags for common languages
   (German, French, ...), and the indicator shows the language text when it
   has no flag for it.

@@ -1571,6 +1571,13 @@ impl LayoutController for X11Platform {
 }
 
 impl TextInjector for X11Platform {
+    fn prepare_text(&mut self, text: &str) -> Result<()> {
+        // Validate before the caller deletes anything: type_text would
+        // otherwise fail in the middle of a replacement.
+        let group = self.active_group()?;
+        self.plan_text_in(group, text).map(|_| ())
+    }
+
     fn type_text(&mut self, text: &str) -> Result<()> {
         let group = self.active_group()?;
         // Validate the whole string first so a failure happens before any

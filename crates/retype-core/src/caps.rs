@@ -25,8 +25,13 @@ pub fn fix_capitalization(word: &str) -> Option<String> {
         return Some(title_case(&chars));
     }
 
-    // Duplicated capital: `ПРивет`.
-    if chars[0].is_uppercase() && chars[1].is_uppercase() && chars[2].is_lowercase() {
+    // Duplicated capital: `ПРивет`. Three-letter words are left alone:
+    // `СПб` and `МГц` are abbreviations, not typing accidents.
+    if chars.len() >= 4
+        && chars[0].is_uppercase()
+        && chars[1].is_uppercase()
+        && chars[2].is_lowercase()
+    {
         let mut out = String::with_capacity(word.len());
         out.push(chars[0]);
         out.extend(chars[1].to_lowercase());
@@ -66,6 +71,8 @@ mod tests {
     fn leaves_ambiguous_words_alone() {
         assert_eq!(fix_capitalization("ПРИВЕТ"), None);
         assert_eq!(fix_capitalization("МГУ"), None);
+        assert_eq!(fix_capitalization("СПб"), None);
+        assert_eq!(fix_capitalization("МГц"), None);
         assert_eq!(fix_capitalization("iPhone"), None);
         assert_eq!(fix_capitalization("eBay"), None);
         assert_eq!(fix_capitalization("Привет"), None);

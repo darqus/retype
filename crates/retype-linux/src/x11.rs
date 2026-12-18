@@ -110,6 +110,20 @@ struct ModifierState {
     caps_lock: bool,
 }
 
+/// X11 keycodes of the physical keys in canonical slot order.
+///
+/// The built-in layouts list keys by physical position: `TLDE`, `AE01`-`AE12`,
+/// `AD01`-`AD12`, `BKSL`, `AC01`-`AC11`, `AB01`-`AB10`. X11 keycodes for PC
+/// keyboards are the evdev codes plus 8, which gives exactly this order.
+const SLOT_KEYCODES: &[Keycode] = &[
+    49, // TLDE
+    10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, // AE01-AE12
+    24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, // AD01-AD12
+    51, // BKSL
+    38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, // AC01-AC11
+    52, 53, 54, 55, 56, 57, 58, 59, 60, 61, // AB01-AB10
+];
+
 /// Maps the canonical core layout slots to X11 keycodes.
 #[derive(Clone, Debug)]
 struct X11Keymap {
@@ -155,12 +169,20 @@ impl X11Keymap {
         let mut slot_keycodes = vec![None; en.keys.len()];
         let mut keycode_to_slot = HashMap::new();
         for (slot, key) in en.keys.iter().enumerate() {
-            for keycode in min..=max {
-                if keysym_at(keycode, 0) == Some(key.unshifted as Keysym) {
-                    slot_keycodes[slot] = Some(keycode);
-                    keycode_to_slot.entry(keycode).or_insert(slot);
-                    break;
-                }
+            // Physical key positions are part of the X11 protocol, not of the
+            // active layout, so prefer the standard PC keycode for the slot.
+            // Fall back to the US keysym match for unusual servers.
+            let keycode = SLOT_KEYCODES
+                .get(slot)
+                .copied()
+                .filter(|keycode| (min..=max).contains(keycode))
+                .or_else(|| {
+                    (min..=max)
+                        .find(|keycode| keysym_at(*keycode, 0) == Some(key.unshifted as Keysym))
+                });
+            if let Some(keycode) = keycode {
+                slot_keycodes[slot] = Some(keycode);
+                keycode_to_slot.entry(keycode).or_insert(slot);
             }
         }
 
@@ -1896,6 +1918,24 @@ mod tests {
         assert_eq!(layout_for_name("us", 5).language, "en");
         assert_eq!(layout_for_name("ua", 6).language, "uk");
         assert_eq!(layout_for_name("Klingon", 7).language, "unknown");
+    }
+
+    #[test]
+    fn canonical_slots_have_standard_keycodes() {
+        let en = english_layout();
+        assert_eq!(SLOT_KEYCODES.len(), en.keys.len());
+        // Slot order is the physical order of the built-in layout strings.
+        assert_eq!(en.keys[0].unshifted, '`');
+        assert_eq!(SLOT_KEYCODES[0], 49);
+        assert_eq!(en.keys[1].unshifted, '1');
+        assert_eq!(SLOT_KEYCODES[1], 10);
+        let q = en.keys.iter().position(|k| k.unshifted == 'q').unwrap();
+        assert_eq!(SLOT_KEYCODES[q], 24);
+        let z = en.keys.iter().position(|k| k.unshifted == 'z').unwrap();
+        assert_eq!(SLOT_KEYCODES[z], 52);
+        // Every keycode is unique.
+        let unique: std::collections::HashSet<_> = SLOT_KEYCODES.iter().collect();
+        assert_eq!(unique.len(), SLOT_KEYCODES.len());
     }
 
     #[test]

@@ -202,8 +202,10 @@ mod tests {
 
     #[test]
     fn altgr_is_a_held_modifier_without_alt() {
-        let mut state = ModifierState::default();
-        state.altgr = true;
+        let state = ModifierState {
+            altgr: true,
+            ..ModifierState::default()
+        };
         assert!(state.any());
         assert!(!state.alt);
     }

@@ -6,6 +6,7 @@
 pub mod atspi_indicator;
 pub mod clipboard;
 pub mod clipboard_owner;
+mod keysyms;
 pub mod session;
 pub mod x11;
 

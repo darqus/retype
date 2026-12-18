@@ -37,9 +37,10 @@ Current in-development version: 0.1.0.
   no longer assume the first layout is US QWERTY (for example German, where
   `y` and `z` are swapped).
 - X11 layouts use the server's real XKB keymap per group, so capture and
-  injection follow the actual characters of Latin-script layouts instead of
-  guessing them from the layout name. Groups with legacy keysym ranges (for
-  example standard Cyrillic) keep the bundled layout.
+  injection follow the actual characters of the active layout instead of
+  guessing them from the layout name. Legacy keysym ranges (Cyrillic,
+  Greek, Latin-2/3/4, ...) are converted too, and the bundled Russian
+  layout now matches the standard XKB one (`/` on Shift+backslash).
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

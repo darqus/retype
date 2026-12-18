@@ -30,6 +30,9 @@ Current in-development version: 0.1.0.
   third language; `retype verify` passes for an `en/uk` pair.
 - `convert`/`detect` CLI commands and selection/clipboard conversion use the
   configured layout pair instead of a hardcoded en/ru default.
+- X11 layout names are mapped to language tags for common languages
+  (German, French, ...), and the indicator shows the language text when it
+  has no flag for it.
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

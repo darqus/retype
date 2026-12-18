@@ -97,7 +97,9 @@ Legend:
    config, user models in `~/.config/retype/models/<lang>.txt`, system
    Hunspell auto-discovery). Ukrainian (`uk`) is bundled as a proof-of-concept
    third language; other languages still need a layout/model (user-supplied or
-   bundled). The script-layout heuristic is neutral for same-script pairs.
+   bundled). The CLI text commands and selection/clipboard conversion follow
+   the configured pair, and X11 layout names are mapped for common languages.
+   The script-layout heuristic is neutral for same-script pairs.
 4. Signed packages and installers (the update public key is already embedded).
 5. The automatic search bar is out of scope: the spec marks it optional, the
    project has no UI toolkit, and the core search features already cover the

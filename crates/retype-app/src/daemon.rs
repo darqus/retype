@@ -1955,8 +1955,16 @@ fn switch_layout_for_text(platform: &mut impl LayoutController, text: &str) {
 pub(crate) fn text_language(text: &str) -> Option<&'static str> {
     let mut language = None;
     for c in text.chars() {
-        if ('\u{0400}'..='\u{04ff}').contains(&c) {
+        if matches!(c, 'і' | 'ї' | 'є' | 'ґ' | 'І' | 'Ї' | 'Є' | 'Ґ') {
+            language = Some("uk");
+        } else if matches!(c, 'ё' | 'ъ' | 'ы' | 'э' | 'Ё' | 'Ъ' | 'Ы' | 'Э') {
             language = Some("ru");
+        } else if ('\u{0400}'..='\u{04ff}').contains(&c) {
+            // Ambiguous Cyrillic (shared by ru/uk/bg/...): keep the previous
+            // Cyrillic decision, or default to Russian for backward compat.
+            if !matches!(language, Some("uk") | Some("ru")) {
+                language = Some("ru");
+            }
         } else if c.is_ascii_alphabetic() {
             language = Some("en");
         }
@@ -3264,6 +3272,10 @@ mod tests {
         assert_eq!(text_language("мир hello"), Some("en"));
         assert_eq!(text_language("123 !?"), None);
         assert_eq!(text_language(""), None);
+        assert_eq!(text_language("привіт"), Some("uk"));
+        // No Ukrainian-specific letters: ambiguous Cyrillic defaults to Russian.
+        assert_eq!(text_language("дякую"), Some("ru"));
+        assert_eq!(text_language("текст"), Some("ru"));
     }
 
     #[test]

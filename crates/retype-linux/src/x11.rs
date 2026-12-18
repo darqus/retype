@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use retype_core::layout::{english_layout, russian_layout, Layout};
+use retype_core::layout::{english_layout, russian_layout, ukrainian_layout, Layout};
 use retype_platform::{
     restore_clipboard, AppContext, AppContextProvider, Clipboard, HotkeyKey, InputEvent, Key,
     KeyCapture, KeyEvent, LayoutController, LayoutInfo, Modifier, PlatformError, Result,
@@ -920,12 +920,16 @@ impl X11Platform {
             .get(group)
             .and_then(|layout| layout.language.as_deref())
         {
-            Some("ru") => "RU",
-            Some("en") => "EN",
-            _ => "??",
+            Some("ru") => "RU".to_string(),
+            Some("en") => "EN".to_string(),
+            Some(lang) if lang.len() == 2 && lang.chars().all(|c| c.is_ascii_alphabetic()) => {
+                lang.to_uppercase()
+            }
+            Some(lang) => lang.chars().take(2).collect::<String>().to_uppercase(),
+            None => "??".to_string(),
         };
         if let Some(indicator) = &mut self.indicator {
-            indicator.text = text.to_string();
+            indicator.text = text;
             indicator.auto_switch = auto_switch;
         }
         self.draw_indicator()
@@ -1188,6 +1192,12 @@ impl X11Platform {
                 fill(0x00ff_ffff, 0, 0, width, band)?;
                 fill(0x0000_00ff, 0, band as i16, width, band)?;
                 fill(0x00ff_0000, 0, (band * 2) as i16, width, height - band * 2)?;
+            }
+            // Blue over yellow.
+            "UK" => {
+                let half = height / 2;
+                fill(0x0000_5bbb, 0, 0, width, half)?;
+                fill(0x00ff_d500, 0, half as i16, width, height - half)?;
             }
             // The flag of England: a red cross on white.
             _ => {
@@ -1701,6 +1711,12 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
 
 fn layout_for_name(name: &str, index: usize) -> Layout {
     let lower = name.to_lowercase();
+    let is_ukrainian = lower.contains("ukrain")
+        || lower.contains("укра")
+        || lower == "uk"
+        || lower.starts_with("uk ")
+        || lower == "ua"
+        || lower.starts_with("ua ");
     let is_russian = lower.contains("russ")
         || lower.contains("рус")
         || lower == "ru"
@@ -1709,7 +1725,9 @@ fn layout_for_name(name: &str, index: usize) -> Layout {
         || lower.contains("англ")
         || lower == "us"
         || lower.starts_with("us ");
-    if is_russian {
+    if is_ukrainian {
+        ukrainian_layout()
+    } else if is_russian {
         russian_layout()
     } else if is_english {
         english_layout()
@@ -1751,7 +1769,8 @@ mod tests {
         // Pure helper check; no X server needed.
         assert_eq!(layout_for_name("English (US)", 0).language, "en");
         assert_eq!(layout_for_name("Russian", 1).language, "ru");
-        assert_eq!(layout_for_name("German", 2).language, "unknown");
+        assert_eq!(layout_for_name("Ukrainian", 2).language, "uk");
+        assert_eq!(layout_for_name("German", 3).language, "unknown");
     }
 
     #[test]

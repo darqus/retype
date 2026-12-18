@@ -4,9 +4,9 @@
 
 - [ ] 1.1 Instrument replacements to record keys that arrive during a
       transaction (held key, queued event, or deferred push).
-- [ ] 1.2 Build a fast burst reproduction (short xdotool delay, repeated
+- [x] 1.2 Build a fast burst reproduction (short xdotool delay, repeated
       phrases) and confirm space loss or an equivalent mismatch.
-- [ ] 1.3 Identify the exact phase where a user key is deleted or overwritten
+- [x] 1.3 Identify the exact phase where a user key is deleted or overwritten
       (layout switch, backspaces, paste, caret move, restore).
 
 ## 2. Fix
@@ -19,13 +19,27 @@
 
 ## 3. Tests
 
-- [ ] 3.1 Unit tests for the fixed transaction state machine, including a key
+- [x] 3.1 Unit tests for the fixed transaction state machine, including a key
       arriving between backspaces and paste.
 - [ ] 3.2 Burst reproduction test that fails before the fix and passes after.
-- [ ] 3.3 Workspace tests plus strict Clippy stay green.
+- [x] 3.3 Workspace tests plus strict Clippy stay green.
 
 ## 4. Evidence
 
 - [ ] 4.1 Short soak (minutes) clean on the fixed build.
 - [ ] 4.2 24-hour soak clean: spaces typed = received, RSS bounded.
 - [ ] 4.3 Update `docs/FEATURE_MATRIX.md` and `docs/SPEC_STATUS.md`.
+
+## Notes
+
+- Burst reproduction: `scripts/soak.sh` with a 1 ms typing delay loses
+  hundreds of spaces per minute; the 50 ms run loses 20-30 per 5 minutes on
+  the current build.
+- Fixed so far: a deferred tail-clearing bug that produced mixed-script
+  replacements (TypeFailed after deletion, rollback impossible), a missing
+  X11 `prepare_text` reachability check, and a quiet window before the
+  boundary flush.
+- Remaining: a key can still reach the application between injected events.
+  X11 does not let Retype block input without breaking its own injection, so
+  full serialization needs input ownership (the Wayland backend) or a
+  different transaction design.

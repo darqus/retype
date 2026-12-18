@@ -6,9 +6,14 @@ use retype_core::prelude::*;
 
 /// Convert text from one layout of the default pair to the other.
 pub fn convert(from: &str, text: &str) -> Result<String, String> {
-    let pair = default_pair();
+    convert_with_pair(&default_pair(), from, text)
+}
+
+/// Convert text from one layout of `pair` to the other.
+pub fn convert_with_pair(pair: &LayoutPair, from: &str, text: &str) -> Result<String, String> {
     if pair.layout(from).is_none() {
-        return Err(format!("unknown layout `{from}`; expected en or ru"));
+        let (a, b) = (&pair.a.id, &pair.b.id);
+        return Err(format!("unknown layout `{from}`; expected {a} or {b}"));
     }
     pair.convert_from(text, from, ConversionMode::Text)
         .ok_or_else(|| format!("cannot convert from `{from}`"))
@@ -21,19 +26,25 @@ pub fn convert(from: &str, text: &str) -> Result<String, String> {
 /// conversion from `from` changes nothing, the opposite direction is tried, so
 /// text that was already switched still converts.
 pub fn force_convert(from: &str, text: &str) -> Result<String, String> {
-    let pair = default_pair();
+    force_convert_with_pair(&default_pair(), from, text)
+}
+
+/// Like [`force_convert`], but for an explicit layout pair.
+pub fn force_convert_with_pair(
+    pair: &LayoutPair,
+    from: &str,
+    text: &str,
+) -> Result<String, String> {
     let source = if pair.layout(from).is_some() {
-        from
-    } else if text.chars().any(is_cyrillic) {
-        "ru"
+        from.to_string()
     } else {
-        "en"
+        infer_source_layout(pair, text)
     };
     let target = pair
-        .other(source)
+        .other(&source)
         .ok_or_else(|| format!("layout `{source}` has no pair"))?;
     let converted = pair
-        .convert_from(text, source, ConversionMode::Text)
+        .convert_from(text, &source, ConversionMode::Text)
         .ok_or_else(|| format!("cannot convert from `{source}`"))?;
     if converted == text {
         Ok(pair
@@ -41,6 +52,87 @@ pub fn force_convert(from: &str, text: &str) -> Result<String, String> {
             .unwrap_or(converted))
     } else {
         Ok(converted)
+    }
+}
+
+fn infer_source_layout(pair: &LayoutPair, text: &str) -> String {
+    let a_script = layout_script(&pair.a);
+    let b_script = layout_script(&pair.b);
+    if a_script != b_script && a_script != Script::Unknown && b_script != Script::Unknown {
+        let text_script = dominant_script(text);
+        if text_script == a_script {
+            return pair.a.id.clone();
+        }
+        if text_script == b_script {
+            return pair.b.id.clone();
+        }
+    }
+    // Fallback: prefer a layout whose alphabetic chars can represent the text.
+    // For the default/ambiguous case keep the historical ru/en behavior.
+    if text.chars().any(is_cyrillic) {
+        if pair.a.language == "ru" || layout_script(&pair.a) == Script::Cyrillic {
+            return pair.a.id.clone();
+        }
+        if pair.b.language == "ru" || layout_script(&pair.b) == Script::Cyrillic {
+            return pair.b.id.clone();
+        }
+    }
+    if pair.a.language == "en" || layout_script(&pair.a) == Script::Latin {
+        return pair.a.id.clone();
+    }
+    pair.b.id.clone()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Script {
+    Latin,
+    Cyrillic,
+    Unknown,
+}
+
+fn dominant_script(text: &str) -> Script {
+    let mut latin = 0usize;
+    let mut cyrillic = 0usize;
+    for c in text.chars() {
+        if c.is_ascii_alphabetic() {
+            latin += 1;
+        } else if is_cyrillic(c) {
+            cyrillic += 1;
+        }
+    }
+    if latin == 0 && cyrillic == 0 {
+        Script::Unknown
+    } else if cyrillic >= latin {
+        Script::Cyrillic
+    } else {
+        Script::Latin
+    }
+}
+
+fn layout_script(layout: &Layout) -> Script {
+    match layout.language.as_str() {
+        "en" | "de" | "fr" | "es" | "it" | "pt" | "pl" | "nl" | "tr" | "sv" | "cs" | "ro"
+        | "hu" | "fi" | "da" => return Script::Latin,
+        "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "mn" => return Script::Cyrillic,
+        _ => {}
+    }
+    let mut latin = 0usize;
+    let mut cyrillic = 0usize;
+    for slot in &layout.keys {
+        for c in [slot.unshifted, slot.shifted] {
+            if c.is_ascii_alphabetic() {
+                latin += 1;
+            } else if is_cyrillic(c) {
+                cyrillic += 1;
+            }
+        }
+    }
+    if cyrillic > latin {
+        Script::Cyrillic
+    } else if latin > 0 {
+        Script::Latin
+    } else {
+        Script::Unknown
     }
 }
 
@@ -97,31 +189,53 @@ pub fn run_tool(command: &str, args: &[String]) -> Result<String, String> {
 
 /// Parse text-command arguments and return the output line.
 pub fn run(convert: bool, args: &[String]) -> Result<String, String> {
+    let pair = default_pair();
+    let detector = Detector::default_ru_en();
+    run_with(convert, &pair, &detector, args)
+}
+
+/// Like [`run`], but with an explicit pair and detector.
+pub fn run_with(
+    convert: bool,
+    pair: &LayoutPair,
+    detector: &Detector,
+    args: &[String],
+) -> Result<String, String> {
     let Some(from) = args.first() else {
-        return Err("expected a layout (en or ru) and text".into());
+        return Err(format!(
+            "expected a layout ({} or {}) and text",
+            pair.a.id, pair.b.id
+        ));
     };
     let text = args[1..].join(" ");
     if text.is_empty() {
         return Err("expected text".into());
     }
     if convert {
-        self::convert(from, &text)
+        convert_with_pair(pair, from, &text)
     } else {
-        detect(from, &text)
+        detect_with(pair, detector, from, &text)
     }
 }
 
 /// Decide whether `text` should be switched, without touching the OS.
 pub fn detect(from: &str, text: &str) -> Result<String, String> {
-    detect_with(&Detector::default_ru_en(), from, text)
+    detect_with(&default_pair(), &Detector::default_ru_en(), from, text)
 }
 
-/// Like [`detect`] but with a caller-provided detector.
-pub fn detect_with(detector: &Detector, from: &str, text: &str) -> Result<String, String> {
-    let pair = default_pair();
-    let source = pair
-        .layout(from)
-        .ok_or_else(|| format!("unknown layout `{from}`; expected en or ru"))?;
+/// Like [`detect`] but with a caller-provided pair and detector.
+pub fn detect_with(
+    pair: &LayoutPair,
+    detector: &Detector,
+    from: &str,
+    text: &str,
+) -> Result<String, String> {
+    let source = pair.layout(from).ok_or_else(|| {
+        format!(
+            "unknown layout `{from}`; expected {} or {}",
+            pair.a.id, pair.b.id
+        )
+    })?;
     let target = pair
         .other(from)
         .ok_or_else(|| format!("layout `{from}` has no pair"))?;
@@ -147,6 +261,20 @@ mod tests {
     #[test]
     fn converts_english_to_russian() {
         assert_eq!(convert("en", "ghbdtn").unwrap(), "привет");
+    }
+
+    #[test]
+    fn converts_with_configured_pair() {
+        let pair = LayoutPair::new(english_layout(), ukrainian_layout());
+        assert_eq!(convert_with_pair(&pair, "en", "ghbdsn").unwrap(), "привіт");
+        assert_eq!(
+            force_convert_with_pair(&pair, "en", "ghbdsn").unwrap(),
+            "привіт"
+        );
+        assert_eq!(
+            force_convert_with_pair(&pair, "uk", "привіт").unwrap(),
+            "ghbdsn"
+        );
     }
 
     #[test]

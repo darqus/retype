@@ -562,7 +562,7 @@ pub(crate) fn handle_app_hotkey(id: &str, config: &Config) -> bool {
     match id {
         "open-settings" => open_settings_window(),
         "convert-clipboard" => {
-            match convert_clipboard(retype_agent::clipboard::ClipboardTool::Convert) {
+            match convert_clipboard(retype_agent::clipboard::ClipboardTool::Convert, None) {
                 Ok(result) => {
                     if config.clipboard_result {
                         show_result_window(&result);
@@ -1448,7 +1448,14 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 pending_selection = None;
             } else if !event.ctrl && !event.alt && !event.shift && !event.meta {
                 pending_selection = None;
-                convert_selected_text(&mut platform, &secure, &hotkey_exclusions, &config, tool);
+                convert_selected_text(
+                    &mut platform,
+                    &secure,
+                    &hotkey_exclusions,
+                    &config,
+                    agent.pair(),
+                    tool,
+                );
             }
             continue;
         }
@@ -1883,9 +1890,10 @@ pub(crate) fn converted_selection(
     tool: SelectionTool,
     selection: Option<String>,
     from: Option<String>,
+    pair: &LayoutPair,
 ) -> Option<String> {
     let selection = selection?;
-    match tool.apply(&selection, from.as_deref()) {
+    match tool.apply_with_pair(&selection, from.as_deref(), pair) {
         Ok(converted) => converted,
         Err(error) => {
             eprintln!("retype: {error}");
@@ -1900,6 +1908,7 @@ pub(crate) fn convert_selected_text(
     secure: &secure_input::SharedSecureInput,
     exclusions: &ExclusionSet,
     config: &Config,
+    pair: &LayoutPair,
     tool: SelectionTool,
 ) {
     if secure.get() {
@@ -1923,7 +1932,7 @@ pub(crate) fn convert_selected_text(
         .active_layout()
         .ok()
         .and_then(|layout| layout.language);
-    if let Some(converted) = converted_selection(tool, selection, from) {
+    if let Some(converted) = converted_selection(tool, selection, from, pair) {
         match platform.replace_selection(&converted, secure.is_terminal()) {
             Ok(()) => {
                 sound::play(sound::SoundEvent::Selection);
@@ -1978,6 +1987,7 @@ pub(crate) fn convert_selected_text_wayland(
     secure: &secure_input::SharedSecureInput,
     exclusions: &ExclusionSet,
     config: &Config,
+    pair: &LayoutPair,
     tool: SelectionTool,
 ) {
     if secure.get() {
@@ -2001,7 +2011,7 @@ pub(crate) fn convert_selected_text_wayland(
         .active_layout()
         .ok()
         .and_then(|layout| layout.language);
-    if let Some(converted) = converted_selection(tool, selection, from) {
+    if let Some(converted) = converted_selection(tool, selection, from, pair) {
         input.set_paste_shortcut(if secure.is_terminal() {
             PasteShortcut::CtrlShiftV
         } else {
@@ -2480,6 +2490,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     &secure,
                     &context_exclusions,
                     &config,
+                    agent.pair(),
                     tool,
                 );
                 refresh_tray_layout(&layout_state, &input);

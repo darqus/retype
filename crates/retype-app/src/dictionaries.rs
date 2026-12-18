@@ -11,23 +11,6 @@ use std::path::Path;
 use retype_core::model::{bundled_model, LanguageModel};
 use retype_core::prelude::*;
 
-/// Detector with system dictionary words added.
-pub fn detector() -> Detector {
-    detector_for(None, None)
-}
-
-/// Detector with optional user-selected dictionary files.
-pub fn detector_for(english_path: Option<&str>, russian_path: Option<&str>) -> Detector {
-    let mut paths = HashMap::new();
-    if let Some(path) = english_path {
-        paths.insert("en".to_string(), path.to_string());
-    }
-    if let Some(path) = russian_path {
-        paths.insert("ru".to_string(), path.to_string());
-    }
-    detector_for_languages(&["en", "ru"], &paths)
-}
-
 /// Detector for the configured layout pair.
 ///
 /// Uses the layout pair's language tags and the per-language dictionary
@@ -226,7 +209,10 @@ mod tests {
         let russian = temp("custom-ru");
         fs::write(&english, "2\nhello\nworld\n").unwrap();
         fs::write(&russian, "2\nпривет\nмир\n").unwrap();
-        let detector = detector_for(english.to_str(), russian.to_str());
+        let mut paths = HashMap::new();
+        paths.insert("en".to_string(), english.to_str().unwrap().to_string());
+        paths.insert("ru".to_string(), russian.to_str().unwrap().to_string());
+        let detector = detector_for_languages(&["en", "ru"], &paths);
         let _ = fs::remove_file(&english);
         let _ = fs::remove_file(&russian);
         assert_eq!(detector.correct("hellp", 0), Some("hello".to_string()));
@@ -246,7 +232,7 @@ mod tests {
     fn ltkf_sequence_decides_to_switch() {
         let mut agent = retype_agent::Agent::new_with_detector(
             retype_agent::ExclusionSet::default(),
-            detector(),
+            detector_for_languages(&["en", "ru"], &HashMap::new()),
         );
         agent.set_active_layout("en");
         for c in "ltkf".chars() {
@@ -314,7 +300,7 @@ mod tests {
     fn new_agent() -> retype_agent::Agent {
         let mut agent = retype_agent::Agent::new_with_detector(
             retype_agent::ExclusionSet::default(),
-            detector(),
+            detector_for_languages(&["en", "ru"], &HashMap::new()),
         );
         agent.set_active_layout("en");
         agent
@@ -394,7 +380,7 @@ mod tests {
 
     #[test]
     fn detector_has_both_languages() {
-        let detector = detector();
+        let detector = detector_for_languages(&["en", "ru"], &HashMap::new());
         assert!(detector.lang_index("en").is_some());
         assert!(detector.lang_index("ru").is_some());
     }

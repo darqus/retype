@@ -143,8 +143,8 @@ fn main() -> ExitCode {
             }
         }
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
-        Command::Convert => run_text_command(true, &cli.positionals),
-        Command::Detect => run_text_command(false, &cli.positionals),
+        Command::Convert => run_text_command(true, &cli.positionals, cli.config_path.as_deref()),
+        Command::Detect => run_text_command(false, &cli.positionals, cli.config_path.as_deref()),
         Command::Translit => {
             run_tool_command("translit", &cli.positionals, cli.config_path.as_deref())
         }
@@ -338,10 +338,10 @@ USAGE:
     retype --autostart-status     print the autostart state
     retype --settings [--config PATH]
                                   open the desktop settings window
-    retype convert <en|ru> <text>
-                                  convert text between layouts
-    retype detect <en|ru> <text>
-                                  decide whether text should switch
+    retype convert <layout> <text> [--config PATH]
+                                  convert text using the configured layout pair
+    retype detect <layout> <text> [--config PATH]
+                                  decide whether text should switch (configured pair)
     retype translit <ru|en> <text>
                                   transliterate
     retype case <text>            invert case
@@ -701,7 +701,7 @@ mod tests {
 
     #[test]
     fn a_wrong_layout_word_is_switched_not_corrected() {
-        let detector = dictionaries::detector_for(None, None);
+        let detector = dictionaries::detector_for_config(&Config::default());
         let mut agent =
             Agent::new_with_detector(retype_agent::exclusion::ExclusionSet::default(), detector);
         agent.set_active_layout("en");
@@ -727,7 +727,7 @@ mod tests {
 
     #[test]
     fn the_daemon_detector_autocorrects_a_typo() {
-        let detector = dictionaries::detector_for(None, None);
+        let detector = dictionaries::detector_for_config(&Config::default());
         let mut agent =
             Agent::new_with_detector(retype_agent::exclusion::ExclusionSet::default(), detector);
         agent.set_autocorrect_nearest(true);

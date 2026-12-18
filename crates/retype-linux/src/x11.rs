@@ -50,6 +50,8 @@ const XK_ALT_R: Keysym = 0xffea;
 const XK_SUPER_L: Keysym = 0xffeb;
 const XK_SUPER_R: Keysym = 0xffec;
 const XK_CAPS_LOCK: Keysym = 0xffe5;
+const XK_ISO_LEVEL3_SHIFT: Keysym = 0xfe03;
+const XK_MODE_SWITCH: Keysym = 0xff7e;
 const XK_PAUSE: Keysym = 0xff13;
 const XK_F1: Keysym = 0xffbe;
 
@@ -107,6 +109,8 @@ struct ModifierState {
     ctrl: bool,
     alt: bool,
     meta: bool,
+    /// AltGr (level 3) is held, selecting the alternate characters.
+    altgr: bool,
     /// Caps Lock is on; it inverts Shift for letters.
     caps_lock: bool,
 }
@@ -136,6 +140,8 @@ struct X11Keymap {
     shift: Keycode,
     shift_left: Option<Keycode>,
     shift_right: Option<Keycode>,
+    /// AltGr (level 3) key, when the layout has one.
+    altgr: Option<Keycode>,
     backspace: Keycode,
     left_arrow: Keycode,
 }
@@ -232,6 +238,8 @@ impl X11Keymap {
             .ok_or_else(|| PlatformError::new("X11: Shift key not found"))?;
         let shift_left = find(XK_SHIFT_L);
         let shift_right = find(XK_SHIFT_R);
+        // AltGr is level 3; some layouts use Mode_switch instead.
+        let altgr = find(XK_ISO_LEVEL3_SHIFT).or_else(|| find(XK_MODE_SWITCH));
         let backspace =
             find(XK_BACKSPACE).ok_or_else(|| PlatformError::new("X11: Backspace key not found"))?;
         let left_arrow =
@@ -246,6 +254,7 @@ impl X11Keymap {
             shift,
             shift_left,
             shift_right,
+            altgr,
             backspace,
             left_arrow,
         })
@@ -331,6 +340,8 @@ pub struct X11Platform {
     keymap: X11Keymap,
     /// Core layouts aligned with XKB groups.
     layouts: Vec<Layout>,
+    /// AltGr (level 3/4) characters for each group, aligned with `layouts`.
+    altgr_layouts: Vec<Layout>,
     layout_infos: Vec<LayoutInfo>,
     /// Cached XKB group for the capture path.
     group: usize,
@@ -392,7 +403,7 @@ impl X11Platform {
             .map_err(xerr)?;
 
         let keymap = X11Keymap::new(&conn)?;
-        let (layouts, layout_infos) = group_layouts(&conn)?;
+        let (layouts, layout_infos, altgr_layouts) = group_layouts(&conn)?;
         let group = read_group(&conn)?;
         let caps_lock = read_xkb_modifiers(&conn)?.contains(xproto::ModMask::LOCK);
         if group >= layouts.len() {
@@ -414,6 +425,7 @@ impl X11Platform {
             keymap,
             layouts,
             layout_infos,
+            altgr_layouts,
             group,
             modifiers: ModifierState {
                 caps_lock,
@@ -1314,6 +1326,18 @@ impl X11Platform {
                 meta: self.modifiers.meta,
             };
         }
+        if Some(raw.keycode) == self.keymap.altgr {
+            // AltGr is a level modifier, not an agent-visible modifier.
+            self.modifiers.altgr = raw.pressed;
+            return KeyEvent {
+                key: Key::Other,
+                pressed: raw.pressed,
+                ctrl: self.modifiers.ctrl,
+                alt: self.modifiers.alt,
+                shift: self.modifiers.shift,
+                meta: self.modifiers.meta,
+            };
+        }
         if let Some(modifier) = self.keymap.modifiers.get(&raw.keycode).copied() {
             match modifier {
                 Modifier::Shift => self.modifiers.shift = raw.pressed,
@@ -1334,16 +1358,14 @@ impl X11Platform {
 
         let key = if let Some(special) = self.keymap.special.get(&raw.keycode) {
             special.clone()
-        } else if let Some(layout) = self.layouts.get(self.group) {
-            self.keymap
-                .char_for(
-                    raw.keycode,
-                    layout,
-                    self.modifiers.shift,
-                    self.modifiers.caps_lock,
-                )
-                .map(Key::Char)
-                .unwrap_or(Key::Other)
+        } else if let Some(character) = self.character_for_keycode(
+            raw.keycode,
+            self.modifiers.shift,
+            self.modifiers.caps_lock,
+            self.modifiers.altgr,
+            self.group,
+        ) {
+            Key::Char(character)
         } else {
             Key::Other
         };
@@ -1379,12 +1401,22 @@ impl X11Platform {
         Ok(())
     }
 
-    fn send_key(&mut self, keycode: Keycode, shift: bool) -> Result<()> {
+    fn send_key(&mut self, keycode: Keycode, shift: bool, altgr: bool) -> Result<()> {
         if shift {
             self.fake_key(self.keymap.shift, true)?;
         }
+        if altgr {
+            if let Some(altgr) = self.keymap.altgr {
+                self.fake_key(altgr, true)?;
+            }
+        }
         self.fake_key(keycode, true)?;
         self.fake_key(keycode, false)?;
+        if altgr {
+            if let Some(altgr) = self.keymap.altgr {
+                self.fake_key(altgr, false)?;
+            }
+        }
         if shift {
             self.fake_key(self.keymap.shift, false)?;
         }
@@ -1400,6 +1432,8 @@ pub struct PlannedKey {
     pub keycode: Keycode,
     /// Whether Shift is needed for the character.
     pub shift: bool,
+    /// Whether AltGr is needed for the character.
+    pub altgr: bool,
 }
 
 impl X11Platform {
@@ -1411,13 +1445,15 @@ impl X11Platform {
         keycode: Keycode,
         shift: bool,
         caps_lock: bool,
+        altgr: bool,
         group: usize,
     ) -> Option<char> {
-        let layout = self.layouts.get(group)?;
-        let slot = *self.keymap.keycode_to_slot.get(&keycode)?;
-        let key = layout.keys.get(slot)?;
-        let shifted = caps_inverts_shift(shift, caps_lock, key.unshifted);
-        Some(if shifted { key.shifted } else { key.unshifted })
+        let layout = if altgr {
+            self.altgr_layouts.get(group)?
+        } else {
+            self.layouts.get(group)?
+        };
+        self.keymap.char_for(keycode, layout, shift, caps_lock)
     }
 
     /// Layout metadata for a group index.
@@ -1436,6 +1472,9 @@ impl X11Platform {
             .collect();
         codes.push(self.keymap.shift);
         codes.push(self.keymap.backspace);
+        if let Some(altgr) = self.keymap.altgr {
+            codes.push(altgr);
+        }
         codes.sort_unstable();
         codes.dedup();
         codes
@@ -1453,26 +1492,37 @@ impl X11Platform {
             .layouts
             .get(group)
             .ok_or_else(|| PlatformError::new(format!("X11: unknown layout group {group}")))?;
+        let altgr_layout = self.altgr_layouts.get(group).unwrap_or(layout);
         let caps_lock = self.modifiers.caps_lock;
         text.chars()
             .map(|c| {
-                let (keycode, shift) = self.keymap.lookup(layout, c).ok_or_else(|| {
-                    PlatformError::new(format!(
-                        "X11: character {c:?} is not reachable in layout `{}`",
-                        layout.name
-                    ))
-                })?;
+                let (keycode, shift, altgr) =
+                    if let Some((keycode, shift)) = self.keymap.lookup(layout, c) {
+                        (keycode, shift, false)
+                    } else if let Some((keycode, shift)) = self.keymap.lookup(altgr_layout, c) {
+                        (keycode, shift, true)
+                    } else {
+                        return Err(PlatformError::new(format!(
+                            "X11: character {c:?} is not reachable in layout `{}`",
+                            layout.name
+                        )));
+                    };
                 // Caps Lock inverts Shift by the key's base symbol, exactly
                 // like the X server and `character_for_keycode`.
+                let base_layout = if altgr { altgr_layout } else { layout };
                 let base = self
                     .keymap
                     .keycode_to_slot
                     .get(&keycode)
-                    .and_then(|slot| layout.keys.get(*slot))
+                    .and_then(|slot| base_layout.keys.get(*slot))
                     .map(|key| key.unshifted)
-                    .unwrap_or('\0');
+                    .unwrap_or(NO_CHAR);
                 let shift = caps_inverts_shift(shift, caps_lock, base);
-                Ok(PlannedKey { keycode, shift })
+                Ok(PlannedKey {
+                    keycode,
+                    shift,
+                    altgr,
+                })
             })
             .collect()
     }
@@ -1518,26 +1568,11 @@ impl LayoutController for X11Platform {
 impl TextInjector for X11Platform {
     fn type_text(&mut self, text: &str) -> Result<()> {
         let group = self.active_group()?;
-        let layout = self
-            .layouts
-            .get(group)
-            .ok_or_else(|| PlatformError::new(format!("X11: unknown layout group {group}")))?
-            .clone();
         // Validate the whole string first so a failure happens before any
         // key is injected.
-        let keys = text
-            .chars()
-            .map(|c| {
-                self.keymap.lookup(&layout, c).ok_or_else(|| {
-                    PlatformError::new(format!(
-                        "X11: character {c:?} is not reachable in layout `{}`",
-                        layout.name
-                    ))
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        for (keycode, shift) in keys {
-            self.send_key(keycode, shift)?;
+        let keys = self.plan_text_in(group, text)?;
+        for key in keys {
+            self.send_key(key.keycode, key.shift, key.altgr)?;
         }
         Ok(())
     }
@@ -1547,14 +1582,14 @@ impl TextInjector for X11Platform {
         // ended the token is already in the field. Sleeping here would leave a
         // window in which the next user key can arrive and be deleted.
         for _ in 0..count {
-            self.send_key(self.keymap.backspace, false)?;
+            self.send_key(self.keymap.backspace, false, false)?;
         }
         Ok(())
     }
 
     fn move_caret_left(&mut self, count: usize) -> Result<()> {
         for _ in 0..count {
-            self.send_key(self.keymap.left_arrow, false)?;
+            self.send_key(self.keymap.left_arrow, false, false)?;
         }
         Ok(())
     }
@@ -1703,7 +1738,7 @@ fn first_cardinal(value: &[u8]) -> Option<u32> {
     Some(u32::from_ne_bytes(bytes))
 }
 
-fn default_group_layouts() -> (Vec<Layout>, Vec<LayoutInfo>) {
+fn default_group_layouts() -> (Vec<Layout>, Vec<LayoutInfo>, Vec<Layout>) {
     let layouts = vec![english_layout(), russian_layout()];
     let infos = layouts
         .iter()
@@ -1714,10 +1749,19 @@ fn default_group_layouts() -> (Vec<Layout>, Vec<LayoutInfo>) {
             language: Some(layout.language.clone()),
         })
         .collect();
-    (layouts, infos)
+    let altgr = layouts
+        .iter()
+        .map(|layout| {
+            let mut altgr = layout.clone();
+            altgr.id = format!("{}-altgr", layout.id);
+            altgr.keys = vec![KeySlot::new(NO_CHAR, NO_CHAR); SLOT_KEYCODES.len()];
+            altgr
+        })
+        .collect();
+    (layouts, infos, altgr)
 }
 
-fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)> {
+fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>, Vec<Layout>)> {
     // XWayland can deny XKB GetNames even when the rest of XKB works. Fall
     // back to the built-in pair instead of refusing to start.
     let reply = match conn
@@ -1750,12 +1794,19 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
     // produces; the names only provide the language tag.
     let keys = xkb_group_keys(conn, names.len());
     let mut layouts = Vec::new();
+    let mut altgr_layouts = Vec::new();
     let mut infos = Vec::new();
     for (index, name) in names.iter().enumerate() {
         let mut layout = layout_for_name(name, index);
         if let Some(Some(group_keys)) = keys.get(index) {
-            layout.keys = group_keys.clone();
+            layout.keys = group_keys.base.clone();
             layout.name = name.clone();
+        }
+        let mut altgr = layout.clone();
+        altgr.id = format!("{}-altgr", layout.id);
+        altgr.keys = vec![KeySlot::new(NO_CHAR, NO_CHAR); SLOT_KEYCODES.len()];
+        if let Some(Some(group_keys)) = keys.get(index) {
+            altgr.keys = group_keys.altgr.clone();
         }
         infos.push(LayoutInfo {
             id: index.to_string(),
@@ -1763,8 +1814,9 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
             language: Some(layout.language.clone()),
         });
         layouts.push(layout);
+        altgr_layouts.push(altgr);
     }
-    Ok((layouts, infos))
+    Ok((layouts, infos, altgr_layouts))
 }
 
 /// Placeholder for a slot whose character is not available.
@@ -1773,11 +1825,18 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
 /// and injection skips the slot.
 const NO_CHAR: char = '\0';
 
+/// Characters of one XKB group: the plain and the AltGr levels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GroupKeys {
+    base: Vec<KeySlot>,
+    altgr: Vec<KeySlot>,
+}
+
 /// Slot key maps for each XKB group, when the server keymap can be read.
 ///
 /// A group is used only when enough of its slots convert to letters; groups
 /// that are mostly dead keys or unconvertible keysyms keep the bundled layout.
-fn xkb_group_keys(conn: &RustConnection, groups: usize) -> Vec<Option<Vec<KeySlot>>> {
+fn xkb_group_keys(conn: &RustConnection, groups: usize) -> Vec<Option<GroupKeys>> {
     let min = conn.setup().min_keycode;
     let max = conn.setup().max_keycode;
     let reply = conn
@@ -1817,46 +1876,51 @@ fn group_keys_from_syms(
     syms: &[xkb::KeySymMap],
     min: Keycode,
     groups: usize,
-) -> Vec<Option<Vec<KeySlot>>> {
+) -> Vec<Option<GroupKeys>> {
     let mut result = Vec::with_capacity(groups);
     for group in 0..groups {
         let mut keys = Vec::with_capacity(SLOT_KEYCODES.len());
+        let mut altgr = Vec::with_capacity(SLOT_KEYCODES.len());
         let mut letters = 0usize;
         for keycode in SLOT_KEYCODES {
-            let key = syms
+            let (key, alternate) = syms
                 .get((keycode - min) as usize)
                 .map(|map| {
                     // Groups are padded to the widest key type, so each group
-                    // starts at `group * width` and level 0/1 are the plain
-                    // and shifted characters. A key may define fewer groups
-                    // than the keyboard; XKB then wraps around, like the
-                    // server does.
+                    // starts at `group * width`; levels 0/1 are the plain and
+                    // shifted characters, 2/3 the AltGr ones. A key may
+                    // define fewer groups than the keyboard; XKB then wraps
+                    // around, like the server does.
                     let width = (map.width as usize).max(1);
                     let key_groups = (map.syms.len() / width).max(1);
                     let base = (group % key_groups) * width;
-                    let unshifted = map
-                        .syms
-                        .get(base)
-                        .copied()
-                        .and_then(keysym_char)
-                        .unwrap_or(NO_CHAR);
-                    let shifted = map
-                        .syms
-                        .get(base + 1)
-                        .copied()
-                        .and_then(keysym_char)
-                        .unwrap_or(NO_CHAR);
+                    let level = |offset: usize| {
+                        map.syms
+                            .get(base + offset)
+                            .copied()
+                            .and_then(keysym_char)
+                            .unwrap_or(NO_CHAR)
+                    };
+                    let unshifted = level(0);
                     if unshifted.is_alphabetic() {
                         letters += 1;
                     }
-                    KeySlot::new(unshifted, shifted)
+                    (
+                        KeySlot::new(unshifted, level(1)),
+                        KeySlot::new(level(2), level(3)),
+                    )
                 })
-                .unwrap_or(KeySlot::new(NO_CHAR, NO_CHAR));
+                .unwrap_or((
+                    KeySlot::new(NO_CHAR, NO_CHAR),
+                    KeySlot::new(NO_CHAR, NO_CHAR),
+                ));
             keys.push(key);
+            altgr.push(alternate);
         }
-        // Reject groups that are mostly unconvertible (legacy Cyrillic and
-        // other non-Latin keysyms), keeping the bundled layout for them.
-        result.push((letters >= SLOT_KEYCODES.len() / 3).then_some(keys));
+        // Reject groups without enough real letters, keeping the bundled
+        // layout for them.
+        result
+            .push((letters >= SLOT_KEYCODES.len() / 3).then_some(GroupKeys { base: keys, altgr }));
     }
     result
 }
@@ -2052,18 +2116,24 @@ mod tests {
             maps[(*keycode - min) as usize] = xkb::KeySymMap {
                 kt_index: [2, 2, 0, 0],
                 group_info: 2,
-                width: 2,
+                width: 4,
                 syms: vec![
                     key.unshifted as Keysym,
                     key.shifted as Keysym,
+                    0x1b3, // XK_lstroke
+                    0x1a3, // XK_Lstroke
                     // A group of dead keys has no letters and is rejected.
+                    0xfe52,
+                    0xfe52,
                     0xfe52,
                     0xfe52,
                 ],
             };
         }
         let groups = group_keys_from_syms(&maps, min, 2);
-        assert_eq!(groups[0].as_ref(), Some(&en.keys));
+        let first = groups[0].as_ref().unwrap();
+        assert_eq!(first.base, en.keys);
+        assert_eq!(first.altgr[0], KeySlot::new('ł', 'Ł'));
         assert_eq!(groups[1], None);
     }
 
@@ -2127,6 +2197,24 @@ mod tests {
                 "°!\"§$%&/()=?`QWERTZUIOPÜ*'ASDFGHJKLÖÄYXCVBNM;:_",
             );
             assert_eq!(platform.layouts[0].keys, german.keys);
+            // AltGr selects the level-3 characters.
+            assert_eq!(
+                platform.character_for_keycode(24, false, false, true, 0),
+                Some('@')
+            );
+            assert_eq!(
+                platform.character_for_keycode(26, false, false, true, 0),
+                Some('€')
+            );
+            let planned = platform.plan_text_in(0, "@").unwrap();
+            assert_eq!(
+                planned,
+                vec![PlannedKey {
+                    keycode: 24,
+                    shift: false,
+                    altgr: true,
+                }]
+            );
         }
 
         // Caps Lock inverts Shift for letters, in capture and in planning.

@@ -1011,8 +1011,14 @@ impl WaylandInput {
             if key.shift {
                 self.key(KeyCode(KEY_LEFTSHIFT), 1)?;
             }
+            if key.altgr {
+                self.key(KeyCode(KEY_RIGHTALT), 1)?;
+            }
             self.key(KeyCode(key.keycode), 1)?;
             self.key(KeyCode(key.keycode), 0)?;
+            if key.altgr {
+                self.key(KeyCode(KEY_RIGHTALT), 0)?;
+            }
             if key.shift {
                 self.key(KeyCode(KEY_LEFTSHIFT), 0)?;
             }

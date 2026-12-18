@@ -830,10 +830,8 @@ pub(crate) fn configure_sounds(config: &Config) {
 
 /// Sound for a manual layout change, if that event has one.
 pub(crate) fn play_layout_sound(target_language: &str) {
-    match target_language {
-        "ru" => sound::play(sound::SoundEvent::ToRu),
-        "en" => sound::play(sound::SoundEvent::ToEn),
-        _ => {}
+    if let Some(event) = layout_sound(target_language) {
+        sound::play(event);
     }
 }
 
@@ -844,10 +842,19 @@ pub(crate) fn play_feedback(target_language: &str, layout_changed: bool) {
         return;
     }
     sound::play(sound::SoundEvent::Switch);
+    if let Some(event) = layout_sound(target_language) {
+        sound::play(event);
+    }
+}
+
+fn layout_sound(target_language: &str) -> Option<sound::SoundEvent> {
     match target_language {
-        "ru" => sound::play(sound::SoundEvent::ToRu),
-        "en" => sound::play(sound::SoundEvent::ToEn),
-        _ => {}
+        "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "mn" => {
+            Some(sound::SoundEvent::ToRu)
+        }
+        "en" | "de" | "fr" | "es" | "it" | "pt" | "pl" | "nl" | "tr" | "sv" | "cs" | "ro"
+        | "hu" | "fi" | "da" => Some(sound::SoundEvent::ToEn),
+        _ => None,
     }
 }
 

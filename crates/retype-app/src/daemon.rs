@@ -1589,8 +1589,12 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             };
             // At a boundary there is nothing unconverted after the word, so
             // the replacement is exact. Run it as soon as the key that ended
-            // the word comes up, instead of waiting for the next pause.
-            if at_boundary && x11_wait_for_release(&mut platform, &mut queued, raw.keycode) {
+            // the word comes up, but only after a short quiet window: the
+            // edit deletes text at the caret and must not race the next key.
+            if at_boundary
+                && x11_wait_for_release(&mut platform, &mut queued, raw.keycode)
+                && x11_input_is_quiet(&mut platform, &mut queued)
+            {
                 flush_x11_deferred(
                     &mut platform,
                     &mut guard,
@@ -1829,6 +1833,30 @@ pub(crate) fn x11_wait_for_release(
         }
         thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// True when no key press arrives in a short window (X11).
+///
+/// A replacement deletes text at the caret, so it must not start while the
+/// user is still typing: the backspaces would delete the newer characters.
+pub(crate) fn x11_input_is_quiet(
+    platform: &mut X11Platform,
+    queued: &mut VecDeque<X11Event>,
+) -> bool {
+    if platform.key_held() {
+        return false;
+    }
+    thread::sleep(Duration::from_millis(12));
+    while let Ok(Some(event)) = platform.poll_event() {
+        if !push_deferred_event(queued, event) {
+            return false;
+        }
+    }
+    !platform.key_held()
+        && !queued.iter().any(|event| {
+            matches!(event, X11Event::Key(raw) if raw.pressed)
+                || matches!(event, X11Event::Hotkey(_))
+        })
 }
 
 /// Apply a deferred X11 replacement once the input is idle and no key is held.
@@ -2839,11 +2867,19 @@ impl Deferred {
     ) {
         match self.converted.strip_suffix(typed) {
             Some(rest) => {
+                // Only the matched token leaves the unconverted tail; earlier
+                // characters in it have no conversion and must stay, or the
+                // replacement would try to retype them in the target layout.
+                match self.tail.strip_suffix(typed) {
+                    Some(remaining) => self.tail = remaining.to_string(),
+                    None => {
+                        self.valid = false;
+                        return;
+                    }
+                }
                 self.converted = format!("{rest}{converted}");
                 self.target_language = target_language.to_string();
                 self.cursor_from_end = cursor_from_end;
-                // Everything up to the end of `typed` is now converted.
-                self.tail.clear();
             }
             None => self.valid = false,
         }
@@ -3297,6 +3333,28 @@ mod tests {
         assert_eq!(pending.converted, "привет ч ");
         assert_eq!(pending.tail, "");
         assert_eq!(pending.raw, "ghbdtn x ");
+    }
+
+    #[test]
+    fn deferred_keeps_unconverted_tail_before_the_matched_token() {
+        // "xy" was typed as-is, then "z" was converted: only "z" leaves the
+        // tail, "xy" must stay or the replacement retypes it in the target
+        // layout.
+        let mut pending = Deferred::resume("ru".into(), "xy".into());
+        pending.push('z');
+        pending.apply("ru", "z", "я", None);
+        assert!(pending.valid);
+        assert_eq!(pending.converted, "xyя");
+        assert_eq!(pending.tail, "xy");
+    }
+
+    #[test]
+    fn deferred_is_invalidated_when_the_conversion_crosses_the_tail() {
+        let mut pending = Deferred::new("ru".into(), "gh", "пр", None);
+        pending.push('x');
+        // The matched token starts before the tail: the mirror is stale.
+        pending.apply("ru", "рx", "кх", None);
+        assert!(!pending.valid);
     }
 
     #[test]

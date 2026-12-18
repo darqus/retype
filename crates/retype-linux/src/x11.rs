@@ -19,6 +19,7 @@ use retype_platform::{
 
 use crate::atspi_indicator::IndicatorAccessible;
 use crate::clipboard::SystemClipboard;
+use crate::keysyms::keysym_char;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
 use x11rb::protocol::xkb::{self, ConnectionExt as _, NameDetail};
@@ -1774,9 +1775,8 @@ const NO_CHAR: char = '\0';
 
 /// Slot key maps for each XKB group, when the server keymap can be read.
 ///
-/// A group is used only when enough of its slots convert to letters; legacy
-/// keysym ranges (for example Cyrillic) are not converted yet, so those groups
-/// keep the bundled layout instead.
+/// A group is used only when enough of its slots convert to letters; groups
+/// that are mostly dead keys or unconvertible keysyms keep the bundled layout.
 fn xkb_group_keys(conn: &RustConnection, groups: usize) -> Vec<Option<Vec<KeySlot>>> {
     let min = conn.setup().min_keycode;
     let max = conn.setup().max_keycode;
@@ -1828,8 +1828,12 @@ fn group_keys_from_syms(
                 .map(|map| {
                     // Groups are padded to the widest key type, so each group
                     // starts at `group * width` and level 0/1 are the plain
-                    // and shifted characters.
-                    let base = group * map.width as usize;
+                    // and shifted characters. A key may define fewer groups
+                    // than the keyboard; XKB then wraps around, like the
+                    // server does.
+                    let width = (map.width as usize).max(1);
+                    let key_groups = (map.syms.len() / width).max(1);
+                    let base = (group % key_groups) * width;
                     let unshifted = map
                         .syms
                         .get(base)
@@ -1855,20 +1859,6 @@ fn group_keys_from_syms(
         result.push((letters >= SLOT_KEYCODES.len() / 3).then_some(keys));
     }
     result
-}
-
-/// Character for an X11 keysym.
-///
-/// Handles Latin-1, which covers most European layouts, and the explicit
-/// Unicode keysyms. Legacy script keysyms (Cyrillic, Greek, ...) return
-/// `None` for now.
-fn keysym_char(keysym: Keysym) -> Option<char> {
-    match keysym {
-        0x0020..=0x007e | 0x00a0..=0x00ff => char::from_u32(keysym),
-        0x20ac => Some('€'),
-        0x0100_0000..=0x0110_ffff => char::from_u32(keysym & 0x00ff_ffff),
-        _ => None,
-    }
 }
 
 fn layout_for_name(name: &str, index: usize) -> Layout {
@@ -2046,8 +2036,9 @@ mod tests {
         assert_eq!(keysym_char(0xf6), Some('ö'));
         assert_eq!(keysym_char(0x20ac), Some('€'));
         assert_eq!(keysym_char(0x0100_0436), Some('ж'));
-        // Legacy Cyrillic and dead keys are not plain characters.
-        assert_eq!(keysym_char(0x06ca), None);
+        // Legacy Cyrillic keysyms convert too.
+        assert_eq!(keysym_char(0x06ca), Some('й'));
+        // Dead keys are not plain characters.
         assert_eq!(keysym_char(0xfe52), None);
     }
 
@@ -2065,9 +2056,9 @@ mod tests {
                 syms: vec![
                     key.unshifted as Keysym,
                     key.shifted as Keysym,
-                    // Legacy Cyrillic keysyms are not converted yet.
-                    0x06ca,
-                    0x06ca,
+                    // A group of dead keys has no letters and is rejected.
+                    0xfe52,
+                    0xfe52,
                 ],
             };
         }
@@ -2119,6 +2110,9 @@ mod tests {
         assert!(platform.keymap.slot_keycodes.iter().all(Option::is_some));
         for layout in &platform.layouts {
             assert_eq!(layout.keys.len(), SLOT_KEYCODES.len(), "{}", layout.name);
+            if layout.name == "Russian" {
+                assert_eq!(layout.keys, russian_layout().keys);
+            }
         }
         if platform.layouts[0].name.contains("English") {
             assert_eq!(platform.layouts[0].keys, english_layout().keys);

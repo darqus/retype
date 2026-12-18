@@ -1127,40 +1127,58 @@ impl X11Platform {
         if let Some(accessible) = &self.indicator_accessible {
             accessible.set_name(name);
         }
+        let mut flag_drawn = false;
         if self.indicator_flags {
-            self.draw_indicator_flag(window, gc, &text)?;
-        } else {
-            // Center the text on its real metrics instead of a fixed offset.
-            let chars: Vec<xproto::Char2b> = text
-                .chars()
-                .map(|c| xproto::Char2b {
-                    byte1: 0,
-                    byte2: c as u8,
-                })
-                .collect();
-            let extents = self
-                .conn
-                .query_text_extents(font, &chars)
-                .map_err(xerr)?
-                .reply()
-                .map_err(xerr)?;
-            let x = ((i32::from(width) - extents.overall_width) / 2).max(0) as i16;
-            let y = ((i32::from(height) + i32::from(extents.font_ascent)
-                - i32::from(extents.font_descent))
-                / 2)
-            .max(0) as i16;
-            self.conn
-                .image_text8(window, gc, x, y, text.as_bytes())
-                .map_err(xerr)?;
+            flag_drawn = self.draw_indicator_flag(window, gc, &text)?;
+        }
+        if !flag_drawn {
+            self.draw_indicator_text(window, gc, font, width, height, &text)?;
         }
         self.conn.flush().map_err(xerr)?;
         Ok(())
     }
 
+    /// Draw the layout text centered in the indicator.
+    fn draw_indicator_text(
+        &self,
+        window: u32,
+        gc: u32,
+        font: u32,
+        width: u16,
+        height: u16,
+        text: &str,
+    ) -> Result<()> {
+        // Center the text on its real metrics instead of a fixed offset.
+        let chars: Vec<xproto::Char2b> = text
+            .chars()
+            .map(|c| xproto::Char2b {
+                byte1: 0,
+                byte2: c as u8,
+            })
+            .collect();
+        let extents = self
+            .conn
+            .query_text_extents(font, &chars)
+            .map_err(xerr)?
+            .reply()
+            .map_err(xerr)?;
+        let x = ((i32::from(width) - extents.overall_width) / 2).max(0) as i16;
+        let y = ((i32::from(height) + i32::from(extents.font_ascent)
+            - i32::from(extents.font_descent))
+            / 2)
+        .max(0) as i16;
+        self.conn
+            .image_text8(window, gc, x, y, text.as_bytes())
+            .map_err(xerr)?;
+        Ok(())
+    }
+
     /// Draw a simple country flag for the layout in the indicator window.
-    fn draw_indicator_flag(&self, window: u32, gc: u32, text: &str) -> Result<()> {
+    ///
+    /// Returns whether a flag was drawn; unknown layouts fall back to text.
+    fn draw_indicator_flag(&self, window: u32, gc: u32, text: &str) -> Result<bool> {
         let Some(indicator) = &self.indicator else {
-            return Ok(());
+            return Ok(false);
         };
         let (width, height) = (indicator.width, indicator.height);
         let fill = |color: u32, x: i16, y: i16, width: u16, height: u16| -> Result<()> {
@@ -1200,7 +1218,7 @@ impl X11Platform {
                 fill(0x00ff_d500, 0, half as i16, width, height - half)?;
             }
             // The flag of England: a red cross on white.
-            _ => {
+            "EN" => {
                 fill(0x00ff_ffff, 0, 0, width, height)?;
                 let cross_width = (width / 7).max(4);
                 let cross_height = (height / 6).max(3);
@@ -1219,8 +1237,10 @@ impl X11Platform {
                     cross_height,
                 )?;
             }
+            // No flag for other languages: the text is drawn instead.
+            _ => return Ok(false),
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Pop one raw key event if one is queued.
@@ -1711,37 +1731,138 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
 
 fn layout_for_name(name: &str, index: usize) -> Layout {
     let lower = name.to_lowercase();
-    let is_ukrainian = lower.contains("ukrain")
-        || lower.contains("укра")
-        || lower == "uk"
-        || lower.starts_with("uk ")
-        || lower == "ua"
-        || lower.starts_with("ua ");
-    let is_russian = lower.contains("russ")
-        || lower.contains("рус")
-        || lower == "ru"
-        || lower.starts_with("ru ");
-    let is_english = lower.contains("engl")
-        || lower.contains("англ")
-        || lower == "us"
-        || lower.starts_with("us ");
-    if is_ukrainian {
-        ukrainian_layout()
-    } else if is_russian {
-        russian_layout()
-    } else if is_english {
-        english_layout()
-    } else {
-        let mut layout = if index == 1 {
-            russian_layout()
-        } else {
-            english_layout()
-        };
-        layout.id = format!("group-{index}");
-        layout.name = name.to_string();
-        layout.language = "unknown".to_string();
-        layout
+    match language_for_name(&lower) {
+        Some("uk") => ukrainian_layout(),
+        Some("ru") => russian_layout(),
+        Some("en") => english_layout(),
+        Some(code) => {
+            // No bundled key map for this language yet: report the language
+            // so switching and the indicator work, with English keys as a
+            // placeholder for injection.
+            let mut layout = english_layout();
+            layout.id = format!("group-{index}");
+            layout.name = name.to_string();
+            layout.language = code.to_string();
+            layout
+        }
+        None => {
+            let mut layout = if index == 1 {
+                russian_layout()
+            } else {
+                english_layout()
+            };
+            layout.id = format!("group-{index}");
+            layout.name = name.to_string();
+            layout.language = "unknown".to_string();
+            layout
+        }
     }
+}
+
+/// ISO language code for a known XKB group name.
+///
+/// Group names are a language name with an optional variant in parentheses,
+/// for example `German (no dead keys)`, or a bare layout code such as `us`.
+fn language_for_name(lower: &str) -> Option<&'static str> {
+    // English and native language names used by XKB symbols files.
+    const NAMES: &[(&str, &str)] = &[
+        ("english", "en"),
+        ("англ", "en"),
+        ("russian", "ru"),
+        ("рус", "ru"),
+        ("ukrainian", "uk"),
+        ("укра", "uk"),
+        ("german", "de"),
+        ("deutsch", "de"),
+        ("french", "fr"),
+        ("français", "fr"),
+        ("spanish", "es"),
+        ("español", "es"),
+        ("italian", "it"),
+        ("italiano", "it"),
+        ("portuguese", "pt"),
+        ("português", "pt"),
+        ("polish", "pl"),
+        ("polski", "pl"),
+        ("dutch", "nl"),
+        ("nederlands", "nl"),
+        ("turkish", "tr"),
+        ("türkçe", "tr"),
+        ("swedish", "sv"),
+        ("svenska", "sv"),
+        ("czech", "cs"),
+        ("čeština", "cs"),
+        ("romanian", "ro"),
+        ("hungarian", "hu"),
+        ("magyar", "hu"),
+        ("finnish", "fi"),
+        ("suomi", "fi"),
+        ("danish", "da"),
+        ("dansk", "da"),
+        ("norwegian", "no"),
+        ("norsk", "no"),
+        ("greek", "el"),
+        ("ελληνικά", "el"),
+        ("hebrew", "he"),
+        ("arabic", "ar"),
+        ("japanese", "ja"),
+        ("korean", "ko"),
+        ("chinese", "zh"),
+        ("belarusian", "be"),
+        ("bulgarian", "bg"),
+        ("serbian", "sr"),
+        ("kazakh", "kk"),
+        ("georgian", "ka"),
+        ("armenian", "hy"),
+    ];
+    // Bare layout/country codes, including the ones whose code is not the
+    // language code (`us` and `gb` are English, `ua` is Ukrainian).
+    const CODES: &[(&str, &str)] = &[
+        ("us", "en"),
+        ("gb", "en"),
+        ("ua", "uk"),
+        ("de", "de"),
+        ("at", "de"),
+        ("fr", "fr"),
+        ("es", "es"),
+        ("it", "it"),
+        ("pt", "pt"),
+        ("br", "pt"),
+        ("pl", "pl"),
+        ("nl", "nl"),
+        ("tr", "tr"),
+        ("se", "sv"),
+        ("cz", "cs"),
+        ("ro", "ro"),
+        ("hu", "hu"),
+        ("fi", "fi"),
+        ("dk", "da"),
+        ("no", "no"),
+        ("gr", "el"),
+        ("il", "he"),
+        ("jp", "ja"),
+        ("kr", "ko"),
+        ("cn", "zh"),
+        ("by", "be"),
+        ("bg", "bg"),
+        ("rs", "sr"),
+        ("kz", "kk"),
+        ("ge", "ka"),
+        ("am", "hy"),
+        ("en", "en"),
+        ("ru", "ru"),
+        ("uk", "uk"),
+    ];
+    // Variant suffixes like "(no dead keys)" do not change the language.
+    let base = lower.split('(').next().unwrap_or(lower).trim();
+    let matches = |name: &str| base == name || base.starts_with(&format!("{name} "));
+    if let Some((_, code)) = NAMES.iter().find(|(name, _)| matches(name)) {
+        return Some(code);
+    }
+    CODES
+        .iter()
+        .find(|(code, _)| *code == base)
+        .map(|(_, language)| *language)
 }
 
 /// Path to the executable of a process, if readable.
@@ -1770,7 +1891,11 @@ mod tests {
         assert_eq!(layout_for_name("English (US)", 0).language, "en");
         assert_eq!(layout_for_name("Russian", 1).language, "ru");
         assert_eq!(layout_for_name("Ukrainian", 2).language, "uk");
-        assert_eq!(layout_for_name("German", 3).language, "unknown");
+        assert_eq!(layout_for_name("German (no dead keys)", 3).language, "de");
+        assert_eq!(layout_for_name("French", 4).language, "fr");
+        assert_eq!(layout_for_name("us", 5).language, "en");
+        assert_eq!(layout_for_name("ua", 6).language, "uk");
+        assert_eq!(layout_for_name("Klingon", 7).language, "unknown");
     }
 
     #[test]

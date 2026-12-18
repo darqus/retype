@@ -1947,38 +1947,97 @@ pub(crate) fn convert_selected_text(
 
 /// Switch to the layout of `text`, by its script, when possible.
 fn switch_layout_for_text(platform: &mut impl LayoutController, text: &str) {
-    let language = match text_language(text) {
-        Some(language) => language,
-        None => return,
+    let Some(target) = text_language(text) else {
+        return;
     };
-    if let Some(id) = group_for_language(platform, language) {
+    if let Some(id) = group_for_text_language(platform, target) {
         if let Err(error) = platform.set_layout(&id) {
             eprintln!("retype: could not switch layout: {error}");
         }
     }
 }
 
-/// Layout language a text belongs to, by the script of its last letters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TextScript {
+    Latin,
+    Cyrillic,
+}
+
+/// Layout language hint for `text`, by the script of its last letters.
 ///
-/// The last script is what the user will most likely type next.
+/// The last script is what the user will most likely type next. For Cyrillic,
+/// Ukrainian-specific letters are distinguished; other Cyrillic is reported as
+/// generic Cyrillic so a configured non-ru Cyrillic layout can be selected.
 pub(crate) fn text_language(text: &str) -> Option<&'static str> {
-    let mut language = None;
+    let mut script: Option<TextScript> = None;
+    let mut cyrillic_hint: Option<&'static str> = None;
     for c in text.chars() {
         if matches!(c, 'і' | 'ї' | 'є' | 'ґ' | 'І' | 'Ї' | 'Є' | 'Ґ') {
-            language = Some("uk");
+            script = Some(TextScript::Cyrillic);
+            cyrillic_hint = Some("uk");
         } else if matches!(c, 'ё' | 'ъ' | 'ы' | 'э' | 'Ё' | 'Ъ' | 'Ы' | 'Э') {
-            language = Some("ru");
+            script = Some(TextScript::Cyrillic);
+            cyrillic_hint = Some("ru");
         } else if ('\u{0400}'..='\u{04ff}').contains(&c) {
-            // Ambiguous Cyrillic (shared by ru/uk/bg/...): keep the previous
-            // Cyrillic decision, or default to Russian for backward compat.
-            if !matches!(language, Some("uk") | Some("ru")) {
-                language = Some("ru");
+            script = Some(TextScript::Cyrillic);
+            if cyrillic_hint.is_none() {
+                // Backward-compatible default for ambiguous Cyrillic.
+                cyrillic_hint = Some("ru");
             }
-        } else if c.is_ascii_alphabetic() {
-            language = Some("en");
+        } else if c.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(&c) {
+            // Latin letters, including extended Latin (de/fr/pl/...).
+            script = Some(TextScript::Latin);
+            cyrillic_hint = None;
         }
     }
-    language
+    match script {
+        Some(TextScript::Latin) => Some("latin"),
+        Some(TextScript::Cyrillic) => Some(cyrillic_hint.unwrap_or("ru")),
+        None => None,
+    }
+}
+
+fn group_for_text_language(platform: &impl LayoutController, hint: &str) -> Option<String> {
+    let layouts = platform.layouts().ok()?;
+    if let Some(id) = group_for_language(platform, hint) {
+        return Some(id);
+    }
+    match hint {
+        "uk" | "ru" | "cyrillic" => layouts
+            .into_iter()
+            .find(|layout| {
+                matches!(
+                    layout.language.as_deref(),
+                    Some("ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "mn")
+                )
+            })
+            .map(|layout| layout.id),
+        "latin" => layouts
+            .into_iter()
+            .find(|layout| {
+                matches!(
+                    layout.language.as_deref(),
+                    Some(
+                        "en" | "de"
+                            | "fr"
+                            | "es"
+                            | "it"
+                            | "pt"
+                            | "pl"
+                            | "nl"
+                            | "tr"
+                            | "sv"
+                            | "cs"
+                            | "ro"
+                            | "hu"
+                            | "fi"
+                            | "da"
+                    )
+                )
+            })
+            .map(|layout| layout.id),
+        _ => None,
+    }
 }
 
 /// Wayland variant of [`convert_selected_text`].
@@ -3277,10 +3336,10 @@ mod tests {
     #[test]
     fn the_selection_language_follows_the_script() {
         assert_eq!(text_language("привет"), Some("ru"));
-        assert_eq!(text_language("hello"), Some("en"));
+        assert_eq!(text_language("hello"), Some("latin"));
         // The last script wins in mixed text.
         assert_eq!(text_language("hello мир"), Some("ru"));
-        assert_eq!(text_language("мир hello"), Some("en"));
+        assert_eq!(text_language("мир hello"), Some("latin"));
         assert_eq!(text_language("123 !?"), None);
         assert_eq!(text_language(""), None);
         assert_eq!(text_language("привіт"), Some("uk"));

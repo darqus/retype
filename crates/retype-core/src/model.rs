@@ -456,12 +456,15 @@ fn is_vowel(c: char) -> bool {
             | 'є'
             | 'ю'
             | 'я'
-            | 'a'
-            | 'e'
-            | 'i'
-            | 'o'
-            | 'u'
-            | 'y'
+            // Latin vowels, including the accented forms of common
+            // European layouts.
+            | 'a' | 'e' | 'i' | 'o' | 'u' | 'y'
+            | 'ä' | 'å' | 'æ' | 'ą'
+            | 'è' | 'é' | 'ê' | 'ë' | 'ę' | 'ė'
+            | 'ì' | 'í' | 'î' | 'ï' | 'į'
+            | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ő'
+            | 'ù' | 'ú' | 'û' | 'ü' | 'ű' | 'ų'
+            | 'ý' | 'ÿ' | 'œ'
     )
 }
 
@@ -564,6 +567,16 @@ back
         assert!(model.has_word("CAB"));
         assert!(model.has_prefix("ba"));
         assert!(model.has_forbidden_prefix("xyz"));
+    }
+
+    #[test]
+    fn accented_latin_vowels_count_as_vowels() {
+        for vowel in ['ä', 'ö', 'ü', 'é', 'ą', 'œ'] {
+            assert!(is_vowel(vowel), "{vowel:?}");
+        }
+        for consonant in ['ß', 'ñ', 'ç'] {
+            assert!(!is_vowel(consonant), "{consonant:?}");
+        }
     }
 
     #[test]

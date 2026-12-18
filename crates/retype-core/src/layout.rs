@@ -470,6 +470,33 @@ shifted = QWERTZ
     }
 
     #[test]
+    fn german_layout_swaps_the_physical_y_and_z() {
+        let german = Layout::from_key_strings(
+            "de",
+            "Deutsch (QWERTZ)",
+            "de",
+            "^1234567890ß´qwertzuiopü+#asdfghjklöäyxcvbnm,.-",
+            "°!\"§$%&/()=?`QWERTZUIOPÜ*'ASDFGHJKLÖÄYXCVBNM;:_",
+        );
+        let pair = LayoutPair::new(english_layout(), german);
+        // The German `z` sits on the US `y` key, and the other way around.
+        assert_eq!(
+            pair.convert_from("zuerst", "de", ConversionMode::Text)
+                .unwrap(),
+            "yuerst"
+        );
+        assert_eq!(
+            pair.convert_from("y", "en", ConversionMode::Text).unwrap(),
+            "z"
+        );
+        assert_eq!(
+            pair.convert_from("yuerst", "en", ConversionMode::Text)
+                .unwrap(),
+            "zuerst"
+        );
+    }
+
+    #[test]
     fn text_mode_preserves_prose_punctuation() {
         let pair = pair();
         assert_eq!(

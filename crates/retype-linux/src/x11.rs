@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::thread;
 use std::time::Duration;
 
-use retype_core::layout::{english_layout, russian_layout, ukrainian_layout, Layout};
+use retype_core::layout::{english_layout, russian_layout, ukrainian_layout, KeySlot, Layout};
 use retype_platform::{
     restore_clipboard, AppContext, AppContextProvider, Clipboard, HotkeyKey, InputEvent, Key,
     KeyCapture, KeyEvent, LayoutController, LayoutInfo, Modifier, PlatformError, Result,
@@ -261,6 +261,9 @@ impl X11Keymap {
     }
 
     fn lookup(&self, layout: &Layout, c: char) -> Option<(Keycode, bool)> {
+        if c == NO_CHAR {
+            return None;
+        }
         // The layout tables describe character keys only; Space is a special
         // key and is not one of the slots.
         if c == ' ' {
@@ -305,7 +308,8 @@ impl X11Keymap {
         } else {
             shift
         };
-        Some(if shifted { key.shifted } else { key.unshifted })
+        let character = if shifted { key.shifted } else { key.unshifted };
+        (character != NO_CHAR).then_some(character)
     }
 }
 
@@ -1724,8 +1728,7 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
         Err(_) => return Ok(default_group_layouts()),
     };
     let atoms = reply.value_list.groups.unwrap_or_default();
-    let mut layouts = Vec::new();
-    let mut infos = Vec::new();
+    let mut names = Vec::new();
     for (index, atom) in atoms.into_iter().enumerate() {
         let name = if atom == x11rb::NONE {
             format!("Group {index}")
@@ -1737,7 +1740,22 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
                 .map_err(xerr)?;
             String::from_utf8_lossy(&reply.name).into_owned()
         };
-        let layout = layout_for_name(&name, index);
+        names.push(name);
+    }
+    if names.is_empty() {
+        return Ok(default_group_layouts());
+    }
+    // The XKB keymap is the source of truth for the characters each group
+    // produces; the names only provide the language tag.
+    let keys = xkb_group_keys(conn, names.len());
+    let mut layouts = Vec::new();
+    let mut infos = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let mut layout = layout_for_name(name, index);
+        if let Some(Some(group_keys)) = keys.get(index) {
+            layout.keys = group_keys.clone();
+            layout.name = name.clone();
+        }
         infos.push(LayoutInfo {
             id: index.to_string(),
             name: name.clone(),
@@ -1745,10 +1763,112 @@ fn group_layouts(conn: &RustConnection) -> Result<(Vec<Layout>, Vec<LayoutInfo>)
         });
         layouts.push(layout);
     }
-    if layouts.is_empty() {
-        return Ok(default_group_layouts());
-    }
     Ok((layouts, infos))
+}
+
+/// Placeholder for a slot whose character is not available.
+///
+/// Used for dead keys and unconvertible keysyms; capture reports no character
+/// and injection skips the slot.
+const NO_CHAR: char = '\0';
+
+/// Slot key maps for each XKB group, when the server keymap can be read.
+///
+/// A group is used only when enough of its slots convert to letters; legacy
+/// keysym ranges (for example Cyrillic) are not converted yet, so those groups
+/// keep the bundled layout instead.
+fn xkb_group_keys(conn: &RustConnection, groups: usize) -> Vec<Option<Vec<KeySlot>>> {
+    let min = conn.setup().min_keycode;
+    let max = conn.setup().max_keycode;
+    let reply = conn
+        .xkb_get_map(
+            XKB_CORE_KEYBOARD,
+            xkb::MapPart::from(0u16),
+            xkb::MapPart::KEY_SYMS,
+            0,
+            0,
+            min,
+            max - min + 1,
+            0,
+            0,
+            0,
+            0,
+            xkb::VMod::from(0u16),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        )
+        .map_err(xerr)
+        .and_then(|cookie| cookie.reply().map_err(xerr));
+    let Ok(reply) = reply else {
+        return vec![None; groups];
+    };
+    let Some(syms) = reply.map.syms_rtrn else {
+        return vec![None; groups];
+    };
+    group_keys_from_syms(&syms, min, groups)
+}
+
+/// Slot key maps per group from the XKB symbol maps, one per keycode.
+fn group_keys_from_syms(
+    syms: &[xkb::KeySymMap],
+    min: Keycode,
+    groups: usize,
+) -> Vec<Option<Vec<KeySlot>>> {
+    let mut result = Vec::with_capacity(groups);
+    for group in 0..groups {
+        let mut keys = Vec::with_capacity(SLOT_KEYCODES.len());
+        let mut letters = 0usize;
+        for keycode in SLOT_KEYCODES {
+            let key = syms
+                .get((keycode - min) as usize)
+                .map(|map| {
+                    // Groups are padded to the widest key type, so each group
+                    // starts at `group * width` and level 0/1 are the plain
+                    // and shifted characters.
+                    let base = group * map.width as usize;
+                    let unshifted = map
+                        .syms
+                        .get(base)
+                        .copied()
+                        .and_then(keysym_char)
+                        .unwrap_or(NO_CHAR);
+                    let shifted = map
+                        .syms
+                        .get(base + 1)
+                        .copied()
+                        .and_then(keysym_char)
+                        .unwrap_or(NO_CHAR);
+                    if unshifted.is_alphabetic() {
+                        letters += 1;
+                    }
+                    KeySlot::new(unshifted, shifted)
+                })
+                .unwrap_or(KeySlot::new(NO_CHAR, NO_CHAR));
+            keys.push(key);
+        }
+        // Reject groups that are mostly unconvertible (legacy Cyrillic and
+        // other non-Latin keysyms), keeping the bundled layout for them.
+        result.push((letters >= SLOT_KEYCODES.len() / 3).then_some(keys));
+    }
+    result
+}
+
+/// Character for an X11 keysym.
+///
+/// Handles Latin-1, which covers most European layouts, and the explicit
+/// Unicode keysyms. Legacy script keysyms (Cyrillic, Greek, ...) return
+/// `None` for now.
+fn keysym_char(keysym: Keysym) -> Option<char> {
+    match keysym {
+        0x0020..=0x007e | 0x00a0..=0x00ff => char::from_u32(keysym),
+        0x20ac => Some('€'),
+        0x0100_0000..=0x0110_ffff => char::from_u32(keysym & 0x00ff_ffff),
+        _ => None,
+    }
 }
 
 fn layout_for_name(name: &str, index: usize) -> Layout {
@@ -1921,6 +2041,42 @@ mod tests {
     }
 
     #[test]
+    fn keysyms_convert_to_characters() {
+        assert_eq!(keysym_char(0x61), Some('a'));
+        assert_eq!(keysym_char(0xf6), Some('ö'));
+        assert_eq!(keysym_char(0x20ac), Some('€'));
+        assert_eq!(keysym_char(0x0100_0436), Some('ж'));
+        // Legacy Cyrillic and dead keys are not plain characters.
+        assert_eq!(keysym_char(0x06ca), None);
+        assert_eq!(keysym_char(0xfe52), None);
+    }
+
+    #[test]
+    fn xkb_syms_build_group_layouts() {
+        let en = english_layout();
+        let min = 8u8;
+        let mut maps = vec![xkb::KeySymMap::default(); 256 - min as usize];
+        for (slot, keycode) in SLOT_KEYCODES.iter().enumerate() {
+            let key = &en.keys[slot];
+            maps[(*keycode - min) as usize] = xkb::KeySymMap {
+                kt_index: [2, 2, 0, 0],
+                group_info: 2,
+                width: 2,
+                syms: vec![
+                    key.unshifted as Keysym,
+                    key.shifted as Keysym,
+                    // Legacy Cyrillic keysyms are not converted yet.
+                    0x06ca,
+                    0x06ca,
+                ],
+            };
+        }
+        let groups = group_keys_from_syms(&maps, min, 2);
+        assert_eq!(groups[0].as_ref(), Some(&en.keys));
+        assert_eq!(groups[1], None);
+    }
+
+    #[test]
     fn canonical_slots_have_standard_keycodes() {
         let en = english_layout();
         assert_eq!(SLOT_KEYCODES.len(), en.keys.len());
@@ -1961,6 +2117,23 @@ mod tests {
         assert!(platform.keymap.shift != 0);
         assert!(platform.keymap.backspace != 0);
         assert!(platform.keymap.slot_keycodes.iter().all(Option::is_some));
+        for layout in &platform.layouts {
+            assert_eq!(layout.keys.len(), SLOT_KEYCODES.len(), "{}", layout.name);
+        }
+        if platform.layouts[0].name.contains("English") {
+            assert_eq!(platform.layouts[0].keys, english_layout().keys);
+        }
+        if platform.layouts[0].name.contains("German") {
+            // Independently derived from the XKB de(nodeadkeys) symbols.
+            let german = Layout::from_key_strings(
+                "de",
+                "German",
+                "de",
+                "^1234567890ß´qwertzuiopü+#asdfghjklöäyxcvbnm,.-",
+                "°!\"§$%&/()=?`QWERTZUIOPÜ*'ASDFGHJKLÖÄYXCVBNM;:_",
+            );
+            assert_eq!(platform.layouts[0].keys, german.keys);
+        }
 
         // Caps Lock inverts Shift for letters, in capture and in planning.
         let layout = platform.layouts[0].clone();

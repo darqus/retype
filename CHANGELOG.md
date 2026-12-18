@@ -33,6 +33,9 @@ Current in-development version: 0.1.0.
 - X11 layout names are mapped to language tags for common languages
   (German, French, ...), and the indicator shows the language text when it
   has no flag for it.
+- X11 key slots use the standard physical keycodes, so capture and injection
+  no longer assume the first layout is US QWERTY (for example German, where
+  `y` and `z` are swapped).
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

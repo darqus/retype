@@ -688,6 +688,93 @@ fn run_sandbox(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Types text by pressing physical keys through XTEST.
+///
+/// Unlike `xdotool type`, this never remaps a keycode to fit a character into
+/// the active group: the X server's current keyboard layout decides what the
+/// pressed keys produce, exactly like a user typing on the keyboard.
+struct PhysicalTyper {
+    conn: x11rb::rust_connection::RustConnection,
+    root: x11rb::protocol::xproto::Window,
+    keys: std::collections::HashMap<u32, (u8, bool)>,
+    shift: u8,
+}
+
+impl PhysicalTyper {
+    fn connect(display: &str) -> Result<Self, String> {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt as _;
+
+        let (conn, screen) = x11rb::connect(Some(display)).map_err(|error| error.to_string())?;
+        let root = conn.setup().roots[screen].root;
+        let min = conn.setup().min_keycode;
+        let max = conn.setup().max_keycode;
+        let reply = conn
+            .get_keyboard_mapping(min, max - min + 1)
+            .map_err(|error| error.to_string())?
+            .reply()
+            .map_err(|error| error.to_string())?;
+        let per = reply.keysyms_per_keycode as usize;
+        let mut keys = std::collections::HashMap::new();
+        // Group 1 only: level 0 is the plain key, level 1 with Shift.
+        for keycode in min..=max {
+            for (level, shift) in [(0usize, false), (1, true)] {
+                let offset = (keycode - min) as usize * per + level;
+                if let Some(keysym) = reply.keysyms.get(offset).copied() {
+                    keys.entry(keysym).or_insert((keycode, shift));
+                }
+            }
+        }
+        let shift = keys.get(&0xffe1).map(|(code, _)| *code).unwrap_or(50);
+        Ok(Self {
+            conn,
+            root,
+            keys,
+            shift,
+        })
+    }
+
+    fn press(&self, keycode: u8, press: bool) -> Result<(), String> {
+        use x11rb::protocol::xproto::{KEY_PRESS_EVENT, KEY_RELEASE_EVENT};
+        use x11rb::protocol::xtest::ConnectionExt as _;
+
+        let event_type = if press {
+            KEY_PRESS_EVENT
+        } else {
+            KEY_RELEASE_EVENT
+        };
+        self.conn
+            .xtest_fake_input(event_type, keycode, 0, self.root, 0, 0, 0)
+            .map_err(|error| error.to_string())?
+            .check()
+            .map_err(|error| error.to_string())
+    }
+
+    fn type_char(&self, c: char) -> Result<(), String> {
+        use x11rb::connection::Connection;
+
+        let keysym = match c {
+            '\n' => 0xff0d, // Return
+            c if (c as u32) <= 0xff => c as u32,
+            _ => return Err(format!("no group-1 keysym for {c:?}")),
+        };
+        let (keycode, shift) = self
+            .keys
+            .get(&keysym)
+            .copied()
+            .ok_or_else(|| format!("no key for {c:?}"))?;
+        if shift {
+            self.press(self.shift, true)?;
+        }
+        self.press(keycode, true)?;
+        self.press(keycode, false)?;
+        if shift {
+            self.press(self.shift, false)?;
+        }
+        self.conn.flush().map_err(|error| error.to_string())
+    }
+}
+
 fn run_x11(args: &[String]) -> Result<(), String> {
     let options = parse_x11_args(args)?;
     let display = match options.display.clone() {
@@ -819,32 +906,28 @@ fn run_x11(args: &[String]) -> Result<(), String> {
         // Give the daemon time to connect and select raw key events: keys
         // typed before that are never delivered to it.
         thread::sleep(Duration::from_millis(1500));
+        let typer = PhysicalTyper::connect(&display)?;
         for c in options.text.chars() {
-            match c {
-                '&' => {
-                    let _ = xdotool(&display, &["key", "--clearmodifiers", "shift+7"])?;
-                }
-                ' ' => {
-                    let _ = xdotool(&display, &["key", "--clearmodifiers", "space"])?;
-                    thread::sleep(Duration::from_millis(
-                        options.delay.saturating_mul(2).max(300),
-                    ));
-                }
-                '\n' => {
-                    let _ = xdotool(&display, &["key", "--clearmodifiers", "Return"])?;
-                }
-                c => {
-                    let _ = xdotool(
-                        &display,
-                        &[
-                            "type",
-                            "--delay",
-                            &options.delay.to_string(),
-                            "--",
-                            &c.to_string(),
-                        ],
-                    )?;
-                }
+            // Physical keys: the active layout decides the produced
+            // character, so a layout switch mid-text behaves like a user.
+            if typer.type_char(c).is_err() {
+                let _ = xdotool(
+                    &display,
+                    &[
+                        "type",
+                        "--delay",
+                        &options.delay.to_string(),
+                        "--",
+                        &c.to_string(),
+                    ],
+                )?;
+            }
+            if c == ' ' {
+                thread::sleep(Duration::from_millis(
+                    options.delay.saturating_mul(2).max(300),
+                ));
+            } else {
+                thread::sleep(Duration::from_millis(options.delay));
             }
         }
         thread::sleep(Duration::from_millis(1500));

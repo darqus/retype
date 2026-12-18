@@ -17,6 +17,8 @@ pub struct EvdevKey {
     pub keycode: u16,
     /// Whether Shift must be held.
     pub shift: bool,
+    /// Whether AltGr must be held.
+    pub altgr: bool,
 }
 
 /// Keymap view for the Wayland backend.
@@ -52,7 +54,8 @@ impl WaylandKeymap {
         group: usize,
     ) -> Option<char> {
         let x11 = x11_keycode(evdev_keycode)?;
-        self.x11.character_for_keycode(x11, shift, caps_lock, group)
+        self.x11
+            .character_for_keycode(x11, shift, caps_lock, false, group)
     }
 
     /// Plan the evdev keys needed to type `text` in the active layout.
@@ -85,6 +88,7 @@ fn evdev_key(key: PlannedKey) -> Option<EvdevKey> {
     Some(EvdevKey {
         keycode: u16::from(keycode),
         shift: key.shift,
+        altgr: key.altgr,
     })
 }
 
@@ -104,12 +108,14 @@ mod tests {
         let planned = PlannedKey {
             keycode: 38,
             shift: true,
+            altgr: false,
         };
         assert_eq!(
             evdev_key(planned),
             Some(EvdevKey {
                 keycode: 30,
-                shift: true
+                shift: true,
+                altgr: false,
             })
         );
     }
@@ -119,7 +125,8 @@ mod tests {
         assert_eq!(
             evdev_key(PlannedKey {
                 keycode: 7,
-                shift: false
+                shift: false,
+                altgr: false,
             }),
             None
         );

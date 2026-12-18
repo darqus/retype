@@ -117,6 +117,26 @@ mod tests {
     }
 
     #[test]
+    fn converts_with_configured_pair() {
+        let pair = retype_core::layout::LayoutPair::new(
+            retype_core::layout::english_layout(),
+            retype_core::layout::ukrainian_layout(),
+        );
+        assert_eq!(
+            SelectionTool::Convert
+                .apply_with_pair("ghbdsn", Some("en"), &pair)
+                .unwrap(),
+            Some("привіт".to_string())
+        );
+        assert_eq!(
+            SelectionTool::Convert
+                .apply_with_pair("привіт", Some("uk"), &pair)
+                .unwrap(),
+            Some("ghbdsn".to_string())
+        );
+    }
+
+    #[test]
     fn transliterates_in_the_text_direction() {
         assert_eq!(
             SelectionTool::Transliterate.apply("привет", None).unwrap(),

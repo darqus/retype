@@ -433,15 +433,15 @@ impl Engine {
         let Some(active_lang) = self.detector.lang_index(&active.language) else {
             return EngineAction::None;
         };
-        // Typo corrections come before layout switching, after rules and
-        // snippets.
-        if is_final && self.autocorrect {
-            if let Some(fixed) = self
-                .autocorrect_caps
-                .then(|| crate::caps::fix_capitalization(&token.core))
-                .flatten()
-            {
-                let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
+        // A capitalization repair is deferred while the token may still be a
+        // word typed in the wrong layout: `GHbdtn` should become `Привет`,
+        // not `Ghbdtn`. Only a repair that yields a known word is final here.
+        let caps_fixed = (is_final && self.autocorrect && self.autocorrect_caps)
+            .then(|| crate::caps::fix_capitalization(&token.core))
+            .flatten();
+        if let Some(fixed) = &caps_fixed {
+            if self.detector.knows(fixed, &active.language) {
+                let fixed_raw = replace_core(&token.raw, &token.core, fixed);
                 return self.commit(
                     self.active_layout.clone(),
                     format!("{}{suffix}", token.raw),
@@ -449,6 +449,10 @@ impl Engine {
                     false,
                 );
             }
+        }
+        // Typo corrections come before layout switching, after rules and
+        // snippets.
+        if is_final && self.autocorrect && caps_fixed.is_none() {
             if let Some(corrected) = self
                 .autocorrect_nearest
                 .then(|| self.detector.correct(&token.core, active_lang))
@@ -513,6 +517,13 @@ impl Engine {
                 .pair
                 .convert_from(&token.core, &active_id, ConversionMode::Strict)
                 .unwrap_or_else(|| converted.clone());
+            // Repair the capitalization of the switched word too, so the
+            // doubled capital that came from the wrong layout is fixed.
+            let converted_core = if caps_fixed.is_some() {
+                crate::caps::fix_capitalization(&converted_core).unwrap_or(converted_core)
+            } else {
+                converted_core
+            };
             let converted_raw =
                 self.raw_with_surroundings(&token.raw, &token.core, &converted_core, &active_id);
             // A decision before the word ends has to switch the layout now:
@@ -543,6 +554,17 @@ impl Engine {
                 target_id,
                 format!("{}{suffix}", token.raw),
                 format!("{converted_raw}{suffix}"),
+                false,
+            );
+        }
+
+        // No switch: keep the capitalization repair in the active layout.
+        if let Some(fixed) = caps_fixed {
+            let fixed_raw = replace_core(&token.raw, &token.core, &fixed);
+            return self.commit(
+                self.active_layout.clone(),
+                format!("{}{suffix}", token.raw),
+                format!("{fixed_raw}{suffix}"),
                 false,
             );
         }
@@ -949,6 +971,34 @@ mod tests {
                 cursor_from_end: None,
             }
         );
+    }
+
+    #[test]
+    fn fixes_a_duplicated_capital_in_another_layout() {
+        // `GHbdtn` is `Привет` typed on the English layout with a stuck Shift
+        // on the first two letters: the layout switch wins over an in-place
+        // `Ghbdtn` repair.
+        let mut engine = Engine::default_ru_en();
+        assert!(engine.set_active_layout("en"));
+        assert_eq!(
+            type_text(&mut engine, "GHbdtn "),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "GHbdtn ".into(),
+                converted: "Привет ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn keeps_short_mixed_case_abbreviations() {
+        // The original leaves `СПб` and `МГц` alone.
+        let mut engine = Engine::default_ru_en();
+        assert!(engine.set_active_layout("ru"));
+        assert_eq!(type_text(&mut engine, "СПб "), EngineAction::None);
+        assert_eq!(type_text(&mut engine, "МГц "), EngineAction::None);
     }
 
     #[test]

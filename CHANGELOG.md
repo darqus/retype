@@ -131,7 +131,8 @@ Current in-development version: 0.1.0.
   draws chords as keycaps; clicking a chord edits it in place (Enter applies,
   Escape cancels), and a collision is reported next to the row.
 - Settings rows keep their fields aligned: long labels wrap instead of being
-  clipped, and the per-event sounds table uses readable event names.
+  clipped, input fields and combo boxes keep a fixed width, and the per-event
+  sounds table uses readable event names.
 
 ### Fixed
 

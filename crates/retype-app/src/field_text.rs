@@ -47,20 +47,41 @@ impl FieldText {
                 else {
                     return;
                 };
+                // The tree scan takes a while, so its result is reused.
+                let mut cached: Option<(ObjectRef, std::time::Instant)> = None;
+                const CACHE_TTL: Duration = Duration::from_secs(2);
                 while let Ok(Request::Around { max, reply }) = receiver.recv() {
-                    let object = focused.lock().ok().and_then(|slot| slot.clone());
-                    if debug() {
-                        eprintln!("retype: field text: focused object {object:?}");
-                    }
-                    let snapshot = match object {
-                        Some(object) => {
-                            futures_lite::future::block_on(read(&connection, &object, max))
+                    let mut object = focused.lock().ok().and_then(|slot| slot.clone());
+                    let mut from_cache = false;
+                    if object.is_none() {
+                        if let Some((cached_object, at)) = &cached {
+                            if at.elapsed() < CACHE_TTL {
+                                object = Some(cached_object.clone());
+                                from_cache = true;
+                            }
                         }
-                        // The focus monitor sees nothing when the toolkit does
-                        // not emit focus events; the tree still knows which
-                        // object has the focus.
-                        None => futures_lite::future::block_on(read_focused(&connection, max)),
+                    }
+                    // The focus monitor sees nothing when the toolkit does not
+                    // emit focus events; the tree still knows which object has
+                    // the focus.
+                    if object.is_none() {
+                        object = futures_lite::future::block_on(find_focused(&connection));
+                        if debug() {
+                            eprintln!("retype: field text: scanned object {object:?}");
+                        }
+                        cached = object
+                            .clone()
+                            .map(|cached_object| (cached_object, std::time::Instant::now()));
+                    }
+                    let snapshot = match &object {
+                        Some(object) => {
+                            futures_lite::future::block_on(read(&connection, object, max))
+                        }
+                        None => None,
                     };
+                    if snapshot.is_none() && from_cache {
+                        cached = None;
+                    }
                     let _ = reply.send(snapshot);
                 }
             })
@@ -90,14 +111,18 @@ fn debug() -> bool {
 }
 
 /// Objects visited by one focused-object scan.
-const SCAN_LIMIT: usize = 400;
+const SCAN_LIMIT: usize = 2000;
 
 /// Read the text of the object that has the keyboard focus.
 ///
 /// Walks the accessibility tree from the registry root and returns the first
 /// focused object with readable text. Slower than following focus events, so
 /// it is only the fallback when the monitor has no object.
-async fn read_focused(connection: &AccessibilityConnection, max: usize) -> Option<Snapshot> {
+///
+/// The walk is round-robin over the applications: a browser's tree alone is
+/// larger than the scan limit, so visiting one application depth-first would
+/// never reach another one.
+async fn find_focused(connection: &AccessibilityConnection) -> Option<ObjectRef> {
     let conn = connection.connection();
     let bus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
     let registry = zbus::names::BusName::try_from("org.a11y.atspi.Registry").ok()?;
@@ -106,34 +131,50 @@ async fn read_focused(connection: &AccessibilityConnection, max: usize) -> Optio
         name,
         path: "/org/a11y/atspi/accessible/root".try_into().ok()?,
     };
-    let mut queue = vec![root];
+    let mut apps: Vec<std::collections::VecDeque<ObjectRef>> =
+        vec![std::collections::VecDeque::from(vec![root])];
     let mut seen = 0;
-    while let Some(object) = queue.pop() {
-        seen += 1;
-        if seen > SCAN_LIMIT {
-            break;
-        }
-        let builder = AccessibleProxy::builder(conn)
-            .destination(object.name.clone())
-            .and_then(|builder| builder.path(object.path.clone()));
-        let Ok(builder) = builder else {
-            continue;
-        };
-        let Ok(proxy) = builder.build().await else {
-            continue;
-        };
-        if let Ok(children) = proxy.get_children().await {
-            queue.extend(children);
-        }
-        if let Ok(state) = proxy.get_state().await {
-            if state.contains(atspi::State::Focused) {
-                if let Some(snapshot) = read(connection, &object, max).await {
-                    return Some(snapshot);
+    loop {
+        let mut progressed = false;
+        for queue in apps.iter_mut() {
+            let Some(object) = queue.pop_front() else {
+                continue;
+            };
+            progressed = true;
+            seen += 1;
+            if seen > SCAN_LIMIT {
+                return None;
+            }
+            let builder = AccessibleProxy::builder(conn)
+                .destination(object.name.clone())
+                .and_then(|builder| builder.path(object.path.clone()));
+            let Ok(builder) = builder else {
+                continue;
+            };
+            let Ok(proxy) = builder.build().await else {
+                continue;
+            };
+            if let Ok(children) = proxy.get_children().await {
+                queue.extend(children);
+            }
+            if let Ok(state) = proxy.get_state().await {
+                if state.contains(atspi::State::Focused) {
+                    return Some(object);
                 }
             }
         }
+        if !progressed {
+            return None;
+        }
+        // Each application is its own queue after the first round.
+        if apps.len() == 1 && apps[0].len() > 1 {
+            let children: Vec<ObjectRef> = apps[0].drain(..).collect();
+            apps = children
+                .into_iter()
+                .map(|child| std::collections::VecDeque::from(vec![child]))
+                .collect();
+        }
     }
-    None
 }
 
 async fn read(
@@ -282,8 +323,10 @@ mod tests {
         );
         // The focused-object scan must find the same typed text without any
         // focus event.
-        let scanned = futures_lite::future::block_on(read_focused(&connection, 64))
-            .expect("the focused object");
+        let scanned =
+            futures_lite::future::block_on(find_focused(&connection)).expect("the focused object");
+        let scanned = futures_lite::future::block_on(read(&connection, &scanned, 64))
+            .expect("the scanned text");
         assert!(
             scanned.before_caret.contains("hello"),
             "unexpected scan text: {:?}",

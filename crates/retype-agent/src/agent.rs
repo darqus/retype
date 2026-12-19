@@ -349,6 +349,11 @@ impl Agent {
         self.engine.take_learnable_word()
     }
 
+    /// Take the last token that ended.
+    pub fn take_last_token(&mut self) -> Option<String> {
+        self.engine.take_last_token()
+    }
+
     /// Teach the detector a word of the active language.
     pub fn learn_word(&mut self, word: &str) -> bool {
         self.engine.learn_word(word)

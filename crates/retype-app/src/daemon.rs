@@ -15,14 +15,14 @@ use retype_agent::{
 };
 use retype_config::suggestions::Suggestions;
 use retype_config::Config;
-use retype_core::layout::{Layout, LayoutPair};
+use retype_core::layout::{ConversionMode, Layout, LayoutPair};
 use retype_core::learning::Suggestion;
 use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
 use retype_core::snippets::SnippetTrigger;
 use retype_linux::session::SessionInfo;
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
-    AppContextProvider, Clipboard as _, InjectionMode, Key, LayoutController, LayoutInfo,
+    AppContextProvider, Clipboard as _, InjectionMode, Key, KeyEvent, LayoutController, LayoutInfo,
     PasteShortcut, Result as PlatformResult, SecureInputProvider, TextInjector,
 };
 use retype_wayland::WaylandInput;
@@ -2423,6 +2423,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
     let mut word_offer: Option<WordOffer> = None;
+    let mut last_reconcile = Instant::now() - Duration::from_secs(2);
     let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
@@ -2732,9 +2733,25 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 // Escape right after a switch cancels it.
                 agent.on_hotkey("undo-conversion")
             } else {
-                let action = agent.on_key(event);
+                let terminator = event.key.clone();
+                let mut result = agent.on_key(event);
                 offer_word(&mut agent, &config, &mut word_offer);
-                action
+                // Once a second, check the field text against the assumed
+                // layout; a mismatch means the application is on another
+                // layout than the compositor reported.
+                if matches!(result, AgentAction::None)
+                    && last_reconcile.elapsed() >= Duration::from_secs(1)
+                {
+                    last_reconcile = Instant::now();
+                    if let Some(token) = agent.take_last_token() {
+                        if let Some(fixed) =
+                            reconcile_field(&mut agent, &token, &terminator, field_text.as_ref())
+                        {
+                            result = fixed;
+                        }
+                    }
+                }
+                result
             };
         }
 
@@ -2944,6 +2961,82 @@ fn offer_word(agent: &mut Agent, config: &Config, offer: &mut Option<WordOffer>)
         None => eprintln!(
             "retype: `{word}` repeats often; run `retype words add {word} {language}` to teach it"
         ),
+    }
+}
+
+/// Check the field text when the assumed layout may not match the
+/// application.
+///
+/// The daemon translates physical keys with the compositor group, but an
+/// application can still be on another layout (per-window sources, lagging
+/// toolkits). The text before the caret is the ground truth: when it holds the
+/// other layout's interpretation of the token, replay the token under that
+/// layout and return what the engine then wants.
+fn reconcile_field(
+    agent: &mut Agent,
+    token: &str,
+    terminator: &Key,
+    field_text: Option<&field_text::FieldText>,
+) -> Option<AgentAction> {
+    let snapshot = field_text?.around_caret(64, Duration::from_millis(100))?;
+    if snapshot.read_only {
+        return None;
+    }
+    reconcile_token(agent, token, terminator, &snapshot.before_caret)
+}
+
+/// Decide from the text before the caret; see [`reconcile_field`].
+fn reconcile_token(
+    agent: &mut Agent,
+    token: &str,
+    terminator: &Key,
+    before_caret: &str,
+) -> Option<AgentAction> {
+    if token.chars().count() < 2 || !token.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    let pair = agent.pair().clone();
+    let active = agent.active_layout().to_string();
+    let other = pair.other(&active)?;
+    let inverted = pair.convert_from(token, &active, ConversionMode::Text)?;
+    if inverted == token || !inverted.chars().all(char::is_alphabetic) {
+        return None;
+    }
+    // The terminator may or may not be in the field yet.
+    let before: String = before_caret
+        .trim_end_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase();
+    if before.ends_with(&token.to_lowercase()) {
+        return None;
+    }
+    if !before.ends_with(&inverted.to_lowercase()) {
+        return None;
+    }
+    // The field holds the other layout's text: replay it under that layout.
+    agent.reset();
+    agent.set_active_layout(&other.language);
+    for c in inverted.chars() {
+        // Only the terminator's action matters.
+        let _ = agent.on_key(plain_key(Key::Char(c)));
+    }
+    let action = agent.on_key(plain_key(terminator.clone()));
+    match action {
+        AgentAction::Switch { .. } => Some(action),
+        // The field was already right: just bring the layout to it.
+        _ => Some(AgentAction::SwitchLayout {
+            target_language: other.language.clone(),
+        }),
+    }
+}
+
+fn plain_key(key: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        pressed: true,
+        ctrl: false,
+        alt: false,
+        shift: false,
+        meta: false,
     }
 }
 
@@ -3425,6 +3518,56 @@ mod tests {
             "en",
             (0..keys).map(|_| KeySlot::new('a', 'A')).collect(),
         )
+    }
+
+    fn test_agent() -> Agent {
+        Agent::new_with_detector(
+            ExclusionSet::default(),
+            retype_core::detect::Detector::default_ru_en(),
+        )
+    }
+
+    #[test]
+    fn reconciles_the_field_layout() {
+        let mut agent = test_agent();
+        agent.set_active_layout("ru");
+        // The field shows the English interpretation of a Russian token:
+        // replay it under English, which then switches to Russian.
+        match reconcile_token(&mut agent, "привет", &Key::Space, "ghbdtn ") {
+            Some(AgentAction::Switch {
+                target_language,
+                converted,
+                ..
+            }) => {
+                assert_eq!(target_language, "ru");
+                assert_eq!(converted, "привет ");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn matching_field_text_needs_no_reconciliation() {
+        let mut agent = test_agent();
+        agent.set_active_layout("ru");
+        assert_eq!(
+            reconcile_token(&mut agent, "привет", &Key::Space, "привет "),
+            None
+        );
+    }
+
+    #[test]
+    fn a_field_in_the_other_layout_is_followed() {
+        let mut agent = test_agent();
+        agent.set_active_layout("en");
+        // The field already holds the Russian text: nothing to convert, but
+        // the layout should follow the field.
+        match reconcile_token(&mut agent, "ghbdtn", &Key::Space, "привет ") {
+            Some(AgentAction::SwitchLayout { target_language }) => {
+                assert_eq!(target_language, "ru");
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 
     #[test]

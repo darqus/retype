@@ -436,7 +436,10 @@ mod tests {
             Decision::Switch { target: ru }
         );
         // Digits and real symbols survive the conversion and still block it.
-        assert_eq!(detector.decide("a1b2", "ф1и2", en, ru, true), Decision::None);
+        assert_eq!(
+            detector.decide("a1b2", "ф1и2", en, ru, true),
+            Decision::None
+        );
     }
 
     /// Words of a Hunspell `.dic` file, or none when it is not installed.

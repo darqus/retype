@@ -943,22 +943,22 @@ impl WaylandInput {
             self.group = target;
             return Ok(());
         }
+        // The input loop is blocked while waiting, so the budget stays short:
+        // a layout that did not change in time is reported and the replacement
+        // rolls back if the text is unreachable.
         for _ in 0..2 {
             self.send_layout_shortcut()?;
-            // Reading the layout starts a process, so check a few times, not
-            // on every 10 ms tick.
-            let deadline = Instant::now() + Duration::from_millis(300);
-            let mut next_check = Instant::now();
+            let deadline = Instant::now() + Duration::from_millis(80);
             while Instant::now() < deadline {
-                if Instant::now() >= next_check {
-                    if self.current_group()? == target {
-                        // Direct typing must use the layout that is now active.
-                        self.group = target;
-                        return Ok(());
-                    }
-                    next_check = Instant::now() + Duration::from_millis(100);
-                }
                 thread::sleep(Duration::from_millis(10));
+                if self.current_group()? == target {
+                    // Direct typing must use the layout that is now active.
+                    self.group = target;
+                    // XWayland does not always follow the compositor, and an
+                    // X11 client would keep the old layout.
+                    let _ = self.keymap.x11_mut().set_group(target);
+                    return Ok(());
+                }
             }
         }
         Err(PlatformError::new(format!(

@@ -130,6 +130,9 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Words typed with punctuation keys switch now: `,` is `б` and `;` is `ж` on
+  the Russian layout, so `hf,jnftn` becomes `работает` instead of being
+  treated as an identifier.
 - Early layout switching no longer preempts a configured rule or snippet that
   the typed prefix can still become; those wait for the word boundary.
 - Property tests for the detector: known words are never switched in their

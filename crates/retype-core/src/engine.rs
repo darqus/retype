@@ -541,42 +541,28 @@ impl Engine {
             return EngineAction::None;
         };
         let target_id = target.id.clone();
-        // Judge the letters only: punctuation between them is ambiguous
-        // (`;` is the letter `ж` in the other layout), so it must not hide a
-        // mis-typed word from the detector.
-        // Digits stay in the probe: they make a token conservative, and
-        // dropping them here would bypass that check.
-        let probe: String = token
-            .core
-            .chars()
-            .filter(|c| c.is_alphabetic() || c.is_ascii_digit())
-            .collect();
-        let probe = if probe.is_empty() {
-            token.core.clone()
-        } else {
-            probe
-        };
+        // Judge the word as the target layout reads it: punctuation between
+        // letters is a letter there (`,` is `б`), so the strict mapping gives
+        // the real word (`hf,jnftn` is `работает`) instead of a letters-only
+        // approximation. Digits and real symbols survive the mapping, so the
+        // detector still sees them and stays conservative.
         let Some(converted) = self
             .pair
-            .convert_from(&probe, &active_id, ConversionMode::Text)
+            .convert_from(&token.core, &active_id, ConversionMode::Strict)
         else {
             return EngineAction::None;
         };
-        if converted == probe {
+        if converted == token.core {
             return EngineAction::None;
         }
 
         let decision = self
             .detector
-            .decide(&probe, &converted, active_lang, target_lang, is_final);
+            .decide(&token.core, &converted, active_lang, target_lang, is_final);
         if matches!(decision, Decision::Switch { .. }) {
-            // Replace the whole token: internal punctuation is typed as the
-            // corresponding letter in the target layout (`;` -> `ж`), while
-            // the edges keep their punctuation.
-            let converted_core = self
-                .pair
-                .convert_from(&token.core, &active_id, ConversionMode::Strict)
-                .unwrap_or_else(|| converted.clone());
+            // The strict conversion already replaced internal punctuation
+            // with the letters it stands for in the target layout.
+            let converted_core = converted.clone();
             // Repair the capitalization of the switched word too, so the
             // doubled capital that came from the wrong layout is fixed.
             let converted_core = if caps_fixed.is_some() {
@@ -600,14 +586,11 @@ impl Engine {
         // they are often a whole abbreviation typed in the wrong layout.
         if self.autocorrect
             && self.autocorrect_abbreviations
-            && is_abbreviation(&probe)
-            && !self.detector.knows(&probe, &active.language)
+            && is_abbreviation(&token.core)
+            && !self.detector.knows(&token.core, &active.language)
             && self.detector.knows(&converted, &target.language)
         {
-            let converted_core = self
-                .pair
-                .convert_from(&token.core, &active_id, ConversionMode::Strict)
-                .unwrap_or_else(|| converted.clone());
+            let converted_core = converted.clone();
             let converted_raw =
                 self.raw_with_surroundings(&token.raw, &token.core, &converted_core, &active_id);
             return self.commit(
@@ -917,6 +900,25 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "ghbdtn ".into(),
                 converted: "привет ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+        assert_eq!(engine.active_layout(), "ru");
+    }
+
+    #[test]
+    fn switches_a_word_with_punctuation_keys() {
+        // `;` is `ж` on the Russian layout: the detector must judge the
+        // converted word (`может`), not the punctuation-free approximation.
+        let mut engine = Engine::default_ru_en();
+        let action = type_text(&mut engine, "vj;tn ");
+        assert_eq!(
+            action,
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "vj;tn ".into(),
+                converted: "может ".into(),
                 early: false,
                 cursor_from_end: None,
             }

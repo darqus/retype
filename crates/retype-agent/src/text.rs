@@ -239,8 +239,10 @@ pub fn detect_with(
     let target = pair
         .other(from)
         .ok_or_else(|| format!("layout `{from}` has no pair"))?;
+    // Strict, like the daemon: a punctuation key is a letter in the other
+    // layout, so `hf,jnftn` is judged as `работает`.
     let converted = pair
-        .convert_from(text, from, ConversionMode::Text)
+        .convert_from(text, from, ConversionMode::Strict)
         .ok_or_else(|| format!("cannot convert from `{from}`"))?;
     let active = detector
         .lang_index(&source.language)

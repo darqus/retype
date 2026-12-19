@@ -1350,46 +1350,51 @@ impl SettingsApp {
         ui.label(
             egui::RichText::new(t(language, "Sounds per event", "Звуки по событиям")).strong(),
         );
-        for event in retype_config::SoundSettings::EVENTS {
-            let current = self.config.sounds.get(event);
-            ui.horizontal(|ui| {
-                ui.label(*event);
-                egui::ComboBox::from_id_salt(format!("sound-{event}"))
-                    .selected_text(&current)
-                    .show_ui(ui, |ui| {
-                        for name in ["off", "click", "tick", "chime", "pop", "beep"] {
-                            if ui.selectable_label(current == name, name).clicked() {
-                                let _ = self.config.set(&format!("sound-{event}"), name);
+        egui::Grid::new("sound-events")
+            .num_columns(3)
+            .spacing([16.0, 6.0])
+            .show(ui, |ui| {
+                for event in retype_config::SoundSettings::EVENTS {
+                    let current = self.config.sounds.get(event);
+                    ui.label(sound_event_label(event, language));
+                    egui::ComboBox::from_id_salt(format!("sound-{event}"))
+                        .width(160.0)
+                        .selected_text(&current)
+                        .show_ui(ui, |ui| {
+                            for name in ["off", "click", "tick", "chime", "pop", "beep"] {
+                                if ui.selectable_label(current == name, name).clicked() {
+                                    let _ = self.config.set(&format!("sound-{event}"), name);
+                                }
                             }
-                        }
-                        for name in &self.system_sounds {
-                            let value = format!("system:{name}");
-                            let label = format!("{} {name}", t(language, "system", "система"));
-                            if ui.selectable_label(current == value, label).clicked() {
-                                let _ = self.config.set(&format!("sound-{event}"), &value);
+                            for name in &self.system_sounds {
+                                let value = format!("system:{name}");
+                                let label = format!("{} {name}", t(language, "system", "система"));
+                                if ui.selectable_label(current == value, label).clicked() {
+                                    let _ = self.config.set(&format!("sound-{event}"), &value);
+                                }
                             }
-                        }
-                        if ui
-                            .selectable_label(
-                                current.starts_with('/'),
-                                t(language, "Sound file…", "Звуковой файл…"),
-                            )
-                            .clicked()
-                        {
-                            self.modal = Some(Modal::File(FileDialog::new(
-                                false,
-                                t(language, "Choose a sound file", "Выберите звуковой файл")
-                                    .to_string(),
-                                FileTarget::Sound(event.to_string()),
-                                "",
-                            )));
-                        }
-                    });
-                if ui.small_button(t(language, "Play", "Играть")).clicked() {
-                    sound::preview(&current);
+                            if ui
+                                .selectable_label(
+                                    current.starts_with('/'),
+                                    t(language, "Sound file…", "Звуковой файл…"),
+                                )
+                                .clicked()
+                            {
+                                self.modal = Some(Modal::File(FileDialog::new(
+                                    false,
+                                    t(language, "Choose a sound file", "Выберите звуковой файл")
+                                        .to_string(),
+                                    FileTarget::Sound(event.to_string()),
+                                    "",
+                                )));
+                            }
+                        });
+                    if ui.small_button(t(language, "Play", "Играть")).clicked() {
+                        sound::preview(&current);
+                    }
+                    ui.end_row();
                 }
             });
-        }
     }
 
     fn page_updates(&mut self, ui: &mut egui::Ui) {
@@ -1537,14 +1542,26 @@ impl SettingsApp {
             let buffer = edits
                 .entry(key.to_string())
                 .or_insert_with(|| config.get(key).unwrap_or_default());
-            ui.horizontal(|ui| {
+            // Keep the field width stable and let the label wrap in what is
+            // left, so long labels are never clipped by the field.
+            let spacing = ui.spacing().item_spacing.x;
+            let field_width = 280.0_f32.min((ui.available_width() - 80.0).max(100.0));
+            let label_width = (ui.available_width() - field_width - spacing).max(60.0);
+            ui.horizontal_top(|ui| {
                 if !label.is_empty() {
-                    ui.label(label);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(label_width, ui.spacing().interact_size.y),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_max_width(label_width);
+                            ui.add(egui::Label::new(label).wrap());
+                        },
+                    );
                 }
                 let response = ui.add(
                     egui::TextEdit::singleline(buffer)
                         .hint_text(hint)
-                        .desired_width(280.0),
+                        .desired_width(field_width),
                 );
                 let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if response.lost_focus() || enter {
@@ -1896,6 +1913,25 @@ fn keycap(ui: &mut egui::Ui, text: &str, primary: bool) {
         });
 }
 
+/// Human-readable name of a sound event id.
+fn sound_event_label(event: &str, language: UiLanguage) -> String {
+    let label = match event {
+        "switch" => t(language, "Layout switch", "Переключение раскладки"),
+        "cancelled" => t(language, "Cancelled switch", "Отменённое переключение"),
+        "to-ru" => t(language, "Switched to Russian", "Переключение на русский"),
+        "to-en" => t(
+            language,
+            "Switched to English",
+            "Переключение на английский",
+        ),
+        "typo" => t(language, "Corrected typo", "Исправленная опечатка"),
+        "selection" => t(language, "Selection converted", "Преобразование выделения"),
+        "keypress" => t(language, "Key press", "Нажатие клавиши"),
+        other => return other.to_string(),
+    };
+    label.to_string()
+}
+
 fn checkbox(ui: &mut egui::Ui, config: &mut Config, key: &str, label: &str) {
     let mut value = config.get(key).as_deref() == Some("true");
     if ui.checkbox(&mut value, label).changed() {
@@ -1995,6 +2031,14 @@ mod tests {
             assert!(hotkey_label(&action, UiLanguage::En).is_some(), "{action}");
             assert!(hotkey_label(&action, UiLanguage::Ru).is_some(), "{action}");
             assert_ne!(hotkey_group(&action), HotkeyGroup::Other, "{action}");
+        }
+    }
+
+    #[test]
+    fn every_sound_event_has_a_label() {
+        for event in retype_config::SoundSettings::EVENTS {
+            assert_ne!(sound_event_label(event, UiLanguage::En), *event, "{event}");
+            assert_ne!(sound_event_label(event, UiLanguage::Ru), *event, "{event}");
         }
     }
 }

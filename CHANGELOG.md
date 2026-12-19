@@ -50,6 +50,11 @@ Current in-development version: 0.1.0.
   layout now matches the standard XKB one (`/` on Shift+backslash).
 - AltGr (level 3/4) characters such as `@` or `€` are captured and injected
   on X11, and tracked and injected by the Wayland evdev backend.
+- Learned words: a word the dictionary does not know and that is typed ten
+  times is offered in a dialog and, on confirmation, saved per language to
+  `~/.config/retype/models/<lang>.learned.txt` and loaded by the detector.
+  `learn-words` enables the offer; `retype words list|add|remove` manage the
+  file directly.
 - Arrow keys can revert the last automatic switch right after it happens
   (`arrow-undo`). It is on by default on Wayland/evdev backends and opt-in
   on X11 because the original arrow event cannot be suppressed there.

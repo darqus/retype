@@ -901,6 +901,91 @@ pub(crate) fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
 }
 
 /// Verify the detector against the bundled and optional system dictionaries.
+pub(crate) fn run_words_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
+    let config = Config::load(path).unwrap_or_default();
+    let (layouts, _) = retype_config::layouts::load_layouts();
+    let language_of = |id: &str| {
+        layouts
+            .iter()
+            .find(|layout| layout.id == id)
+            .map(|layout| layout.language.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let default_language = |word: &str| {
+        if !word.is_ascii() {
+            language_of(&config.layout_b)
+        } else {
+            language_of(&config.layout_a)
+        }
+    };
+    match args.first().map(String::as_str) {
+        Some("list") | None => {
+            let all = super::words::list_all();
+            if all.is_empty() {
+                println!("no learned words");
+            }
+            for (language, words) in all {
+                for word in words {
+                    println!("{language}\t{word}");
+                }
+            }
+            ExitCode::SUCCESS
+        }
+        Some("add") => {
+            let Some(word) = args.get(1) else {
+                eprintln!("retype: `words add` needs a word");
+                return ExitCode::FAILURE;
+            };
+            let language = args
+                .get(2)
+                .cloned()
+                .unwrap_or_else(|| default_language(word));
+            match super::words::add(&language, word) {
+                Ok(true) => {
+                    println!("learned: {language} {word}");
+                    ExitCode::SUCCESS
+                }
+                Ok(false) => {
+                    println!("already learned: {language} {word}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: cannot save the word: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("remove" | "rm") => {
+            let Some(word) = args.get(1) else {
+                eprintln!("retype: `words remove` needs a word");
+                return ExitCode::FAILURE;
+            };
+            let language = args
+                .get(2)
+                .cloned()
+                .unwrap_or_else(|| default_language(word));
+            match super::words::remove(&language, word) {
+                Ok(true) => {
+                    println!("forgot: {language} {word}");
+                    ExitCode::SUCCESS
+                }
+                Ok(false) => {
+                    println!("not learned: {language} {word}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("retype: cannot save the word: {error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(other) => {
+            eprintln!("retype: unknown words command `{other}`; expected list, add, or remove");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 pub(crate) fn run_verify_command(path: Option<&std::path::Path>) -> ExitCode {
     let config = Config::load(path).unwrap_or_default();
     let detector = dictionaries::detector_for_config(&config);

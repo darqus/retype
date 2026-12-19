@@ -76,6 +76,8 @@ fn model_for_language(language: &str, custom_path: Option<&str>) -> Option<Langu
             }
         }
     }
+    // Words the user taught, kept apart from the curated core words.
+    model.extend_words(crate::words::load(language));
     Some(model)
 }
 

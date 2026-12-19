@@ -18,6 +18,7 @@ mod sound;
 mod text_history;
 mod tray;
 mod update;
+mod words;
 
 use commands::*;
 use daemon::*;
@@ -58,6 +59,7 @@ enum Command {
     Search,
     Verify,
     Settings,
+    Words,
     AutostartEnable,
     AutostartDisable,
     AutostartStatus,
@@ -179,6 +181,7 @@ fn main() -> ExitCode {
         Command::Sound => run_sound_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Search => run_search_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Verify => run_verify_command(cli.config_path.as_deref()),
+        Command::Words => run_words_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Settings => run_settings(cli.config_path.as_deref()),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
@@ -262,6 +265,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "sound" => cli.command = Command::Sound,
             "search" => cli.command = Command::Search,
             "verify" => cli.command = Command::Verify,
+            "words" => cli.command = Command::Words,
             "--settings" | "settings" => cli.command = Command::Settings,
             "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
             "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
@@ -305,6 +309,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::Sound
                         | Command::Search
                         | Command::Data
+                        | Command::Words
                 ) =>
             {
                 cli.positionals.push(other.to_string());
@@ -374,6 +379,11 @@ USAGE:
                                   choose, preview, or install feedback sounds
     retype search [text]          search text (or a typed query) in search-url
     retype verify                 check the detector against bundled/system dictionaries
+    retype words list             learned words per language
+    retype words add <word> [lang]
+                                  teach a word (default: language of the pair)
+    retype words remove <word> [lang]
+                                  forget a learned word
     retype suggestions dismiss <word>
                                   keep or drop a suggestion
     retype input-access status

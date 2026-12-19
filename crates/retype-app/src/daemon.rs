@@ -922,6 +922,7 @@ pub(crate) fn configure_agent(agent: &mut Agent, config: &Config) {
     ));
     agent.set_no_switch(&config.no_switch);
     agent.set_learning(config.learn_suggestions, config.learn_threshold);
+    agent.set_learn_words(config.learn_words);
     agent.set_short_press(
         config.short_press_switch,
         Duration::from_millis(config.short_press_ms),
@@ -1153,6 +1154,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     // A run of typed text whose conversion waits for the input to pause, so a
     // replacement never races the next keystroke.
     let mut deferred: Option<Deferred> = None;
+    let mut word_offer: Option<WordOffer> = None;
     let mut clicks = ClickTracker::default();
     let mut power = PowerState::new();
     loop {
@@ -1538,7 +1540,9 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         let action = if key == Key::Escape && agent.can_undo() {
             agent.on_hotkey("undo-conversion")
         } else {
-            agent.on_key(event)
+            let action = agent.on_key(event);
+            offer_word(&mut agent, &config, &mut word_offer);
+            action
         };
         if secure.get() {
             // Never keep what was typed into a password field or the lock
@@ -2409,6 +2413,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
+    let mut word_offer: Option<WordOffer> = None;
     let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
@@ -2718,7 +2723,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 // Escape right after a switch cancels it.
                 agent.on_hotkey("undo-conversion")
             } else {
-                agent.on_key(event)
+                let action = agent.on_key(event);
+                offer_word(&mut agent, &config, &mut word_offer);
+                action
             };
         }
 
@@ -2857,6 +2864,79 @@ pub(crate) fn push_deferred_event(queued: &mut VecDeque<X11Event>, event: X11Eve
 
 /// How long a paste needs to reach the field before the next replacement.
 pub(crate) const PASTE_SETTLE: Duration = Duration::from_millis(200);
+
+/// A pending yes/no dialog offering a repeated word for the dictionary.
+struct WordOffer {
+    child: std::process::Child,
+    word: String,
+    language: String,
+}
+
+impl WordOffer {
+    /// Ask whether to learn `word`; `None` when no dialog could be started.
+    fn spawn(word: String, language: String, config: &Config) -> Option<Self> {
+        let threshold = retype_core::learning::DEFAULT_WORD_THRESHOLD;
+        let text = match config.ui_language {
+            retype_config::UiLanguage::Ru => format!(
+                "Слово «{word}» встречалось {threshold} раз. Добавить его в словарь \
+                 раскладки {language}, чтобы автопереключение лучше подходило под ваш стиль?"
+            ),
+            retype_config::UiLanguage::En => format!(
+                "«{word}» was typed {threshold} times. Add it to the {language} \
+                 dictionary so auto-switching better matches your style?"
+            ),
+        };
+        let child = ProcessCommand::new("zenity")
+            .args(["--question", "--title=Retype", &format!("--text={text}")])
+            .stdin(Stdio::null())
+            .spawn()
+            .ok()?;
+        Some(Self {
+            child,
+            word,
+            language,
+        })
+    }
+
+    /// Check the answer: a Yes adds the word to the user dictionary.
+    fn poll(mut self, agent: &mut Agent) -> Option<Self> {
+        match self.child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    match crate::words::add(&self.language, &self.word) {
+                        Ok(_) => {
+                            agent.learn_word(&self.word);
+                        }
+                        Err(error) => eprintln!("retype: cannot save the word: {error}"),
+                    }
+                }
+                None
+            }
+            _ => Some(self),
+        }
+    }
+}
+
+/// Offer a repeated word in a dialog, if one is not already open.
+fn offer_word(agent: &mut Agent, config: &Config, offer: &mut Option<WordOffer>) {
+    if let Some(pending) = offer.take() {
+        *offer = pending.poll(agent);
+    }
+    if offer.is_some() {
+        // One dialog at a time; the count starts over if it is dropped.
+        return;
+    }
+    let Some(word) = agent.take_learnable_word() else {
+        return;
+    };
+    let language = agent.active_language().unwrap_or_default();
+    match WordOffer::spawn(word.clone(), language.clone(), config) {
+        Some(pending) => *offer = Some(pending),
+        None => eprintln!(
+            "retype: `{word}` repeats often; run `retype words add {word} {language}` to teach it"
+        ),
+    }
+}
 
 /// A run of text whose conversions have not been injected yet.
 #[derive(Debug)]

@@ -60,18 +60,44 @@ fn model_for_language(language: &str, custom_path: Option<&str>) -> Option<Langu
         );
         return None;
     };
-    let mut words = Vec::new();
+    let mut loaded = 0;
     if let Some(path) = custom_path {
-        match load_words(Path::new(path)) {
-            Ok(loaded) => words.extend(loaded),
+        match extend_from_path(&mut model, Path::new(path)) {
+            Ok(count) => loaded = count,
             Err(error) => eprintln!("retype: cannot load dictionary `{path}`: {error}"),
         }
     }
-    if words.is_empty() {
-        words = load_first(&system_paths(language));
+    if loaded == 0 {
+        for path in system_paths(language) {
+            if let Ok(count) = extend_from_path(&mut model, Path::new(&path)) {
+                if count > 0 {
+                    break;
+                }
+            }
+        }
     }
-    model.extend_words(words);
     Some(model)
+}
+
+/// Add a dictionary file to the model and return how many entries it added.
+///
+/// A Hunspell `.dic` with a sibling `.aff` brings its affix rules too, so
+/// inflected forms are recognized without expanding them into memory.
+fn extend_from_path(model: &mut LanguageModel, path: &Path) -> io::Result<usize> {
+    let text = fs::read_to_string(path)?;
+    let affix = (path.extension().and_then(|extension| extension.to_str()) == Some("dic"))
+        .then(|| path.with_extension("aff"))
+        .filter(|affix| affix.is_file())
+        .and_then(|affix| fs::read_to_string(affix).ok());
+    match affix {
+        Some(affix) => Ok(model.extend_hunspell(&text, &affix)),
+        None => {
+            let words = words_from_text(&text);
+            let count = words.len();
+            model.extend_words(words);
+            Ok(count)
+        }
+    }
 }
 
 /// Load a language model: user file overrides/extends availability, bundled is fallback.
@@ -87,15 +113,6 @@ fn load_user_model(language: &str) -> Option<LanguageModel> {
     let path = dir.join(format!("{language}.txt"));
     let text = fs::read_to_string(path).ok()?;
     LanguageModel::from_text(language, &text).ok()
-}
-
-fn load_first(paths: &[String]) -> Vec<String> {
-    for path in paths {
-        if let Ok(words) = load_words(Path::new(path)) {
-            return words;
-        }
-    }
-    Vec::new()
 }
 
 fn system_paths(language: &str) -> Vec<String> {
@@ -149,8 +166,13 @@ const RUSSIAN_PATHS: &[&str] = &[
 ];
 
 /// Load words from a Hunspell `.dic` file or a plain one-word-per-line list.
+#[cfg(test)]
 pub fn load_words(path: &Path) -> io::Result<Vec<String>> {
-    let text = fs::read_to_string(path)?;
+    Ok(words_from_text(&fs::read_to_string(path)?))
+}
+
+/// Parse a Hunspell `.dic` file or a plain one-word-per-line list.
+fn words_from_text(text: &str) -> Vec<String> {
     let mut lines = text.lines();
     let first = lines.next().unwrap_or_default();
     let mut words = Vec::new();
@@ -160,7 +182,7 @@ pub fn load_words(path: &Path) -> io::Result<Vec<String>> {
     for line in lines {
         words.extend(normalize(line));
     }
-    Ok(words)
+    words
 }
 
 fn normalize(line: &str) -> Option<String> {

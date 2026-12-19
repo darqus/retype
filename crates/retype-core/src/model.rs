@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::fmt;
 use std::sync::OnceLock;
 
+use crate::affix::Affixes;
+
 /// A parse error in a model file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelError {
@@ -54,6 +56,10 @@ pub struct LanguageModel {
     /// abbreviations like `F` or `NS` as words, which would make every
     /// two-letter token look like a real word.
     core_words: Vec<String>,
+    /// Affix rules from Hunspell `.aff` data, if any.
+    affixes: Affixes,
+    /// Dictionary stems with their affix flags, sorted by stem.
+    flagged_words: Vec<(String, u64)>,
 }
 
 impl LanguageModel {
@@ -151,6 +157,8 @@ impl LanguageModel {
             plausible_trigrams: HashSet::new(),
             core_words: words.clone(),
             words,
+            affixes: Affixes::default(),
+            flagged_words: Vec::new(),
         };
         model.rebuild_trigrams();
         Ok(model)
@@ -190,6 +198,33 @@ impl LanguageModel {
         self.words.sort_unstable();
         self.words.dedup();
         self.rebuild_trigrams();
+    }
+
+    /// Add a Hunspell dictionary with its affix rules.
+    ///
+    /// The stems are added to the word list and kept with their flags, so
+    /// [`has_word`](Self::has_word) also accepts inflected forms without
+    /// expanding every form in memory. The first affix file wins; later
+    /// dictionaries reuse its flag mapping.
+    pub fn extend_hunspell(&mut self, dictionary: &str, affix_file: &str) -> usize {
+        if self.affixes.is_empty() {
+            self.affixes = Affixes::parse(affix_file);
+        }
+        let entries = self.affixes.dictionary(dictionary);
+        let count = entries.len();
+        self.extend_words(entries.iter().map(|(word, _)| word.clone()));
+        self.flagged_words.extend(entries);
+        self.flagged_words.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        // A stem can be listed more than once with different flags.
+        self.flagged_words.dedup_by(|later, kept| {
+            if later.0 == kept.0 {
+                kept.1 |= later.1;
+                true
+            } else {
+                false
+            }
+        });
+        count
     }
 
     fn rebuild_trigrams(&mut self) {
@@ -244,7 +279,7 @@ impl LanguageModel {
                 let mut candidate = chars.clone();
                 candidate[index] = letter;
                 let candidate: String = candidate.into_iter().collect();
-                if self.has_word_lower(&candidate) {
+                if self.listed_lower(&candidate) {
                     same_length.push(candidate);
                 }
             }
@@ -256,7 +291,7 @@ impl LanguageModel {
             let mut candidate = chars.clone();
             candidate.swap(index, index + 1);
             let candidate: String = candidate.into_iter().collect();
-            if self.has_word_lower(&candidate) {
+            if self.listed_lower(&candidate) {
                 transposed.push(candidate.clone());
                 same_length.push(candidate);
             }
@@ -265,7 +300,7 @@ impl LanguageModel {
             let mut candidate = chars.clone();
             candidate.remove(index);
             let candidate: String = candidate.into_iter().collect();
-            if self.has_word_lower(&candidate) {
+            if self.listed_lower(&candidate) {
                 other.push(candidate);
             }
         }
@@ -274,7 +309,7 @@ impl LanguageModel {
                 let mut candidate = chars.clone();
                 candidate.insert(index, letter);
                 let candidate: String = candidate.into_iter().collect();
-                if self.has_word_lower(&candidate) {
+                if self.listed_lower(&candidate) {
                     other.push(candidate);
                 }
             }
@@ -313,10 +348,31 @@ impl LanguageModel {
         self.has_forbidden_prefix_lower(&word.to_lowercase())
     }
 
-    fn has_word_lower(&self, word: &str) -> bool {
+    /// Whether the word list contains the word verbatim.
+    ///
+    /// Unlike [`has_word_lower`](Self::has_word_lower) this ignores affixed
+    /// forms: nearest-word correction stays conservative, because affixes
+    /// generate many obscure forms (`eth` from `e` + `th`).
+    fn listed_lower(&self, word: &str) -> bool {
         self.words
             .binary_search_by(|entry| entry.as_str().cmp(word))
             .is_ok()
+    }
+
+    fn has_word_lower(&self, word: &str) -> bool {
+        if self
+            .words
+            .binary_search_by(|entry| entry.as_str().cmp(word))
+            .is_ok()
+        {
+            return true;
+        }
+        self.affixes.contains(word, |stem, flag| {
+            self.flagged_words
+                .binary_search_by(|(entry, _)| entry.as_str().cmp(stem))
+                .map(|index| self.flagged_words[index].1 & flag != 0)
+                .unwrap_or(false)
+        })
     }
 
     fn has_prefix_lower(&self, prefix: &str) -> bool {

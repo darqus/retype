@@ -4,6 +4,7 @@
 //! layout conversion, token buffering, plausibility detection, rules, and the
 //! small decision engine that ties them together.
 
+mod affix;
 pub mod buffer;
 pub mod caps;
 pub mod detect;

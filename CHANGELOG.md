@@ -133,6 +133,11 @@ Current in-development version: 0.1.0.
 - Settings rows keep their fields aligned: long labels wrap instead of being
   clipped, input fields and combo boxes keep a fixed width, and the per-event
   sounds table uses readable event names.
+- The settings window saves with Ctrl+S and closes with Esc, shows "Unsaved
+  changes" instead of a bare asterisk, edits numbers as drag values with
+  ranges, has file pickers for path settings, captures hotkey chords from the
+  keyboard (Super is toggled separately on Linux), and keeps list row actions
+  on the right.
 
 ### Fixed
 

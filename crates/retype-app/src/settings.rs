@@ -273,6 +273,8 @@ enum FileTarget {
     Export,
     Import,
     Sound(String),
+    /// Write the chosen path into this configuration key.
+    Setting(String),
 }
 
 #[derive(Clone, Debug)]
@@ -561,6 +563,18 @@ impl SettingsApp {
                     ))
                 });
             }
+            FileTarget::Setting(key) => {
+                let value = path.display().to_string();
+                match self.config.set(&key, &value) {
+                    Ok(()) => {
+                        self.edits.remove(&key);
+                        self.errors.remove(&key);
+                    }
+                    Err(error) => {
+                        self.errors.insert(key, error.to_string());
+                    }
+                }
+            }
         }
     }
 
@@ -606,14 +620,26 @@ impl SettingsApp {
     fn bottom_bar(&mut self, ui: &mut egui::Ui) {
         let language = self.config.ui_language;
         ui.horizontal(|ui| {
-            if ui.button(t(language, "Save", "Сохранить")).clicked() {
+            if ui
+                .button(t(language, "Save", "Сохранить"))
+                .on_hover_text("Ctrl+S")
+                .clicked()
+            {
                 self.save(true);
             }
-            if ui.button(t(language, "Close", "Закрыть")).clicked() {
+            if ui
+                .button(t(language, "Close", "Закрыть"))
+                .on_hover_text("Esc")
+                .clicked()
+            {
                 self.request_close(ui.ctx());
             }
             if self.dirty() {
-                ui.label("*");
+                ui.label(
+                    egui::RichText::new(t(language, "Unsaved changes", "Не сохранено"))
+                        .color(ui.visuals().warn_fg_color)
+                        .small(),
+                );
             }
         });
     }
@@ -816,7 +842,7 @@ impl SettingsApp {
                 "",
             ),
         ] {
-            self.entry_row(ui, key, t(language, en, ru), hint);
+            self.path_row(ui, key, t(language, en, ru), hint);
         }
     }
 
@@ -834,9 +860,11 @@ impl SettingsApp {
         for (index, rule) in self.config.rules.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(rule_line(rule));
-                if ui.small_button("×").clicked() {
-                    remove = Some(index);
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("×").clicked() {
+                        remove = Some(index);
+                    }
+                });
             });
         }
         if let Some(index) = remove {
@@ -885,15 +913,17 @@ impl SettingsApp {
         let mut remove = None;
         for (index, entry) in self.config.exclusions.iter().enumerate() {
             let kind = match entry.kind {
-                ExclusionKind::Executable => "exe",
-                ExclusionKind::Title => "title",
-                ExclusionKind::Folder => "folder",
+                ExclusionKind::Executable => t(language, "Application", "Приложение"),
+                ExclusionKind::Title => t(language, "Window title", "Заголовок окна"),
+                ExclusionKind::Folder => t(language, "Folder", "Папка"),
             };
             ui.horizontal(|ui| {
                 ui.label(format!("{kind}: {}", entry.pattern));
-                if ui.small_button("×").clicked() {
-                    remove = Some(index);
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("×").clicked() {
+                        remove = Some(index);
+                    }
+                });
             });
         }
         if let Some(index) = remove {
@@ -1046,14 +1076,34 @@ impl SettingsApp {
             ui.vertical(|ui| {
                 ui.set_max_width(340.0);
                 let buffer = edits.entry(key.clone()).or_insert_with(|| current.clone());
+                if let Some(chord) = capture_hotkey(ui, buffer) {
+                    *buffer = chord;
+                }
                 let editor_id = egui::Id::unique(("hotkey-editor", action));
-                let response = ui.add(
-                    egui::TextEdit::singleline(buffer)
-                        .id(editor_id)
-                        .font(egui::TextStyle::Monospace)
-                        .hint_text("ctrl-alt-k")
-                        .desired_width(240.0),
-                );
+                let mut toggle_super = false;
+                let response = ui
+                    .horizontal(|ui| {
+                        let response = ui.add(
+                            egui::TextEdit::singleline(buffer)
+                                .id(editor_id)
+                                .font(egui::TextStyle::Monospace)
+                                .hint_text("ctrl-alt-k")
+                                .desired_width(220.0),
+                        );
+                        toggle_super = ui
+                            .selectable_label(chord_has_super(buffer), "Super")
+                            .on_hover_text(t(
+                                language,
+                                "Super is not captured on Linux; toggle it here",
+                                "Super не ловится автоматически; переключи здесь",
+                            ))
+                            .clicked();
+                        response
+                    })
+                    .inner;
+                if toggle_super {
+                    toggle_chord_super(buffer);
+                }
                 if *focus_hotkey {
                     response.request_focus();
                     // Select the whole chord so typing replaces it.
@@ -1071,7 +1121,7 @@ impl SettingsApp {
                     edits.remove(&key);
                     errors.remove(&key);
                     *editing_hotkey = None;
-                } else if enter || response.lost_focus() {
+                } else if (enter || response.lost_focus()) && !toggle_super {
                     let value = buffer.trim().to_string();
                     match config.set(&key, &value) {
                         Ok(()) => {
@@ -1118,6 +1168,7 @@ impl SettingsApp {
         }
 
         let parts = chord_parts(&current);
+        let mut clear = false;
         let response = ui
             .horizontal(|ui| {
                 if parts.is_empty() {
@@ -1132,15 +1183,25 @@ impl SettingsApp {
                         keycap(ui, part, index == last);
                     }
                 }
+                clear = ui
+                    .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.small_button("×")
+                            .on_hover_text(t(language, "Disable this action", "Отключить действие"))
+                            .clicked()
+                    })
+                    .inner;
             })
             .response
             .interact(egui::Sense::click())
             .on_hover_text(t(language, "Click to change", "Нажми, чтобы изменить"));
+        if clear {
+            let _ = self.config.set(&key, "none");
+            self.errors.remove(&key);
+        } else if response.clicked() {
+            *start_edit = Some(action.to_string());
+        }
         if response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
-        if response.clicked() {
-            *start_edit = Some(action.to_string());
         }
         if let Some(error) = self.errors.get(&key) {
             ui.colored_label(egui::Color32::RED, error);
@@ -1175,9 +1236,11 @@ impl SettingsApp {
                     self.config.snippets[index].enabled = enabled;
                 }
                 ui.label(&line);
-                if ui.small_button("×").clicked() {
-                    remove = Some(index);
-                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("×").clicked() {
+                        remove = Some(index);
+                    }
+                });
             });
         }
         if let Some(index) = remove {
@@ -1229,21 +1292,23 @@ impl SettingsApp {
         for item in items {
             ui.horizontal(|ui| {
                 ui.label(&item);
-                if ui.button(t(language, "Accept", "Принять")).clicked() {
-                    match self.config.set("no-switch", &item) {
-                        Ok(()) => {
-                            self.suggestions.remove(&item);
-                            let _ = self.suggestions.save();
-                        }
-                        Err(error) => {
-                            self.errors.insert("no-switch".into(), error.to_string());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(t(language, "Dismiss", "Отклонить")).clicked() {
+                        self.suggestions.remove(&item);
+                        let _ = self.suggestions.save();
+                    }
+                    if ui.button(t(language, "Accept", "Принять")).clicked() {
+                        match self.config.set("no-switch", &item) {
+                            Ok(()) => {
+                                self.suggestions.remove(&item);
+                                let _ = self.suggestions.save();
+                            }
+                            Err(error) => {
+                                self.errors.insert("no-switch".into(), error.to_string());
+                            }
                         }
                     }
-                }
-                if ui.button(t(language, "Dismiss", "Отклонить")).clicked() {
-                    self.suggestions.remove(&item);
-                    let _ = self.suggestions.save();
-                }
+                });
             });
         }
     }
@@ -1278,34 +1343,39 @@ impl SettingsApp {
             checkbox(ui, &mut self.config, key, t(language, en, ru));
         }
         ui.separator();
-        for (key, en, ru) in [
+        for (key, en, ru, range) in [
             (
                 "clipboard-capacity",
                 "Clipboard history size",
                 "Размер истории буфера",
+                1..=1000,
             ),
             (
                 "clipboard-max-entry",
                 "Largest clipboard entry in bytes",
                 "Максимальная запись буфера в байтах",
+                1024..=100_000_000,
             ),
             (
                 "diary-min-words",
                 "Diary: words per line",
                 "Дневник: слов в строке",
+                1..=100,
             ),
             (
                 "diary-retention-days",
                 "Diary: retention days (0 keeps everything)",
                 "Дневник: срок хранения, дней (0 — хранить всё)",
+                0..=3650,
             ),
             (
                 "learn-threshold",
                 "Undos before a rule suggestion",
                 "Отмен до предложения правила",
+                1..=100,
             ),
         ] {
-            self.entry_row(ui, key, t(language, en, ru), "");
+            self.number_row(ui, key, t(language, en, ru), range);
         }
     }
 
@@ -1414,7 +1484,7 @@ impl SettingsApp {
                 "Проверять обновления (выкл = без сети)",
             ),
         );
-        self.entry_row(
+        self.path_row(
             ui,
             "update-url",
             t(language, "Manifest URL or path", "URL или путь к манифесту"),
@@ -1536,7 +1606,25 @@ impl SettingsApp {
 
     /// A text setting. Returns whether a value was committed this frame.
     fn entry_row(&mut self, ui: &mut egui::Ui, key: &str, label: &str, hint: &str) -> bool {
+        self.entry_row_with(ui, key, label, hint, false)
+    }
+
+    /// A text setting holding a path, with a button to pick a file.
+    fn path_row(&mut self, ui: &mut egui::Ui, key: &str, label: &str, hint: &str) -> bool {
+        self.entry_row_with(ui, key, label, hint, true)
+    }
+
+    fn entry_row_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &str,
+        label: &str,
+        hint: &str,
+        browse: bool,
+    ) -> bool {
+        let language = self.config.ui_language;
         let mut commit_value = None;
+        let mut browse_requested = false;
         {
             let Self {
                 config,
@@ -1561,6 +1649,23 @@ impl SettingsApp {
                         .hint_text(hint)
                         .desired_width(field_width),
                 );
+                if browse {
+                    // Overlay the picker on the field's right edge so the
+                    // field keeps the same width as every other row.
+                    let rect = response.rect;
+                    let size = egui::vec2(22.0, (rect.height() - 4.0).max(10.0));
+                    let button = egui::Rect::from_min_size(
+                        egui::pos2(rect.right() - size.x - 2.0, rect.top() + 2.0),
+                        size,
+                    );
+                    if ui
+                        .put(button, egui::Button::new("…").small())
+                        .on_hover_text(t(language, "Choose a file", "Выбрать файл"))
+                        .clicked()
+                    {
+                        browse_requested = true;
+                    }
+                }
                 let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if response.lost_focus() || enter {
                     commit_value = Some(buffer.clone());
@@ -1569,6 +1674,15 @@ impl SettingsApp {
                     ui.colored_label(egui::Color32::RED, error);
                 }
             });
+        }
+        if browse_requested {
+            let current = self.config.get(key).unwrap_or_default();
+            self.modal = Some(Modal::File(FileDialog::new(
+                false,
+                t(language, "Choose a file", "Выберите файл").to_string(),
+                FileTarget::Setting(key.to_string()),
+                current.rsplit('/').next().unwrap_or(&current),
+            )));
         }
         let Some(value) = commit_value else {
             return false;
@@ -1583,6 +1697,32 @@ impl SettingsApp {
                 self.errors.insert(key.to_string(), error.to_string());
                 false
             }
+        }
+    }
+
+    /// A numeric setting edited with a drag value instead of free text.
+    fn number_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &str,
+        label: &str,
+        range: std::ops::RangeInclusive<u64>,
+    ) {
+        let spacing = ui.spacing().item_spacing.x;
+        let field_width = FIELD_WIDTH.min((ui.available_width() - 80.0).max(100.0));
+        let label_width = (ui.available_width() - field_width - spacing).max(60.0);
+        let value = self
+            .config
+            .get(key)
+            .and_then(|text| text.parse::<u64>().ok())
+            .unwrap_or(*range.start());
+        let mut edited = value;
+        ui.horizontal(|ui| {
+            row_label(ui, label, label_width);
+            ui.add(egui::DragValue::new(&mut edited).range(range).speed(1.0));
+        });
+        if edited != value {
+            let _ = self.config.set(key, &edited.to_string());
         }
     }
 
@@ -1735,6 +1875,19 @@ impl eframe::App for SettingsApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.request_close(&ctx);
         }
+        if self.modal.is_none() {
+            let save = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S));
+            if save {
+                self.save(true);
+            }
+            // Esc closes the window, unless a field or the hotkey editor owns it.
+            let escape = self.editing_hotkey.is_none()
+                && ctx.memory(|memory| memory.focused().is_none())
+                && ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            if escape {
+                self.request_close(&ctx);
+            }
+        }
         egui::Panel::left("sections")
             .resizable(false)
             .exact_size(220.0)
@@ -1886,6 +2039,116 @@ fn chord_parts(chord: &str) -> Vec<String> {
             other => other.to_uppercase(),
         })
         .collect()
+}
+
+/// Whether a chord part names the Super/Windows/Command modifier.
+fn is_super_part(part: &str) -> bool {
+    matches!(
+        part.to_ascii_lowercase().as_str(),
+        "super" | "meta" | "win" | "cmd" | "command"
+    )
+}
+
+fn chord_has_super(chord: &str) -> bool {
+    chord.split(['+', '-']).any(is_super_part)
+}
+
+/// Add or remove Super from a chord, keeping the other parts in order.
+fn toggle_chord_super(chord: &mut String) {
+    let unset = chord.trim().is_empty() || chord.trim().eq_ignore_ascii_case("none");
+    let mut parts: Vec<String> = if unset {
+        Vec::new()
+    } else {
+        chord
+            .split(['+', '-'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let had = parts.iter().any(|part| is_super_part(part));
+    parts.retain(|part| !is_super_part(part));
+    if !had {
+        let at = parts.len().saturating_sub(1);
+        parts.insert(at, "super".to_string());
+    }
+    *chord = if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join("-")
+    };
+}
+
+/// The key part of an egui key, spelled the way the config expects it.
+fn hotkey_key_name(key: egui::Key) -> Option<String> {
+    let name = key.name();
+    if name.len() == 1 && name.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Some(name.to_ascii_lowercase());
+    }
+    if let Some(number) = name.strip_prefix('F') {
+        if number
+            .parse::<u8>()
+            .is_ok_and(|number| (1..=24).contains(&number))
+        {
+            return Some(format!("f{number}"));
+        }
+    }
+    (name == "Pause").then(|| "pause".to_string())
+}
+
+/// Turn the next pressed key combination into a chord, if it is one.
+///
+/// Bare letters are left to the text editor; Super is not reported by egui on
+/// Linux, so an existing Super is kept and can be toggled separately.
+fn capture_hotkey(ui: &mut egui::Ui, chord: &str) -> Option<String> {
+    let keep_super = chord_has_super(chord);
+    ui.input_mut(|input| {
+        let mut captured = None;
+        input.events.retain(|event| {
+            let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            if matches!(
+                key,
+                egui::Key::Enter
+                    | egui::Key::Escape
+                    | egui::Key::Tab
+                    | egui::Key::Backspace
+                    | egui::Key::Delete
+            ) {
+                return true;
+            }
+            let Some(name) = hotkey_key_name(*key) else {
+                return true;
+            };
+            if modifiers.is_none() && name != "pause" && !name.starts_with('f') {
+                return true;
+            }
+            let mut parts = Vec::new();
+            if modifiers.ctrl {
+                parts.push("ctrl".to_string());
+            }
+            if modifiers.alt {
+                parts.push("alt".to_string());
+            }
+            if modifiers.shift {
+                parts.push("shift".to_string());
+            }
+            if keep_super {
+                parts.push("super".to_string());
+            }
+            parts.push(name);
+            captured = Some(parts.join("-"));
+            false
+        });
+        captured
+    })
 }
 
 /// A keycap-style badge for one part of a chord.
@@ -2089,6 +2352,28 @@ mod tests {
     fn long_values_are_shortened() {
         assert_eq!(shorten("abc", 5), "abc");
         assert_eq!(shorten("abcdef", 5), "abcd…");
+    }
+
+    #[test]
+    fn super_toggles_in_a_chord() {
+        let mut chord = "ctrl-alt-k".to_string();
+        toggle_chord_super(&mut chord);
+        assert_eq!(chord, "ctrl-alt-super-k");
+        assert!(chord_has_super(&chord));
+        toggle_chord_super(&mut chord);
+        assert_eq!(chord, "ctrl-alt-k");
+        let mut unset = "none".to_string();
+        toggle_chord_super(&mut unset);
+        assert_eq!(unset, "super");
+    }
+
+    #[test]
+    fn egui_keys_map_to_config_names() {
+        assert_eq!(hotkey_key_name(egui::Key::K).as_deref(), Some("k"));
+        assert_eq!(hotkey_key_name(egui::Key::F9).as_deref(), Some("f9"));
+        assert_eq!(hotkey_key_name(egui::Key::Pause).as_deref(), Some("pause"));
+        assert_eq!(hotkey_key_name(egui::Key::Enter), None);
+        assert_eq!(hotkey_key_name(egui::Key::ArrowLeft), None);
     }
 
     #[test]

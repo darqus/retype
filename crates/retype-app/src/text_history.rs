@@ -809,7 +809,7 @@ fn history_view(history: &ClipboardHistory, language: UiLanguage) -> ExitCode {
                 let mut diary = load_diary();
                 let stored = diary.record(now_secs(), None, None, &entry);
                 if !stored {
-                    crate::zenity_info(t(
+                    crate::dialogs::zenity_info(t(
                         "The diary is disabled; enable it first.",
                         "Дневник выключен; сначала включите его.",
                     ));
@@ -838,7 +838,7 @@ fn pick_radio(text: &str, items: &[(String, String)]) -> Option<String> {
         .iter()
         .map(|(_, label)| (label.clone(), false))
         .collect();
-    let chosen = crate::zenity_radio(text, &labels)?;
+    let chosen = crate::dialogs::zenity_radio(text, &labels)?;
     key_for_label(items, &chosen)
 }
 
@@ -940,7 +940,7 @@ fn unlock_diary(language: UiLanguage) -> bool {
     if !crate::secure_text::is_encrypted(&text, crate::secure_text::DIARY_MAGIC) {
         return true;
     }
-    match crate::zenity_password(crate::t(language, "Diary password", "Пароль дневника"))
+    match crate::dialogs::zenity_password(crate::t(language, "Diary password", "Пароль дневника"))
     {
         Some(password) if !password.is_empty() => {
             set_diary_password(password);
@@ -990,7 +990,7 @@ fn diary_view(config_path: Option<&Path>) -> ExitCode {
             "browse" => show_records(t("Diary", "Дневник"), diary.records().iter(), language),
             "search" => {
                 if let Some(query) =
-                    crate::zenity_entry(t("Search the diary", "Поиск по дневнику"), "")
+                    crate::dialogs::zenity_entry(t("Search the diary", "Поиск по дневнику"), "")
                 {
                     let query = query.trim().to_string();
                     if !query.is_empty() {
@@ -1018,9 +1018,10 @@ fn diary_view(config_path: Option<&Path>) -> ExitCode {
                 }
                 let items: Vec<(String, bool)> =
                     dates.iter().map(|date| (date.clone(), false)).collect();
-                if let Some(date) =
-                    crate::zenity_radio(t("Show records from", "Показать записи за"), &items)
-                {
+                if let Some(date) = crate::dialogs::zenity_radio(
+                    t("Show records from", "Показать записи за"),
+                    &items,
+                ) {
                     let shown = diary.records().iter().filter(|record| {
                         date_string((record.timestamp as i64 + local_offset()).max(0) as u64)
                             == date
@@ -1033,13 +1034,13 @@ fn diary_view(config_path: Option<&Path>) -> ExitCode {
                 }
             }
             "period" => {
-                let Some(since) = crate::zenity_entry(
+                let Some(since) = crate::dialogs::zenity_entry(
                     t("First date (YYYY-MM-DD)", "Первая дата (ГГГГ-ММ-ДД)"),
                     "",
                 ) else {
                     continue;
                 };
-                let Some(until) = crate::zenity_entry(
+                let Some(until) = crate::dialogs::zenity_entry(
                     t("Last date (YYYY-MM-DD)", "Последняя дата (ГГГГ-ММ-ДД)"),
                     "",
                 ) else {
@@ -1047,7 +1048,7 @@ fn diary_view(config_path: Option<&Path>) -> ExitCode {
                 };
                 let (since, until) = (since.trim(), until.trim());
                 if !is_date(since) || !is_date(until) || since > until {
-                    crate::zenity_info(t(
+                    crate::dialogs::zenity_info(t(
                         "Enter two dates as YYYY-MM-DD, the first not after the second.",
                         "Введите две даты ГГГГ-ММ-ДД, первая не позже второй.",
                     ));
@@ -1066,15 +1067,16 @@ fn diary_view(config_path: Option<&Path>) -> ExitCode {
                 );
             }
             "export" => {
-                if let Some(file) =
-                    crate::zenity_file(true, t("Export the diary to", "Экспортировать дневник в"))
-                {
+                if let Some(file) = crate::dialogs::zenity_file(
+                    true,
+                    t("Export the diary to", "Экспортировать дневник в"),
+                ) {
                     match write_export(&file, &diary_export(&diary, &file)) {
-                        Ok(()) => crate::zenity_info(&format!(
+                        Ok(()) => crate::dialogs::zenity_info(&format!(
                             "{} {file}",
                             t("Exported to", "Экспортировано в")
                         )),
-                        Err(error) => crate::zenity_info(&format!(
+                        Err(error) => crate::dialogs::zenity_info(&format!(
                             "{} {file}: {error}",
                             t("Cannot write", "Не удалось записать")
                         )),
@@ -1082,7 +1084,7 @@ fn diary_view(config_path: Option<&Path>) -> ExitCode {
                 }
             }
             "clear" => {
-                let confirmed = crate::zenity_confirm(t(
+                let confirmed = crate::dialogs::zenity_confirm(t(
                     "Delete every diary record?",
                     "Удалить все записи дневника?",
                 ));

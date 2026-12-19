@@ -1,74 +1,103 @@
 //! The desktop settings window.
 //!
-//! Zenity provides the widgets: each section is a sequence of small
-//! dialogs, and the whole window is a menu that dispatches to them.
+//! One egui window: a section sidebar on the left, the section's page on the
+//! right, and a search field over the setting keys. Changes are kept in memory
+//! until the window saves them, so closing without saving keeps the file.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use eframe::egui;
 
 use retype_agent::ExclusionKind;
 use retype_config::suggestions::Suggestions;
 use retype_config::{Config, SnippetEntry, SnippetTrigger, UiLanguage};
 use retype_core::prelude::{MatchMode, RuleAction};
-use retype_platform::{InjectionMode, LayoutSwitchShortcut, PasteShortcut};
 
-use super::{remove_user_data, sound, user_data_paths, ProcessCommand, Stdio, BUILD, VERSION};
-
-/// Whether a graphical display is available for the dialogs.
-///
-/// Without one, GTK can hang instead of failing, so every dialog checks
-/// first and behaves as cancelled.
-fn has_display() -> bool {
-    std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
-}
-
-pub(crate) fn zenity_output(args: &[&str]) -> Option<String> {
-    if !has_display() {
-        return None;
-    }
-    let output = ProcessCommand::new("zenity")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
-}
-
-/// Settings sections offered by the settings window.
-pub(crate) const SETTINGS_SECTIONS: &[&str] = &[
-    "General",
-    "Layouts and input",
-    "Rules",
-    "Exclusions",
-    "Hotkeys",
-    "Snippets",
-    "Suggestions",
-    "Clipboard and diary",
-    "Sounds and indicator",
-    "Updates",
-    "Troubleshooting",
-    "About",
-    "Close",
-];
+use crate::{dialogs, remove_user_data, sound, user_data_paths, BUILD, VERSION};
 
 /// Open the settings window, handing it to a running daemon when there is one.
-pub(crate) fn run_settings(path: Option<&std::path::Path>) -> ExitCode {
-    if std::env::var_os("RETYPE_SETTINGS_DIRECT").is_none()
-        && retype_startup::instance::send_command("settings")
-    {
-        return ExitCode::SUCCESS;
+pub(crate) fn run_settings(path: Option<&Path>, section: Option<&str>) -> ExitCode {
+    if std::env::var_os("RETYPE_SETTINGS_DIRECT").is_none() {
+        let command = match section {
+            Some(section) => format!("settings {section}"),
+            None => "settings".to_string(),
+        };
+        if retype_startup::instance::send_command(&command) {
+            return ExitCode::SUCCESS;
+        }
     }
-    run_settings_window(path)
+    let section = section
+        .map(str::to_string)
+        .or_else(|| std::env::var("RETYPE_SETTINGS_SECTION").ok());
+    run_settings_window(path, section.as_deref())
 }
 
-/// Section that edits a configuration key.
 /// English or Russian text.
 pub(crate) fn t(language: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
     match language {
         UiLanguage::En => en,
         UiLanguage::Ru => ru,
+    }
+}
+
+/// The settings sections, in sidebar order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    General,
+    Layouts,
+    Rules,
+    Exclusions,
+    Hotkeys,
+    Snippets,
+    Suggestions,
+    History,
+    Sounds,
+    Updates,
+    Troubleshooting,
+    About,
+}
+
+impl Section {
+    const ALL: [Section; 12] = [
+        Section::General,
+        Section::Layouts,
+        Section::Rules,
+        Section::Exclusions,
+        Section::Hotkeys,
+        Section::Snippets,
+        Section::Suggestions,
+        Section::History,
+        Section::Sounds,
+        Section::Updates,
+        Section::Troubleshooting,
+        Section::About,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Section::General => "General",
+            Section::Layouts => "Layouts and input",
+            Section::Rules => "Rules",
+            Section::Exclusions => "Exclusions",
+            Section::Hotkeys => "Hotkeys",
+            Section::Snippets => "Snippets",
+            Section::Suggestions => "Suggestions",
+            Section::History => "Clipboard and diary",
+            Section::Sounds => "Sounds and indicator",
+            Section::Updates => "Updates",
+            Section::Troubleshooting => "Troubleshooting",
+            Section::About => "About",
+        }
+    }
+
+    fn from_id(id: &str) -> Self {
+        let id = id.trim();
+        Self::ALL
+            .into_iter()
+            .find(|section| section.id().eq_ignore_ascii_case(id))
+            .unwrap_or(Section::General)
     }
 }
 
@@ -150,567 +179,6 @@ pub(crate) fn matching_settings(query: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-pub(crate) fn run_settings_window(path: Option<&std::path::Path>) -> ExitCode {
-    if ProcessCommand::new("zenity")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_err()
-    {
-        eprintln!("retype: zenity is unavailable; use `retype config set`");
-        return ExitCode::FAILURE;
-    }
-
-    let mut config = match Config::load(path) {
-        Ok(config) => config,
-        Err(error) => {
-            eprintln!("retype: {error}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let original = config.clone();
-    let mut dialogs = Zenity;
-    loop {
-        let language = config.ui_language;
-        let mut menu: Vec<&str> = SETTINGS_SECTIONS.to_vec();
-        let close = menu.iter().position(|label| *label == "Close").unwrap_or(0);
-        menu.insert(close, "Search");
-        let sections: Vec<(String, bool)> = menu
-            .iter()
-            .map(|section| {
-                (
-                    section_label(language, section).to_string(),
-                    *section == "General",
-                )
-            })
-            .collect();
-        let Some(choice) = dialogs.radio(
-            t(
-                language,
-                "Retype settings\nChanges are applied when you close the window.",
-                "Настройки Retype\nИзменения применяются при закрытии окна.",
-            ),
-            &sections,
-        ) else {
-            // Closing the dialog cancels everything.
-            return ExitCode::SUCCESS;
-        };
-        let section = if choice == section_label(language, "Search") {
-            let Some(query) = dialogs.entry(t(language, "Search settings", "Поиск настроек"), "")
-            else {
-                continue;
-            };
-            let matches = matching_settings(&query);
-            if matches.is_empty() {
-                dialogs.info(&format!(
-                    "{}{query:?}",
-                    t(language, "No settings match ", "Нет настроек по запросу ")
-                ));
-                continue;
-            }
-            let items: Vec<(String, bool)> = matches
-                .iter()
-                .map(|(section, key)| {
-                    (
-                        format!("{}: {key}", section_label(language, section)),
-                        false,
-                    )
-                })
-                .collect();
-            let Some(picked) = dialogs.radio(
-                &format!(
-                    "{}{query:?}",
-                    t(language, "Matches for ", "Совпадения для ")
-                ),
-                &items,
-            ) else {
-                continue;
-            };
-            let label = picked
-                .split_once(": ")
-                .map(|(section, _)| section)
-                .unwrap_or(&picked);
-            menu.iter()
-                .find(|section| section_label(language, section) == label)
-                .copied()
-                .unwrap_or("Close")
-                .to_string()
-        } else {
-            menu.iter()
-                .find(|section| section_label(language, section) == choice)
-                .copied()
-                .unwrap_or("Close")
-                .to_string()
-        };
-        match section.as_str() {
-            "General" => {
-                edit_general(&mut dialogs, &mut config);
-            }
-            "Layouts and input" => {
-                edit_layouts(&mut dialogs, &mut config);
-            }
-            "Rules" => {
-                edit_rules(&mut dialogs, &mut config);
-            }
-            "Exclusions" => {
-                edit_exclusions(&mut dialogs, &mut config);
-            }
-            "Hotkeys" => {
-                edit_hotkeys(&mut dialogs, &mut config);
-            }
-            "Snippets" => {
-                edit_snippets(&mut dialogs, &mut config);
-            }
-            "Suggestions" => {
-                let mut list = Suggestions::load();
-                edit_suggestions(&mut dialogs, &mut config, &mut list);
-            }
-            "Clipboard and diary" => {
-                edit_history(&mut dialogs, &mut config);
-            }
-            "Sounds and indicator" => {
-                edit_feedback(&mut dialogs, &mut config);
-            }
-            "Updates" => {
-                edit_updates(&mut dialogs, &mut config);
-            }
-            "Troubleshooting" => {
-                edit_troubleshooting(&mut dialogs, &mut config, path);
-            }
-            "About" => {
-                dialogs.info(&crate::i18n::about_text(config.ui_language));
-            }
-            _ => break,
-        }
-    }
-    if config == original {
-        return ExitCode::SUCCESS;
-    }
-    let language = config.ui_language;
-    if dialogs.confirm(t(language, "Save the changes?", "Сохранить изменения?")) {
-        match config.save(path) {
-            Ok(saved) => {
-                println!("saved: {}", saved.display());
-                if retype_startup::instance::send_command("reload") {
-                    if dialogs.confirm(t(
-                        language,
-                        "Applied to the running Retype. Restart it for the rest?",
-                        "Применено к запущенному Retype. Перезапустить для остального?",
-                    )) {
-                        retype_startup::instance::send_command("restart");
-                    }
-                } else if dialogs.confirm(t(
-                    language,
-                    "Restart Retype to apply it now?",
-                    "Перезапустить Retype, чтобы применить сейчас?",
-                )) {
-                    retype_startup::instance::send_command("restart");
-                }
-            }
-            Err(error) => eprintln!("retype: {error}"),
-        }
-    }
-    ExitCode::SUCCESS
-}
-
-pub(crate) fn zenity_args(args: &[String]) -> Option<String> {
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    zenity_output(&borrowed)
-}
-
-pub(crate) fn zenity_checklist(text: &str, items: &[(String, bool)]) -> Option<Vec<String>> {
-    let mut args = vec![
-        "--list".to_string(),
-        "--checklist".to_string(),
-        "--title=Retype Settings".to_string(),
-        format!("--text={text}"),
-        // A setting value can contain `|` (a snippet's cursor marker), so the
-        // separator is a newline, which the line-based formats never allow.
-        "--separator=\n".to_string(),
-        "--print-column=2".to_string(),
-        "--column=Enabled".to_string(),
-        "--column=Item".to_string(),
-    ];
-    for (item, enabled) in items {
-        args.push(if *enabled { "TRUE" } else { "FALSE" }.to_string());
-        // A leading space keeps an item that starts with `-` from being
-        // parsed as a zenity option (which aborts the whole dialog);
-        // split_checklist trims it back.
-        args.push(format!(" {item}"));
-    }
-    zenity_args(&args).map(|output| split_checklist(&output))
-}
-
-/// Split a checklist reply: one item per line.
-fn split_checklist(output: &str) -> Vec<String> {
-    output
-        .split('\n')
-        .map(str::trim)
-        .filter(|item| !item.is_empty())
-        .map(str::to_string)
-        .collect()
-}
-
-pub(crate) fn zenity_radio(text: &str, items: &[(String, bool)]) -> Option<String> {
-    let mut args = vec![
-        "--list".to_string(),
-        "--radiolist".to_string(),
-        "--title=Retype Settings".to_string(),
-        format!("--text={text}"),
-        "--print-column=2".to_string(),
-        "--column=Selected".to_string(),
-        "--column=Item".to_string(),
-    ];
-    for (item, selected) in items {
-        args.push(if *selected { "TRUE" } else { "FALSE" }.to_string());
-        args.push(item.clone());
-    }
-    zenity_args(&args)
-}
-
-pub(crate) fn zenity_entry(text: &str, value: &str) -> Option<String> {
-    zenity_args(&[
-        "--entry".to_string(),
-        "--title=Retype Settings".to_string(),
-        format!("--text={text}"),
-        format!("--entry-text={value}"),
-    ])
-}
-
-pub(crate) fn zenity_info(text: &str) {
-    if !has_display() {
-        eprintln!("retype: {text}");
-        return;
-    }
-    let _ = ProcessCommand::new("zenity")
-        .args([
-            "--info",
-            "--title=Retype Settings",
-            &format!("--text={text}"),
-        ])
-        .status();
-}
-
-pub(crate) fn zenity_confirm(text: &str) -> bool {
-    if !has_display() {
-        return false;
-    }
-    ProcessCommand::new("zenity")
-        .args([
-            "--question",
-            "--title=Retype Settings",
-            &format!("--text={text}"),
-        ])
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-pub(crate) fn zenity_password(text: &str) -> Option<String> {
-    if !has_display() {
-        return None;
-    }
-    let output = ProcessCommand::new("zenity")
-        .args([
-            "--password",
-            "--title=Retype Settings",
-            &format!("--text={text}"),
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let mut password = String::from_utf8_lossy(&output.stdout).into_owned();
-    // Zenity ends the entry with a newline; other whitespace is part of it.
-    if password.ends_with('\n') {
-        password.pop();
-    }
-    if password.ends_with('\r') {
-        password.pop();
-    }
-    Some(password)
-}
-
-pub(crate) fn zenity_file(save: bool, text: &str) -> Option<String> {
-    if !has_display() {
-        return None;
-    }
-    let mut args = vec!["--file-selection".to_string(), format!("--title={text}")];
-    if save {
-        args.push("--save".to_string());
-        args.push("--confirm-overwrite".to_string());
-    }
-    zenity_args(&args)
-}
-
-/// Dialogs the settings window needs, so the flows are testable without a GUI.
-pub(crate) trait SettingsDialogs {
-    fn radio(&mut self, text: &str, items: &[(String, bool)]) -> Option<String>;
-    fn checklist(&mut self, text: &str, items: &[(String, bool)]) -> Option<Vec<String>>;
-    fn entry(&mut self, text: &str, value: &str) -> Option<String>;
-    fn info(&mut self, text: &str);
-    fn confirm(&mut self, text: &str) -> bool;
-    fn file(&mut self, save: bool, text: &str) -> Option<String>;
-}
-
-/// The real dialogs, drawn with zenity.
-pub(crate) struct Zenity;
-
-impl SettingsDialogs for Zenity {
-    fn radio(&mut self, text: &str, items: &[(String, bool)]) -> Option<String> {
-        zenity_radio(text, items)
-    }
-
-    fn checklist(&mut self, text: &str, items: &[(String, bool)]) -> Option<Vec<String>> {
-        zenity_checklist(text, items)
-    }
-
-    fn entry(&mut self, text: &str, value: &str) -> Option<String> {
-        zenity_entry(text, value)
-    }
-
-    fn info(&mut self, text: &str) {
-        zenity_info(text);
-    }
-
-    fn confirm(&mut self, text: &str) -> bool {
-        zenity_confirm(text)
-    }
-
-    fn file(&mut self, save: bool, text: &str) -> Option<String> {
-        zenity_file(save, text)
-    }
-}
-
-pub(crate) fn selected(items: &[String], key: &str) -> bool {
-    items.iter().any(|item| item == key)
-}
-
-pub(crate) fn edit_general(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let mut changed = false;
-    let language = config.ui_language;
-    if let Some(items) = dialogs.checklist(
-        t(language, "Core behavior", "Основное поведение"),
-        &[
-            ("auto-switch".to_string(), config.auto_switch),
-            ("autocorrect".to_string(), config.autocorrect),
-            ("autocorrect-caps".to_string(), config.autocorrect_caps),
-            (
-                "autocorrect-abbreviations".to_string(),
-                config.autocorrect_abbreviations,
-            ),
-            (
-                "autocorrect-nearest".to_string(),
-                config.autocorrect_nearest,
-            ),
-            ("sound".to_string(), config.sound),
-            ("learn-suggestions".to_string(), config.learn_suggestions),
-            ("shift-switch".to_string(), config.shift_switch),
-            ("alt-tap-undo".to_string(), config.alt_tap_undo),
-            ("selection-layout".to_string(), config.selection_layout),
-            (
-                "ignore-hotkeys-paused".to_string(),
-                config.ignore_hotkeys_paused,
-            ),
-        ],
-    ) {
-        for key in [
-            "auto-switch",
-            "autocorrect",
-            "autocorrect-caps",
-            "autocorrect-abbreviations",
-            "autocorrect-nearest",
-            "sound",
-            "learn-suggestions",
-            "shift-switch",
-            "alt-tap-undo",
-            "selection-layout",
-            "ignore-hotkeys-paused",
-        ] {
-            let value = if selected(&items, key) {
-                "true"
-            } else {
-                "false"
-            };
-            let _ = config.set(key, value);
-        }
-        changed = true;
-    }
-    let english = config.ui_language == UiLanguage::En;
-    if let Some(language) = dialogs.radio(
-        t(language, "Interface language", "Язык интерфейса"),
-        &[
-            ("English".to_string(), english),
-            ("Русский".to_string(), !english),
-        ],
-    ) {
-        config.ui_language = if language == "Русский" {
-            UiLanguage::Ru
-        } else {
-            UiLanguage::En
-        };
-        changed = true;
-    }
-    changed
-}
-
-pub(crate) fn edit_layouts(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let mut changed = false;
-    let language = config.ui_language;
-    if let Some(choice) = dialogs.radio(
-        t(
-            language,
-            "How a switched word is rewritten",
-            "Как переписывается слово после переключения",
-        ),
-        &[
-            (
-                "layout-switch".to_string(),
-                config.injection == InjectionMode::LayoutSwitch,
-            ),
-            (
-                "paste".to_string(),
-                config.injection == InjectionMode::Paste,
-            ),
-        ],
-    ) {
-        changed |= config.set("injection", &choice).is_ok();
-    }
-    if let Some(choice) = dialogs.radio(
-        t(
-            language,
-            "Layout switch shortcut",
-            "Сочетание переключения раскладки",
-        ),
-        &[
-            (
-                "super-space".to_string(),
-                config.layout_switch == LayoutSwitchShortcut::SuperSpace,
-            ),
-            (
-                "alt-shift".to_string(),
-                config.layout_switch == LayoutSwitchShortcut::AltShift,
-            ),
-            (
-                "ctrl-alt-k".to_string(),
-                config.layout_switch == LayoutSwitchShortcut::CtrlAltK,
-            ),
-        ],
-    ) {
-        changed |= config.set("layout-switch", &choice).is_ok();
-    }
-    if let Some(choice) = dialogs.radio(
-        t(
-            language,
-            "Paste shortcut (used by paste injection)",
-            "Сочетание вставки (для режима вставки)",
-        ),
-        &[
-            (
-                "ctrl-v".to_string(),
-                config.paste_shortcut == PasteShortcut::CtrlV,
-            ),
-            (
-                "ctrl-shift-v".to_string(),
-                config.paste_shortcut == PasteShortcut::CtrlShiftV,
-            ),
-            (
-                "shift-insert".to_string(),
-                config.paste_shortcut == PasteShortcut::ShiftInsert,
-            ),
-        ],
-    ) {
-        changed |= config.set("paste-shortcut", &choice).is_ok();
-    }
-    let (available_layouts, _) = retype_config::layouts::load_layouts();
-    for (key, label) in [
-        (
-            "layout-a",
-            t(
-                language,
-                "First layout of the conversion pair",
-                "Первая раскладка пары",
-            ),
-        ),
-        (
-            "layout-b",
-            t(
-                language,
-                "Second layout of the conversion pair",
-                "Вторая раскладка пары",
-            ),
-        ),
-    ] {
-        let current = config.get(key).unwrap_or_default();
-        let items: Vec<(String, bool)> = available_layouts
-            .iter()
-            .map(|layout| {
-                (
-                    format!("{}: {}", layout.id, layout.name),
-                    layout.id == current,
-                )
-            })
-            .collect();
-        if let Some(choice) = dialogs.radio(label, &items) {
-            if let Some(id) = choice.split(':').next() {
-                changed |= config.set(key, id.trim()).is_ok();
-            }
-        }
-    }
-    for (key, label, fallback) in [
-        (
-            "dictionary-en",
-            t(
-                language,
-                "English dictionary (.dic or plain text)",
-                "Английский словарь (.dic или текстовый список)",
-            ),
-            "/usr/share/hunspell/en_US.dic",
-        ),
-        (
-            "dictionary-ru",
-            t(
-                language,
-                "Russian dictionary (.dic or plain text)",
-                "Русский словарь (.dic или текстовый список)",
-            ),
-            "/usr/share/hunspell/ru_RU.dic",
-        ),
-        (
-            "translit-en",
-            t(
-                language,
-                "Extra transliteration table, English to Russian",
-                "Доп. таблица транслитерации, английский → русский",
-            ),
-            "",
-        ),
-        (
-            "translit-ru",
-            t(
-                language,
-                "Extra transliteration table, Russian to English",
-                "Доп. таблица транслитерации, русский → английский",
-            ),
-            "",
-        ),
-    ] {
-        let current = config.get(key).unwrap_or_else(|| fallback.to_string());
-        if let Some(value) = dialogs.entry(label, &current) {
-            let value = value.trim();
-            let value = if value.is_empty() || value.eq_ignore_ascii_case("none") {
-                "none"
-            } else {
-                value
-            };
-            changed |= config.set(key, value).is_ok();
-        }
-    }
-    changed
-}
-
 pub(crate) fn rule_line(rule: &retype_config::RuleEntry) -> String {
     let mode = match rule.mode {
         MatchMode::Exact => "exact",
@@ -733,733 +201,1427 @@ pub(crate) fn rule_line(rule: &retype_config::RuleEntry) -> String {
     )
 }
 
-pub(crate) fn edit_rules(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let mut changed = false;
-    let language = config.ui_language;
-    if !config.rules.is_empty() {
-        let items: Vec<(String, bool)> = config
-            .rules
-            .iter()
-            .map(|rule| (rule_line(rule), false))
-            .collect();
-        if let Some(remove) = dialogs.checklist(
-            t(
-                language,
-                "Select rules to remove",
-                "Отметь правила для удаления",
-            ),
-            &items,
-        ) {
-            for line in remove {
-                if let Some(index) = config.rules.iter().position(|rule| rule_line(rule) == line) {
-                    config.rules.remove(index);
-                    changed = true;
-                }
-            }
-        }
-    }
-    if let Some(line) = dialogs.entry(
-        t(
-            language,
-            "Add a rule: pattern => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
-            "Добавить правило: шаблон => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
-        ),
-        "",
-    ) {
-        if !line.trim().is_empty() {
-            match config.set("rule", line.trim()) {
-                Ok(()) => changed = true,
-                Err(error) => dialogs.info(&format!(
-                    "{}: {error}",
-                    t(language, "Invalid rule", "Неверное правило")
-                )),
-            }
-        }
-    }
-    changed
-}
-
-pub(crate) fn edit_exclusions(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let mut changed = false;
-    let language = config.ui_language;
-    if !config.exclusions.is_empty() {
-        let items: Vec<(String, bool)> = config
-            .exclusions
-            .iter()
-            .map(|exclusion| {
-                let kind = match exclusion.kind {
-                    ExclusionKind::Executable => "exe",
-                    ExclusionKind::Title => "title",
-                    ExclusionKind::Folder => "folder",
-                };
-                (format!("{kind}:{}", exclusion.pattern), false)
-            })
-            .collect();
-        if let Some(remove) = dialogs.checklist(
-            t(
-                language,
-                "Select exclusions to remove",
-                "Отметь исключения для удаления",
-            ),
-            &items,
-        ) {
-            for line in remove {
-                let (kind, pattern) = line.split_once(':').unwrap_or(("exe", &line));
-                let kind = match kind {
-                    "title" => ExclusionKind::Title,
-                    "folder" => ExclusionKind::Folder,
-                    _ => ExclusionKind::Executable,
-                };
-                config
-                    .exclusions
-                    .retain(|entry| !(entry.kind == kind && entry.pattern == pattern));
-                changed = true;
-            }
-        }
-    }
-    if let Some(line) = dialogs.entry(
-        t(
-            language,
-            "Add an exclusion as exe:PATTERN, title:TEXT, or folder:PATH",
-            "Добавить исключение: exe:ШАБЛОН, title:ТЕКСТ или folder:ПУТЬ",
-        ),
-        "",
-    ) {
-        let line = line.trim();
-        if !line.is_empty() {
-            let (key, value) = if let Some(value) = line.strip_prefix("title:") {
-                ("exclude-title", value)
-            } else if let Some(value) = line.strip_prefix("folder:") {
-                ("exclude-folder", value)
-            } else {
-                ("exclude-exe", line.strip_prefix("exe:").unwrap_or(line))
-            };
-            match config.set(key, value.trim()) {
-                Ok(()) => changed = true,
-                Err(error) => dialogs.info(&format!(
-                    "{}: {error}",
-                    t(language, "Invalid exclusion", "Неверное исключение")
-                )),
-            }
-        }
-    }
-    changed
-}
-
-pub(crate) fn edit_hotkeys(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let language = config.ui_language;
-    let items: Vec<(String, bool)> = config
-        .hotkeys
-        .iter()
-        .map(|(action, chord)| {
-            let chord = chord.map_or_else(|| "none".to_string(), |chord| chord.to_string());
-            (format!("{action} = {chord}"), false)
-        })
-        .collect();
-    let Some(choice) = dialogs.radio(
-        t(
-            language,
-            "Pick an action to rebind",
-            "Выбери действие для переназначения",
-        ),
-        &items,
-    ) else {
-        return false;
-    };
-    let action = choice.split(" = ").next().unwrap_or_default().to_string();
-    let current = config
-        .hotkeys
-        .iter()
-        .find(|(id, _)| *id == action)
-        .map(|(_, chord)| chord.map_or_else(|| "none".to_string(), |chord| chord.to_string()))
-        .unwrap_or_else(|| "none".to_string());
-    let Some(value) = dialogs.entry(
-        &format!(
-            "{} `{action}` {}",
-            t(language, "New chord for", "Новое сочетание для"),
-            t(
-                language,
-                "(for example ctrl-alt-super-k, f9, or none)",
-                "(например ctrl-alt-super-k, f9 или none)"
-            )
-        ),
-        &current,
-    ) else {
-        return false;
-    };
-    let previous = current.clone();
-    match config.set(&format!("hotkey-{action}"), value.trim()) {
-        Ok(()) => {
-            // A chord shared with another action means one of them never
-            // fires, so keep the old one and say why.
-            let clash = config
-                .hotkey_collisions()
-                .into_iter()
-                .find(|(_, first, second)| first == &action || second == &action);
-            match clash {
-                Some((chord, first, second)) => {
-                    let _ = config.set(&format!("hotkey-{action}"), &previous);
-                    dialogs.info(&format!(
-                        "{} `{chord}`: {first}, {second}",
-                        t(language, "Already used by", "Уже используется действиями")
-                    ));
-                    false
-                }
-                None => true,
-            }
-        }
-        Err(error) => {
-            dialogs.info(&format!(
-                "{}: {error}",
-                t(language, "Invalid chord", "Неверное сочетание")
-            ));
-            false
-        }
-    }
-}
-
 pub(crate) fn snippet_line(snippet: &SnippetEntry) -> String {
     format!("{} => {}", snippet.trigger, snippet.replacement)
 }
 
-pub(crate) fn edit_snippets(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let mut changed = false;
-    let language = config.ui_language;
-    let trigger_items = [
-        (
-            SnippetTrigger::Space.as_str().to_string(),
-            config.snippet_trigger == SnippetTrigger::Space,
-        ),
-        (
-            SnippetTrigger::Enter.as_str().to_string(),
-            config.snippet_trigger == SnippetTrigger::Enter,
-        ),
-        (
-            SnippetTrigger::Tab.as_str().to_string(),
-            config.snippet_trigger == SnippetTrigger::Tab,
-        ),
-        (
-            SnippetTrigger::Hotkey.as_str().to_string(),
-            config.snippet_trigger == SnippetTrigger::Hotkey,
-        ),
-    ];
-    if let Some(chosen) = dialogs.radio(
-        t(language, "Expand snippets with", "Расширять сниппеты по"),
-        &trigger_items,
-    ) {
-        if let Ok(trigger) = chosen.parse::<SnippetTrigger>() {
-            config.snippet_trigger = trigger;
-            changed = true;
-        }
-    }
-
-    if !config.snippets.is_empty() {
-        let items: Vec<(String, bool)> = config
-            .snippets
-            .iter()
-            .map(|snippet| (snippet_line(snippet), snippet.enabled))
-            .collect();
-        if let Some(enabled) = dialogs.checklist(
-            t(language, "Enabled snippets", "Включённые сниппеты"),
-            &items,
-        ) {
-            for snippet in &mut config.snippets {
-                snippet.enabled = enabled.contains(&snippet_line(snippet));
-            }
-            changed = true;
-        }
-        let items: Vec<(String, bool)> = config
-            .snippets
-            .iter()
-            .map(|snippet| (snippet_line(snippet), false))
-            .collect();
-        if let Some(remove) = dialogs.checklist(
-            t(
-                language,
-                "Select snippets to delete",
-                "Отметь сниппеты для удаления",
-            ),
-            &items,
-        ) {
-            let before = config.snippets.len();
-            config
-                .snippets
-                .retain(|snippet| !remove.contains(&snippet_line(snippet)));
-            changed |= config.snippets.len() != before;
-        }
-    }
-    if let Some(line) = dialogs.entry(
-        t(
-            language,
-            "Add a snippet as trigger => replacement (empty to skip)",
-            "Добавить сниппет: триггер => замена (пусто, чтобы пропустить)",
-        ),
-        "",
-    ) {
-        if !line.trim().is_empty() {
-            match config.set("snippet", line.trim()) {
-                Ok(()) => changed = true,
-                Err(error) => dialogs.info(&format!(
-                    "{}: {error}",
-                    t(language, "Invalid snippet", "Неверный сниппет")
-                )),
-            }
-        }
-    }
-    changed
+fn has_display() -> bool {
+    dialogs::has_display()
 }
 
-pub(crate) fn edit_suggestions(
-    dialogs: &mut dyn SettingsDialogs,
-    config: &mut Config,
-    list: &mut Suggestions,
-) -> bool {
-    let language = config.ui_language;
-    if list.is_empty() {
-        dialogs.info(t(
-            language,
-            "No rule suggestions yet. Undo a switch a few times to create one.",
-            "Пока нет предложений правил. Отмени переключение несколько раз, чтобы создать.",
-        ));
-        return false;
+fn run_settings_window(path: Option<&Path>, section: Option<&str>) -> ExitCode {
+    if !has_display() {
+        eprintln!("retype: no graphical display; use `retype config set`");
+        return ExitCode::FAILURE;
     }
-    let items: Vec<(String, bool)> = list
-        .items()
-        .iter()
-        .map(|item| (item.clone(), false))
-        .collect();
-    let Some(chosen) = dialogs.radio(
-        t(language, "Suggested tokens", "Предлагаемые слова"),
-        &items,
-    ) else {
-        return false;
+    let config = match Config::load(path) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("retype: {error}");
+            return ExitCode::FAILURE;
+        }
     };
-    let accept = t(
-        language,
-        "Accept and never switch it",
-        "Принять и больше не переключать",
-    );
-    let dismiss = t(language, "Dismiss", "Отклонить");
-    let Some(action) = dialogs.radio(
-        &format!(
-            "{} `{chosen}`",
-            t(language, "Suggestion for", "Предложение для")
-        ),
-        &[(accept.to_string(), true), (dismiss.to_string(), false)],
-    ) else {
-        return false;
+    let app = SettingsApp::new(config, path.map(Path::to_path_buf), section);
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Retype Settings")
+            .with_app_id("retype")
+            .with_inner_size([980.0, 700.0])
+            .with_min_inner_size([760.0, 480.0]),
+        ..Default::default()
     };
-    let _ = list.remove(&chosen);
-    let saved = list.save();
-    if let Err(error) = saved {
-        eprintln!("retype: {error}");
+    match eframe::run_native(
+        "Retype Settings",
+        options,
+        Box::new(|_cc| Ok(Box::new(app))),
+    ) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("retype: cannot open the settings window: {error}");
+            ExitCode::FAILURE
+        }
     }
-    if action == accept {
-        match config.set("no-switch", &chosen) {
-            Ok(()) => true,
+}
+
+/// One dialog shown on top of the settings window.
+#[derive(Clone, Debug)]
+enum Modal {
+    Info(String),
+    Confirm {
+        text: String,
+        action: Action,
+    },
+    /// Asked when the window is closed with unsaved changes.
+    CloseRequest,
+    File(FileDialog),
+}
+
+/// What a confirmation does when accepted.
+#[derive(Clone, Debug)]
+enum Action {
+    Cancel,
+    Save,
+    DiscardAndClose,
+    Restart,
+    ResetDefaults,
+    DeleteData,
+}
+
+/// What a chosen file is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FileTarget {
+    Export,
+    Import,
+    Sound(String),
+}
+
+#[derive(Clone, Debug)]
+struct FileDialog {
+    save: bool,
+    title: String,
+    dir: PathBuf,
+    name: String,
+    target: FileTarget,
+}
+
+impl FileDialog {
+    fn new(save: bool, title: String, target: FileTarget, name: &str) -> Self {
+        let dir = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        Self {
+            save,
+            title,
+            dir,
+            name: name.to_string(),
+            target,
+        }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.join(&self.name)
+    }
+}
+
+/// Entries of a directory: `(path, name, is_dir)`, directories first.
+fn directory_entries(dir: &Path) -> Vec<(PathBuf, String, bool)> {
+    let mut entries = Vec::new();
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for entry in read.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            entries.push((entry.path(), name, is_dir));
+        }
+    }
+    entries.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+    });
+    entries
+}
+
+struct SettingsApp {
+    config: Config,
+    original: Config,
+    path: Option<PathBuf>,
+    section: Section,
+    search: String,
+    /// Text being edited, keyed by setting key. Committed on Enter or focus loss.
+    edits: BTreeMap<String, String>,
+    errors: BTreeMap<String, String>,
+    modal: Option<Modal>,
+    suggestions: Suggestions,
+    system_sounds: Vec<String>,
+    layouts: Vec<(String, String)>,
+    rule_input: String,
+    rule_error: Option<String>,
+    exclusion_kind: ExclusionKind,
+    exclusion_input: String,
+    exclusion_error: Option<String>,
+    snippet_input: String,
+    snippet_error: Option<String>,
+    /// Set once the window may really close.
+    allow_close: bool,
+}
+
+impl SettingsApp {
+    fn new(config: Config, path: Option<PathBuf>, section: Option<&str>) -> Self {
+        let layouts = retype_config::layouts::load_layouts()
+            .0
+            .into_iter()
+            .map(|layout| (layout.id, layout.name))
+            .collect();
+        Self {
+            original: config.clone(),
+            config,
+            path,
+            section: section.map(Section::from_id).unwrap_or(Section::General),
+            search: String::new(),
+            edits: BTreeMap::new(),
+            errors: BTreeMap::new(),
+            modal: None,
+            suggestions: Suggestions::load(),
+            system_sounds: sound::system_sounds(),
+            layouts,
+            rule_input: String::new(),
+            rule_error: None,
+            exclusion_kind: ExclusionKind::Executable,
+            exclusion_input: String::new(),
+            exclusion_error: None,
+            snippet_input: String::new(),
+            snippet_error: None,
+            allow_close: false,
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        self.config != self.original || !self.edits.is_empty()
+    }
+
+    /// Commit every pending text edit. False when a value is invalid.
+    fn commit_all_edits(&mut self) -> bool {
+        let mut ok = true;
+        let keys: Vec<String> = self.edits.keys().cloned().collect();
+        for key in keys {
+            let value = self.edits.get(&key).cloned().unwrap_or_default();
+            match self.config.set(&key, value.trim()) {
+                Ok(()) => {
+                    self.errors.remove(&key);
+                    self.edits.remove(&key);
+                }
+                Err(error) => {
+                    self.errors.insert(key, error.to_string());
+                    ok = false;
+                }
+            }
+        }
+        ok
+    }
+
+    /// Save the configuration and offer a restart. Returns whether it saved.
+    fn save(&mut self, offer_restart: bool) -> bool {
+        let language = self.config.ui_language;
+        if !self.commit_all_edits() {
+            let errors: Vec<String> = self.errors.values().cloned().collect();
+            self.modal = Some(Modal::Info(errors.join("\n")));
+            return false;
+        }
+        match self.config.save(self.path.as_deref()) {
+            Ok(saved) => {
+                println!("saved: {}", saved.display());
+                self.original = self.config.clone();
+                if offer_restart {
+                    if retype_startup::instance::send_command("reload") {
+                        self.modal = Some(Modal::Confirm {
+                            text: t(
+                                language,
+                                "Applied to the running Retype. Restart it for the rest?",
+                                "Применено к запущенному Retype. Перезапустить для остального?",
+                            )
+                            .to_string(),
+                            action: Action::Restart,
+                        });
+                    } else {
+                        self.modal = Some(Modal::Confirm {
+                            text: t(
+                                language,
+                                "Restart Retype to apply it now?",
+                                "Перезапустить Retype, чтобы применить сейчас?",
+                            )
+                            .to_string(),
+                            action: Action::Restart,
+                        });
+                    }
+                }
+                true
+            }
             Err(error) => {
-                dialogs.info(&format!(
+                self.modal = Some(Modal::Info(format!(
                     "{}: {error}",
-                    t(
-                        language,
-                        "Cannot add the rule",
-                        "Не удалось добавить правило"
-                    )
-                ));
+                    t(language, "Cannot save", "Не удалось сохранить")
+                )));
                 false
             }
         }
-    } else {
-        false
     }
-}
 
-pub(crate) fn edit_history(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let mut changed = false;
-    let language = config.ui_language;
-    if let Some(items) = dialogs.checklist(
-        t(language, "Text history", "История текста"),
-        &[
-            ("clipboard-history".to_string(), config.clipboard_history),
-            ("clipboard-persist".to_string(), config.clipboard_persist),
-            ("clipboard-result".to_string(), config.clipboard_result),
-            ("diary".to_string(), config.diary),
-            ("diary-clipboard".to_string(), config.diary_clipboard),
-        ],
-    ) {
-        for key in [
-            "clipboard-history",
-            "clipboard-persist",
-            "clipboard-result",
-            "diary",
-            "diary-clipboard",
-        ] {
-            let value = if selected(&items, key) {
-                "true"
-            } else {
-                "false"
-            };
-            let _ = config.set(key, value);
+    fn request_close(&mut self, ctx: &egui::Context) {
+        let _ = self.commit_all_edits();
+        if !self.errors.is_empty() {
+            let errors: Vec<String> = self.errors.values().cloned().collect();
+            self.modal = Some(Modal::Info(errors.join("\n")));
+            return;
         }
-        changed = true;
+        if self.config == self.original {
+            self.close(ctx);
+        } else {
+            self.modal = Some(Modal::CloseRequest);
+        }
     }
-    for (key, label, value) in [
-        (
-            "clipboard-capacity",
-            t(language, "Clipboard history size", "Размер истории буфера"),
-            config.clipboard_capacity.to_string(),
-        ),
-        (
-            "clipboard-max-entry",
+
+    fn close(&mut self, ctx: &egui::Context) {
+        self.allow_close = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+
+    fn run_action(&mut self, action: Action, ctx: &egui::Context) {
+        let language = self.config.ui_language;
+        match action {
+            Action::Cancel => {}
+            Action::Save => {
+                self.save(true);
+            }
+            Action::DiscardAndClose => self.close(ctx),
+            Action::Restart => {
+                retype_startup::instance::send_command("restart");
+                self.close(ctx);
+            }
+            Action::ResetDefaults => {
+                self.config = Config::default();
+            }
+            Action::DeleteData => {
+                if remove_user_data(&user_data_paths()) {
+                    self.config = Config::default();
+                    self.modal = Some(Modal::Info(
+                        t(
+                            language,
+                            "Deleted. Settings return to defaults.",
+                            "Удалено. Настройки вернулись к умолчаниям.",
+                        )
+                        .to_string(),
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Accept a file chosen in the file dialog.
+    fn accept_file(&mut self, path: PathBuf, target: FileTarget) {
+        let language = self.config.ui_language;
+        match target {
+            FileTarget::Export => {
+                self.modal = Some(match std::fs::write(&path, self.config.to_text()) {
+                    Ok(()) => Modal::Info(format!(
+                        "{} {}",
+                        t(language, "Exported to", "Экспортировано в"),
+                        path.display()
+                    )),
+                    Err(error) => Modal::Info(format!(
+                        "{} {}: {error}",
+                        t(language, "Cannot write", "Не удалось записать"),
+                        path.display()
+                    )),
+                });
+            }
+            FileTarget::Import => {
+                let result = std::fs::read_to_string(&path)
+                    .map_err(|error| error.to_string())
+                    .and_then(|text| Config::parse(&text).map_err(|error| error.to_string()));
+                self.modal = Some(match result {
+                    Ok(imported) => {
+                        self.config = imported;
+                        Modal::Info(
+                            t(
+                                language,
+                                "Imported. Review the sections, then save.",
+                                "Импортировано. Проверь разделы и сохрани.",
+                            )
+                            .to_string(),
+                        )
+                    }
+                    Err(error) => Modal::Info(format!(
+                        "{}: {error}",
+                        t(language, "Invalid settings file", "Неверный файл настроек")
+                    )),
+                });
+            }
+            FileTarget::Sound(event) => {
+                self.modal = Some(if path.is_file() {
+                    match self
+                        .config
+                        .set(&format!("sound-{event}"), &path.display().to_string())
+                    {
+                        Ok(()) => Modal::Info(format!("{event}: {}", path.display())),
+                        Err(error) => Modal::Info(error.to_string()),
+                    }
+                } else {
+                    Modal::Info(format!(
+                        "{}: {}",
+                        path.display(),
+                        t(language, "not a readable file", "не читаемый файл")
+                    ))
+                });
+            }
+        }
+    }
+
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.add_space(6.0);
+        ui.heading("Retype");
+        ui.add_space(4.0);
+        ui.add(
+            egui::TextEdit::singleline(&mut self.search)
+                .hint_text(t(language, "Search settings", "Поиск настроек"))
+                .desired_width(f32::INFINITY),
+        );
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if self.search.trim().is_empty() {
+                    for section in Section::ALL {
+                        let label = section_label(language, section.id());
+                        if ui
+                            .selectable_label(self.section == section, label)
+                            .clicked()
+                        {
+                            self.section = section;
+                        }
+                    }
+                } else {
+                    let matches = matching_settings(&self.search);
+                    if matches.is_empty() {
+                        ui.label(t(language, "No matches", "Нет совпадений"));
+                    }
+                    for (section, key) in matches {
+                        let label = format!("{}: {key}", section_label(language, &section));
+                        if ui.selectable_label(false, label).clicked() {
+                            self.section = Section::from_id(&section);
+                        }
+                    }
+                }
+            });
+    }
+
+    fn bottom_bar(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.horizontal(|ui| {
+            if ui.button(t(language, "Save", "Сохранить")).clicked() {
+                self.save(true);
+            }
+            if ui.button(t(language, "Close", "Закрыть")).clicked() {
+                self.request_close(ui.ctx());
+            }
+            if self.dirty() {
+                ui.label("*");
+            }
+        });
+    }
+
+    fn page_area(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.horizontal(|ui| {
+            ui.heading(section_label(language, self.section.id()));
+        });
+        ui.separator();
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(4.0);
+                match self.section {
+                    Section::General => self.page_general(ui),
+                    Section::Layouts => self.page_layouts(ui),
+                    Section::Rules => self.page_rules(ui),
+                    Section::Exclusions => self.page_exclusions(ui),
+                    Section::Hotkeys => self.page_hotkeys(ui),
+                    Section::Snippets => self.page_snippets(ui),
+                    Section::Suggestions => self.page_suggestions(ui),
+                    Section::History => self.page_history(ui),
+                    Section::Sounds => self.page_sounds(ui),
+                    Section::Updates => self.page_updates(ui),
+                    Section::Troubleshooting => self.page_troubleshooting(ui),
+                    Section::About => self.page_about(ui),
+                }
+            });
+    }
+
+    // Pages -------------------------------------------------------------
+
+    fn page_general(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(egui::RichText::new(t(language, "Core behavior", "Основное поведение")).strong());
+        for (key, en, ru) in [
+            ("auto-switch", "Auto-switch", "Автопереключение"),
+            ("autocorrect", "Autocorrection", "Автозамена"),
+            (
+                "autocorrect-caps",
+                "Fix capital letters and Caps Lock",
+                "Исправлять заглавные и Caps Lock",
+            ),
+            (
+                "autocorrect-abbreviations",
+                "Switch all-caps abbreviations",
+                "Переключать аббревиатуры",
+            ),
+            (
+                "autocorrect-nearest",
+                "Correct to the nearest known word",
+                "Исправлять на ближайшее известное слово",
+            ),
+            ("sound", "Sound feedback", "Звуковая обратная связь"),
+            (
+                "learn-suggestions",
+                "Learn from repeated undo",
+                "Учиться на повторных отменах",
+            ),
+            ("shift-switch", "Switch with Shift", "Переключать по Shift"),
+            (
+                "alt-tap-undo",
+                "Alt tap undoes the last switch",
+                "Одиночный Alt отменяет переключение",
+            ),
+            (
+                "selection-layout",
+                "Follow the selection's language",
+                "Следовать языку выделения",
+            ),
+            (
+                "ignore-hotkeys-paused",
+                "Ignore hotkeys while paused",
+                "Игнорировать горячие клавиши на паузе",
+            ),
+        ] {
+            checkbox(ui, &mut self.config, key, t(language, en, ru));
+        }
+        ui.separator();
+        ui.label(
+            egui::RichText::new(t(language, "Interface language", "Язык интерфейса")).strong(),
+        );
+        let mut selected = self.config.ui_language;
+        ui.radio_value(&mut selected, UiLanguage::En, "English");
+        ui.radio_value(&mut selected, UiLanguage::Ru, "Русский");
+        self.config.ui_language = selected;
+    }
+
+    fn page_layouts(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        radio_group(
+            ui,
+            &mut self.config,
+            "injection",
             t(
                 language,
+                "How a switched word is rewritten",
+                "Как переписывается слово после переключения",
+            ),
+            &[
+                (
+                    "layout-switch",
+                    t(
+                        language,
+                        "Switch the layout and retype",
+                        "Переключить раскладку и перепечатать",
+                    ),
+                ),
+                (
+                    "paste",
+                    t(
+                        language,
+                        "Paste through the clipboard",
+                        "Вставить через буфер",
+                    ),
+                ),
+            ],
+        );
+        ui.add_space(4.0);
+        radio_group(
+            ui,
+            &mut self.config,
+            "layout-switch",
+            t(
+                language,
+                "Layout switch shortcut",
+                "Сочетание переключения раскладки",
+            ),
+            &[
+                ("super-space", "Super+Space"),
+                ("alt-shift", "Alt+Shift"),
+                ("ctrl-alt-k", "Ctrl+Alt+K"),
+            ],
+        );
+        ui.add_space(4.0);
+        radio_group(
+            ui,
+            &mut self.config,
+            "paste-shortcut",
+            t(
+                language,
+                "Paste shortcut (used by paste injection)",
+                "Сочетание вставки (для режима вставки)",
+            ),
+            &[
+                ("ctrl-v", "Ctrl+V"),
+                ("ctrl-shift-v", "Ctrl+Shift+V"),
+                ("shift-insert", "Shift+Insert"),
+            ],
+        );
+        ui.separator();
+        let layouts = self.layouts.clone();
+        combo_row(
+            ui,
+            &mut self.config,
+            "layout-a",
+            t(
+                language,
+                "First layout of the pair",
+                "Первая раскладка пары",
+            ),
+            &layouts,
+        );
+        combo_row(
+            ui,
+            &mut self.config,
+            "layout-b",
+            t(
+                language,
+                "Second layout of the pair",
+                "Вторая раскладка пары",
+            ),
+            &layouts,
+        );
+        ui.separator();
+        for (key, en, ru, hint) in [
+            (
+                "dictionary-en",
+                "English dictionary (.dic or plain text)",
+                "Английский словарь (.dic или текстовый список)",
+                "/usr/share/hunspell/en_US.dic",
+            ),
+            (
+                "dictionary-ru",
+                "Russian dictionary (.dic or plain text)",
+                "Русский словарь (.dic или текстовый список)",
+                "/usr/share/hunspell/ru_RU.dic",
+            ),
+            (
+                "translit-en",
+                "Extra transliteration table, English to Russian",
+                "Доп. таблица транслитерации, английский → русский",
+                "",
+            ),
+            (
+                "translit-ru",
+                "Extra transliteration table, Russian to English",
+                "Доп. таблица транслитерации, русский → английский",
+                "",
+            ),
+        ] {
+            self.entry_row(ui, key, t(language, en, ru), hint);
+        }
+    }
+
+    fn page_rules(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(
+            egui::RichText::new(t(
+                language,
+                "Rules are checked before detection",
+                "Правила проверяются до определения раскладки",
+            ))
+            .strong(),
+        );
+        let mut remove = None;
+        for (index, rule) in self.config.rules.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.label(rule_line(rule));
+                if ui.small_button("×").clicked() {
+                    remove = Some(index);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            self.config.rules.remove(index);
+        }
+        ui.separator();
+        ui.label(t(
+            language,
+            "Add a rule: pattern => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
+            "Добавить правило: шаблон => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
+        ));
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.rule_input)
+                    .hint_text("pattern => convert|deny, exact|prefix|contains")
+                    .desired_width(480.0),
+            );
+            let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let add = ui.button(t(language, "Add", "Добавить")).clicked();
+            if (enter || add) && !self.rule_input.trim().is_empty() {
+                match self.config.set("rule", self.rule_input.trim()) {
+                    Ok(()) => {
+                        self.rule_input.clear();
+                        self.rule_error = None;
+                    }
+                    Err(error) => self.rule_error = Some(error.to_string()),
+                }
+            }
+        });
+        if let Some(error) = &self.rule_error {
+            ui.colored_label(egui::Color32::RED, error);
+        }
+    }
+
+    fn page_exclusions(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(
+            egui::RichText::new(t(
+                language,
+                "Excluded applications and windows",
+                "Исключённые приложения и окна",
+            ))
+            .strong(),
+        );
+        let mut remove = None;
+        for (index, entry) in self.config.exclusions.iter().enumerate() {
+            let kind = match entry.kind {
+                ExclusionKind::Executable => "exe",
+                ExclusionKind::Title => "title",
+                ExclusionKind::Folder => "folder",
+            };
+            ui.horizontal(|ui| {
+                ui.label(format!("{kind}: {}", entry.pattern));
+                if ui.small_button("×").clicked() {
+                    remove = Some(index);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            self.config.exclusions.remove(index);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("exclusion-kind")
+                .selected_text(match self.exclusion_kind {
+                    ExclusionKind::Executable => t(language, "Application", "Приложение"),
+                    ExclusionKind::Title => t(language, "Window title", "Заголовок окна"),
+                    ExclusionKind::Folder => t(language, "Folder", "Папка"),
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(
+                        &mut self.exclusion_kind,
+                        ExclusionKind::Executable,
+                        t(language, "Application", "Приложение"),
+                    );
+                    ui.selectable_value(
+                        &mut self.exclusion_kind,
+                        ExclusionKind::Title,
+                        t(language, "Window title", "Заголовок окна"),
+                    );
+                    ui.selectable_value(
+                        &mut self.exclusion_kind,
+                        ExclusionKind::Folder,
+                        t(language, "Folder", "Папка"),
+                    );
+                });
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.exclusion_input)
+                    .hint_text(t(language, "Pattern", "Шаблон"))
+                    .desired_width(240.0),
+            );
+            let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter || ui.button(t(language, "Add", "Добавить")).clicked() {
+                let key = match self.exclusion_kind {
+                    ExclusionKind::Executable => "exclude-exe",
+                    ExclusionKind::Title => "exclude-title",
+                    ExclusionKind::Folder => "exclude-folder",
+                };
+                match self.config.set(key, self.exclusion_input.trim()) {
+                    Ok(()) => {
+                        self.exclusion_input.clear();
+                        self.exclusion_error = None;
+                    }
+                    Err(error) => self.exclusion_error = Some(error.to_string()),
+                }
+            }
+        });
+        if let Some(error) = &self.exclusion_error {
+            ui.colored_label(egui::Color32::RED, error);
+        }
+    }
+
+    fn page_hotkeys(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(
+            egui::RichText::new(t(
+                language,
+                "Click a chord, edit it, press Enter",
+                "Измени сочетание и нажми Enter",
+            ))
+            .strong(),
+        );
+        let actions: Vec<String> = self
+            .config
+            .hotkeys
+            .iter()
+            .map(|(action, _)| action.clone())
+            .collect();
+        for action in actions {
+            let key = format!("hotkey-{action}");
+            let previous = self.config.get(&key).unwrap_or_else(|| "none".into());
+            let hint = previous.clone();
+            if self.entry_row(ui, &key, &action, &hint) {
+                if let Some((chord, first, second)) = self
+                    .config
+                    .hotkey_collisions()
+                    .into_iter()
+                    .find(|(_, first, second)| first == &action || second == &action)
+                {
+                    let _ = self.config.set(&key, &previous);
+                    self.errors.insert(
+                        key,
+                        format!(
+                            "{} `{chord}`: {first}, {second}",
+                            t(language, "Already used by", "Уже используется действиями")
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    fn page_snippets(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(
+            egui::RichText::new(t(language, "Expand snippets with", "Расширять сниппеты по"))
+                .strong(),
+        );
+        let mut trigger = self.config.snippet_trigger;
+        ui.horizontal(|ui| {
+            ui.radio_value(&mut trigger, SnippetTrigger::Space, "Space");
+            ui.radio_value(&mut trigger, SnippetTrigger::Enter, "Enter");
+            ui.radio_value(&mut trigger, SnippetTrigger::Tab, "Tab");
+            ui.radio_value(
+                &mut trigger,
+                SnippetTrigger::Hotkey,
+                t(language, "Hotkey", "Горячая клавиша"),
+            );
+        });
+        self.config.snippet_trigger = trigger;
+        ui.separator();
+        let mut remove = None;
+        for index in 0..self.config.snippets.len() {
+            let line = snippet_line(&self.config.snippets[index]);
+            let mut enabled = self.config.snippets[index].enabled;
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut enabled, "").changed() {
+                    self.config.snippets[index].enabled = enabled;
+                }
+                ui.label(&line);
+                if ui.small_button("×").clicked() {
+                    remove = Some(index);
+                }
+            });
+        }
+        if let Some(index) = remove {
+            self.config.snippets.remove(index);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            let response = ui.add(
+                egui::TextEdit::singleline(&mut self.snippet_input)
+                    .hint_text("trigger => replacement")
+                    .desired_width(360.0),
+            );
+            let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter || ui.button(t(language, "Add", "Добавить")).clicked() {
+                match self.config.set("snippet", self.snippet_input.trim()) {
+                    Ok(()) => {
+                        self.snippet_input.clear();
+                        self.snippet_error = None;
+                    }
+                    Err(error) => self.snippet_error = Some(error.to_string()),
+                }
+            }
+        });
+        if let Some(error) = &self.snippet_error {
+            ui.colored_label(egui::Color32::RED, error);
+        }
+    }
+
+    fn page_suggestions(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(
+            egui::RichText::new(t(
+                language,
+                "Tokens to keep after repeated undo",
+                "Слова после повторных отмен",
+            ))
+            .strong(),
+        );
+        if self.suggestions.is_empty() {
+            ui.label(t(
+                language,
+                "No rule suggestions yet. Undo a switch a few times to create one.",
+                "Пока нет предложений правил. Отмени переключение несколько раз, чтобы создать.",
+            ));
+            return;
+        }
+        let items: Vec<String> = self.suggestions.items().to_vec();
+        for item in items {
+            ui.horizontal(|ui| {
+                ui.label(&item);
+                if ui.button(t(language, "Accept", "Принять")).clicked() {
+                    match self.config.set("no-switch", &item) {
+                        Ok(()) => {
+                            self.suggestions.remove(&item);
+                            let _ = self.suggestions.save();
+                        }
+                        Err(error) => {
+                            self.errors.insert("no-switch".into(), error.to_string());
+                        }
+                    }
+                }
+                if ui.button(t(language, "Dismiss", "Отклонить")).clicked() {
+                    self.suggestions.remove(&item);
+                    let _ = self.suggestions.save();
+                }
+            });
+        }
+    }
+
+    fn page_history(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(egui::RichText::new(t(language, "Text history", "История текста")).strong());
+        for (key, en, ru) in [
+            ("clipboard-history", "Clipboard history", "История буфера"),
+            (
+                "clipboard-persist",
+                "Keep the clipboard history on disk",
+                "Хранить историю буфера на диске",
+            ),
+            (
+                "clipboard-result",
+                "Show the converted clipboard",
+                "Показывать результат преобразования",
+            ),
+            ("diary", "Typing diary", "Дневник набора"),
+            (
+                "diary-clipboard",
+                "Diary also records copied text",
+                "Дневник записывает и скопированный текст",
+            ),
+            (
+                "diary-skip-passwords",
+                "Skip password-like diary lines",
+                "Пропускать строки, похожие на пароль",
+            ),
+        ] {
+            checkbox(ui, &mut self.config, key, t(language, en, ru));
+        }
+        ui.separator();
+        for (key, en, ru) in [
+            (
+                "clipboard-capacity",
+                "Clipboard history size",
+                "Размер истории буфера",
+            ),
+            (
+                "clipboard-max-entry",
                 "Largest clipboard entry in bytes",
                 "Максимальная запись буфера в байтах",
             ),
-            config.clipboard_max_entry.to_string(),
-        ),
-        (
-            "diary-min-words",
-            t(language, "Diary: words per line", "Дневник: слов в строке"),
-            config.diary_min_words.to_string(),
-        ),
-        (
-            "diary-retention-days",
-            t(
-                language,
+            (
+                "diary-min-words",
+                "Diary: words per line",
+                "Дневник: слов в строке",
+            ),
+            (
+                "diary-retention-days",
                 "Diary: retention days (0 keeps everything)",
                 "Дневник: срок хранения, дней (0 — хранить всё)",
             ),
-            config.diary_retention_days.to_string(),
-        ),
-        (
-            "diary-skip-passwords",
-            t(
-                language,
-                "Diary: skip password-like lines (true/false, best effort)",
-                "Дневник: пропускать строки, похожие на пароль (true/false, эвристика)",
-            ),
-            config.diary_skip_passwords.to_string(),
-        ),
-        (
-            "learn-threshold",
-            t(
-                language,
+            (
+                "learn-threshold",
                 "Undos before a rule suggestion",
                 "Отмен до предложения правила",
             ),
-            config.learn_threshold.to_string(),
-        ),
-    ] {
-        if let Some(edited) = dialogs.entry(label, &value) {
-            match config.set(key, edited.trim()) {
-                Ok(()) => changed = true,
-                Err(error) => dialogs.info(&format!("{key}: {error}")),
-            }
+        ] {
+            self.entry_row(ui, key, t(language, en, ru), "");
         }
     }
-    changed
-}
 
-pub(crate) fn edit_feedback(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let language = config.ui_language;
-    let Some(items) = dialogs.checklist(
-        t(
-            language,
-            "Feedback and indicator",
-            "Обратная связь и индикатор",
-        ),
-        &[
-            ("indicator".to_string(), config.indicator),
-            ("indicator-bright".to_string(), config.indicator_bright),
-            ("indicator-flags".to_string(), config.indicator_flags),
-            ("floating-indicator".to_string(), config.floating_indicator),
-            ("per-app-layout".to_string(), config.per_app_layout),
-            ("hard-exclusions".to_string(), config.hard_exclusions),
-            ("unreachable-paste".to_string(), config.unreachable_paste),
-        ],
-    ) else {
-        return false;
-    };
-    for key in [
-        "indicator",
-        "indicator-bright",
-        "indicator-flags",
-        "floating-indicator",
-        "per-app-layout",
-        "hard-exclusions",
-        "unreachable-paste",
-    ] {
-        let value = if selected(&items, key) {
-            "true"
-        } else {
-            "false"
-        };
-        let _ = config.set(key, value);
-    }
-    edit_sound_events(dialogs, config);
-    true
-}
-
-pub(crate) fn edit_sound_events(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let language = config.ui_language;
-    let events: Vec<(String, bool)> = retype_config::SoundSettings::EVENTS
-        .iter()
-        .map(|event| {
-            let value = config.sounds.get(event);
-            (format!("{event} = {value}"), value != "off")
-        })
-        .collect();
-    let Some(selected) = dialogs.checklist(
-        t(
-            language,
-            "Sounds per event (checked = enabled)",
-            "Звуки по событиям (отмечено = включено)",
-        ),
-        &events,
-    ) else {
-        return false;
-    };
-    let system_label = t(language, "system sound", "системный звук").to_string();
-    let file_label = t(language, "sound file", "звуковой файл").to_string();
-    let builtins = ["off", "click", "tick", "chime", "pop", "beep"];
-    let mut changed = false;
-    for event in retype_config::SoundSettings::EVENTS {
-        let key = format!("sound-{event}");
-        if !selected
-            .iter()
-            .any(|item| item.starts_with(&format!("{event} = ")))
-        {
-            changed |= config.set(&key, "off").is_ok();
-            continue;
+    fn page_sounds(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(
+            egui::RichText::new(t(
+                language,
+                "Indicator and feedback",
+                "Индикатор и обратная связь",
+            ))
+            .strong(),
+        );
+        for (key, en, ru) in [
+            ("indicator", "Floating indicator", "Плавающий индикатор"),
+            (
+                "indicator-bright",
+                "Bright indicator colors",
+                "Яркие цвета индикатора",
+            ),
+            (
+                "indicator-flags",
+                "Flag style (RU/EN)",
+                "Стиль флагов (RU/EN)",
+            ),
+            (
+                "floating-indicator",
+                "Show the floating indicator",
+                "Показывать плавающий индикатор",
+            ),
+            (
+                "per-app-layout",
+                "Remember the layout per application",
+                "Помнить раскладку по приложениям",
+            ),
+            ("hard-exclusions", "Hard exclusions", "Жёсткие исключения"),
+            (
+                "unreachable-paste",
+                "Paste when the target cannot be reached",
+                "Вставлять, когда цель недоступна",
+            ),
+        ] {
+            checkbox(ui, &mut self.config, key, t(language, en, ru));
         }
-        let current = config.sounds.get(event);
-        let mut options: Vec<(String, bool)> = builtins
-            .iter()
-            .map(|name| (name.to_string(), current.eq_ignore_ascii_case(name)))
-            .collect();
-        options.push((system_label.clone(), current.starts_with("system:")));
-        let named = current.starts_with("system:")
-            || builtins
-                .iter()
-                .any(|name| current.eq_ignore_ascii_case(name));
-        options.push((file_label.clone(), !named));
-        let Some(choice) = dialogs.radio(
-            &format!("{} `{event}`", t(language, "Sound for", "Звук для")),
-            &options,
-        ) else {
-            continue;
-        };
-        let value = if choice == system_label {
-            let sounds = sound::system_sounds();
-            if sounds.is_empty() {
-                dialogs.info(t(
-                    language,
-                    "No system sounds are installed.",
-                    "Системные звуки не установлены.",
-                ));
-                continue;
-            }
-            let items: Vec<(String, bool)> = sounds
-                .iter()
-                .map(|name| (name.clone(), current == format!("system:{name}")))
-                .collect();
-            let Some(picked) = dialogs.radio(t(language, "System sound", "Системный звук"), &items)
-            else {
-                continue;
-            };
-            format!("system:{picked}")
-        } else if choice == file_label {
-            let Some(path) = dialogs.file(
-                false,
-                t(language, "Choose a sound file", "Выберите звуковой файл"),
-            ) else {
-                continue;
-            };
-            if !std::path::Path::new(&path).is_file() {
-                dialogs.info(&format!(
-                    "{path}: {}",
-                    t(language, "not a readable file", "не читаемый файл")
-                ));
-                continue;
-            }
-            path
-        } else {
-            choice
-        };
-        if dialogs.confirm(t(language, "Preview it now?", "Прослушать сейчас?")) {
-            sound::preview(&value);
+        ui.separator();
+        ui.label(
+            egui::RichText::new(t(language, "Sounds per event", "Звуки по событиям")).strong(),
+        );
+        for event in retype_config::SoundSettings::EVENTS {
+            let current = self.config.sounds.get(event);
+            ui.horizontal(|ui| {
+                ui.label(*event);
+                egui::ComboBox::from_id_salt(format!("sound-{event}"))
+                    .selected_text(&current)
+                    .show_ui(ui, |ui| {
+                        for name in ["off", "click", "tick", "chime", "pop", "beep"] {
+                            if ui.selectable_label(current == name, name).clicked() {
+                                let _ = self.config.set(&format!("sound-{event}"), name);
+                            }
+                        }
+                        for name in &self.system_sounds {
+                            let value = format!("system:{name}");
+                            let label = format!("{} {name}", t(language, "system", "система"));
+                            if ui.selectable_label(current == value, label).clicked() {
+                                let _ = self.config.set(&format!("sound-{event}"), &value);
+                            }
+                        }
+                        if ui
+                            .selectable_label(
+                                current.starts_with('/'),
+                                t(language, "Sound file…", "Звуковой файл…"),
+                            )
+                            .clicked()
+                        {
+                            self.modal = Some(Modal::File(FileDialog::new(
+                                false,
+                                t(language, "Choose a sound file", "Выберите звуковой файл")
+                                    .to_string(),
+                                FileTarget::Sound(event.to_string()),
+                                "",
+                            )));
+                        }
+                    });
+                if ui.small_button(t(language, "Play", "Играть")).clicked() {
+                    sound::preview(&current);
+                }
+            });
         }
-        changed |= config.set(&key, &value).is_ok();
     }
-    changed
-}
 
-pub(crate) fn edit_updates(dialogs: &mut dyn SettingsDialogs, config: &mut Config) -> bool {
-    let mut changed = false;
-    let language = config.ui_language;
-    let items = [("update-check".to_string(), config.update_check)];
-    if let Some(selected_items) = dialogs.checklist(
-        t(
-            language,
-            "Update checks (off = no network)",
-            "Проверка обновлений (выкл = без сети)",
-        ),
-        &items,
-    ) {
-        let value = if selected(&selected_items, "update-check") {
-            "true"
-        } else {
-            "false"
-        };
-        changed |= config.set("update-check", value).is_ok();
-    }
-    for (key, label, value) in [
-        (
+    fn page_updates(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        checkbox(
+            ui,
+            &mut self.config,
+            "update-check",
+            t(
+                language,
+                "Check for updates (off = no network)",
+                "Проверять обновления (выкл = без сети)",
+            ),
+        );
+        self.entry_row(
+            ui,
             "update-url",
             t(language, "Manifest URL or path", "URL или путь к манифесту"),
-            config.update_url.clone(),
-        ),
-        (
+            "",
+        );
+        self.entry_row(
+            ui,
             "update-key",
             t(
                 language,
                 "Ed25519 public key (hex)",
                 "Публичный ключ Ed25519 (hex)",
             ),
-            config.update_key.clone(),
-        ),
-    ] {
-        if let Some(edited) = dialogs.entry(label, &value) {
-            changed |= config.set(key, edited.trim()).is_ok();
-        }
-    }
-    dialogs.info(&format!(
-        "Retype {VERSION} (build {BUILD})\n\n{}",
-        t(
+            "",
+        );
+        ui.separator();
+        ui.label(format!("Retype {VERSION} (build {BUILD})"));
+        ui.label(t(
             language,
             "Updates are checked and installed manually:\n  retype update check\n  retype update verify <manifest> <file>\n  then install the package with your package manager.",
             "Обновления проверяются и ставятся вручную:\n  retype update check\n  retype update verify <manifest> <file>\n  затем установи пакет менеджером пакетов.",
-        )
-    ));
-    changed
+        ));
+    }
+
+    fn page_troubleshooting(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        let location = self
+            .path
+            .as_deref()
+            .map(|path| path.display().to_string())
+            .or_else(|| retype_config::default_path().map(|path| path.display().to_string()))
+            .unwrap_or_else(|| "unknown".into());
+        ui.label(format!("Retype {VERSION} (build {BUILD})"));
+        ui.label(format!(
+            "{}: {location}",
+            t(language, "Settings file", "Файл настроек")
+        ));
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .button(t(language, "Export settings…", "Экспорт настроек…"))
+                .clicked()
+            {
+                self.modal = Some(Modal::File(FileDialog::new(
+                    true,
+                    t(
+                        language,
+                        "Export settings to",
+                        "Куда экспортировать настройки",
+                    )
+                    .to_string(),
+                    FileTarget::Export,
+                    "retype-settings.conf",
+                )));
+            }
+            if ui
+                .button(t(language, "Import settings…", "Импорт настроек…"))
+                .clicked()
+            {
+                self.modal = Some(Modal::File(FileDialog::new(
+                    false,
+                    t(
+                        language,
+                        "Import settings from",
+                        "Откуда импортировать настройки",
+                    )
+                    .to_string(),
+                    FileTarget::Import,
+                    "",
+                )));
+            }
+            if ui
+                .button(t(language, "Reset to defaults", "Сбросить к умолчаниям"))
+                .clicked()
+            {
+                self.modal = Some(Modal::Confirm {
+                    text: t(
+                        language,
+                        "Reset every setting to its default?",
+                        "Сбросить все настройки к значениям по умолчанию?",
+                    )
+                    .to_string(),
+                    action: Action::ResetDefaults,
+                });
+            }
+            if ui
+                .button(t(
+                    language,
+                    "Delete all local data",
+                    "Удалить все локальные данные",
+                ))
+                .clicked()
+            {
+                self.modal = Some(Modal::Confirm {
+                    text: t(
+                        language,
+                        "Delete settings, clipboard history, and diary?",
+                        "Удалить настройки, историю буфера и дневник?",
+                    )
+                    .to_string(),
+                    action: Action::DeleteData,
+                });
+            }
+        });
+    }
+
+    fn page_about(&mut self, ui: &mut egui::Ui) {
+        let language = self.config.ui_language;
+        ui.label(crate::i18n::about_text(language));
+        ui.separator();
+        ui.label(t(
+            language,
+            "Retype is a keyboard layout switcher inspired by Punto Switcher.",
+            "Retype — переключатель раскладки клавиатуры, вдохновлённый Punto Switcher.",
+        ));
+    }
+
+    // Shared rows -------------------------------------------------------
+
+    /// A text setting. Returns whether a value was committed this frame.
+    fn entry_row(&mut self, ui: &mut egui::Ui, key: &str, label: &str, hint: &str) -> bool {
+        let mut commit_value = None;
+        {
+            let Self {
+                config,
+                edits,
+                errors,
+                ..
+            } = self;
+            let buffer = edits
+                .entry(key.to_string())
+                .or_insert_with(|| config.get(key).unwrap_or_default());
+            ui.horizontal(|ui| {
+                if !label.is_empty() {
+                    ui.label(label);
+                }
+                let response = ui.add(
+                    egui::TextEdit::singleline(buffer)
+                        .hint_text(hint)
+                        .desired_width(280.0),
+                );
+                let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if response.lost_focus() || enter {
+                    commit_value = Some(buffer.clone());
+                }
+                if let Some(error) = errors.get(key) {
+                    ui.colored_label(egui::Color32::RED, error);
+                }
+            });
+        }
+        let Some(value) = commit_value else {
+            return false;
+        };
+        match self.config.set(key, value.trim()) {
+            Ok(()) => {
+                self.errors.remove(key);
+                self.edits.remove(key);
+                true
+            }
+            Err(error) => {
+                self.errors.insert(key.to_string(), error.to_string());
+                false
+            }
+        }
+    }
+
+    // Dialogs -----------------------------------------------------------
+
+    fn show_modal(&mut self, ctx: &egui::Context) {
+        let Some(modal) = self.modal.clone() else {
+            return;
+        };
+        match modal {
+            Modal::Info(text) => {
+                let mut close = false;
+                egui::Modal::new(egui::Id::unique("info")).show(ctx, |ui| {
+                    ui.set_width(420.0);
+                    ui.label(&text);
+                    ui.add_space(8.0);
+                    if ui.button("OK").clicked() {
+                        close = true;
+                    }
+                });
+                if close {
+                    self.modal = None;
+                }
+            }
+            Modal::Confirm { text, action } => {
+                let language = self.config.ui_language;
+                let mut chosen = None;
+                egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
+                    ui.set_width(460.0);
+                    ui.label(&text);
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(t(language, "Yes", "Да")).clicked() {
+                            chosen = Some(action.clone());
+                        }
+                        if ui.button(t(language, "No", "Нет")).clicked() {
+                            chosen = Some(Action::Cancel);
+                        }
+                    });
+                });
+                if let Some(action) = chosen {
+                    self.modal = None;
+                    self.run_action(action, ctx);
+                }
+            }
+            Modal::CloseRequest => {
+                let language = self.config.ui_language;
+                let mut chosen = None;
+                egui::Modal::new(egui::Id::unique("close")).show(ctx, |ui| {
+                    ui.set_width(460.0);
+                    ui.label(t(
+                        language,
+                        "Save the changes before closing?",
+                        "Сохранить изменения перед закрытием?",
+                    ));
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(t(language, "Save", "Сохранить")).clicked() {
+                            chosen = Some(Action::Save);
+                        }
+                        if ui.button(t(language, "Discard", "Не сохранять")).clicked() {
+                            chosen = Some(Action::DiscardAndClose);
+                        }
+                        if ui.button(t(language, "Cancel", "Отмена")).clicked() {
+                            chosen = Some(Action::Cancel);
+                        }
+                    });
+                });
+                if let Some(action) = chosen {
+                    self.modal = None;
+                    match action {
+                        Action::Save => {
+                            if self.save(false) {
+                                self.close(ctx);
+                            }
+                        }
+                        other => self.run_action(other, ctx),
+                    }
+                }
+            }
+            Modal::File(dialog) => self.show_file_dialog(ctx, dialog),
+        }
+    }
+
+    fn show_file_dialog(&mut self, ctx: &egui::Context, mut dialog: FileDialog) {
+        let language = self.config.ui_language;
+        let mut accept = None;
+        let mut cancel = false;
+        egui::Modal::new(egui::Id::unique("file")).show(ctx, |ui| {
+            ui.set_width(560.0);
+            ui.heading(&dialog.title);
+            ui.horizontal(|ui| {
+                if ui.button("..").clicked() {
+                    if let Some(parent) = dialog.dir.parent() {
+                        dialog.dir = parent.to_path_buf();
+                    }
+                }
+                ui.label(dialog.dir.display().to_string());
+            });
+            egui::ScrollArea::vertical()
+                .max_height(300.0)
+                .show(ui, |ui| {
+                    for (path, name, is_dir) in directory_entries(&dialog.dir) {
+                        let label = if is_dir { format!("{name}/") } else { name };
+                        if ui.selectable_label(false, label).clicked() {
+                            if is_dir {
+                                dialog.dir = path;
+                            } else {
+                                dialog.name = path
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                            }
+                        }
+                    }
+                });
+            ui.horizontal(|ui| {
+                ui.label(t(language, "File", "Файл"));
+                ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(f32::INFINITY));
+            });
+            ui.horizontal(|ui| {
+                if ui
+                    .button(if dialog.save {
+                        t(language, "Save", "Сохранить")
+                    } else {
+                        t(language, "Choose", "Выбрать")
+                    })
+                    .clicked()
+                {
+                    accept = Some(dialog.path());
+                }
+                if ui.button(t(language, "Cancel", "Отмена")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+        if let Some(path) = accept {
+            self.modal = None;
+            self.accept_file(path, dialog.target);
+        } else if cancel {
+            self.modal = None;
+        }
+    }
 }
 
-pub(crate) fn edit_troubleshooting(
-    dialogs: &mut dyn SettingsDialogs,
-    config: &mut Config,
-    path: Option<&std::path::Path>,
-) -> bool {
-    let location = path
-        .map(|path| path.display().to_string())
-        .or_else(|| retype_config::default_path().map(|path| path.display().to_string()))
-        .unwrap_or_else(|| "unknown".into());
-    let language = config.ui_language;
-    let export = t(language, "Export settings", "Экспорт настроек");
-    let import = t(language, "Import settings", "Импорт настроек");
-    let reset = t(language, "Reset to defaults", "Сбросить к умолчаниям");
-    let delete = t(
-        language,
-        "Delete all local data",
-        "Удалить все локальные данные",
-    );
-    let choice = dialogs.radio(
-        &format!(
-            "Retype {VERSION} (build {BUILD})\n{}: {location}",
-            t(language, "Settings file", "Файл настроек")
-        ),
-        &[
-            (export.to_string(), false),
-            (import.to_string(), false),
-            (reset.to_string(), false),
-            (delete.to_string(), false),
-        ],
-    );
-    match choice.as_deref() {
-        Some(choice) if choice == export => {
-            if let Some(file) = dialogs.file(
-                true,
-                t(
-                    language,
-                    "Export settings to",
-                    "Куда экспортировать настройки",
-                ),
-            ) {
-                match std::fs::write(&file, config.to_text()) {
-                    Ok(()) => dialogs.info(&format!(
-                        "{} {file}",
-                        t(language, "Exported to", "Экспортировано в")
-                    )),
-                    Err(error) => dialogs.info(&format!(
-                        "{} {file}: {error}",
-                        t(language, "Cannot write", "Не удалось записать")
-                    )),
-                }
-            }
-            false
+impl eframe::App for SettingsApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|input| input.viewport().close_requested()) && !self.allow_close {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.request_close(&ctx);
         }
-        Some(choice) if choice == import => {
-            let Some(file) = dialogs.file(
-                false,
-                t(
-                    language,
-                    "Import settings from",
-                    "Откуда импортировать настройки",
-                ),
-            ) else {
-                return false;
-            };
-            let result = std::fs::read_to_string(&file)
-                .map_err(|error| error.to_string())
-                .and_then(|text| Config::parse(&text).map_err(|error| error.to_string()));
-            match result {
-                Ok(imported) => {
-                    *config = imported;
-                    dialogs.info(t(
-                        language,
-                        "Imported. Review the sections or close to keep it.",
-                        "Импортировано. Проверь секции или закрой окно, чтобы сохранить.",
-                    ));
-                    true
-                }
-                Err(error) => {
-                    dialogs.info(&format!(
-                        "{}: {error}",
-                        t(language, "Invalid settings file", "Неверный файл настроек")
-                    ));
-                    false
-                }
-            }
-        }
-        Some(choice) if choice == reset => {
-            let confirmed = dialogs.confirm(t(
-                language,
-                "Reset every setting to its default?",
-                "Сбросить все настройки к значениям по умолчанию?",
-            ));
-            if confirmed {
-                *config = Config::default();
-            }
-            confirmed
-        }
-        Some(choice) if choice == delete => {
-            let confirmed = dialogs.confirm(t(
-                language,
-                "Delete settings, clipboard history, and diary?",
-                "Удалить настройки, историю буфера и дневник?",
-            ));
-            if confirmed && remove_user_data(&user_data_paths()) {
-                *config = Config::default();
-                dialogs.info(t(
-                    language,
-                    "Deleted. Settings return to defaults.",
-                    "Удалено. Настройки вернулись к умолчаниям.",
-                ));
-            }
-            false
-        }
-        _ => false,
+        egui::Panel::left("sections")
+            .resizable(false)
+            .exact_size(220.0)
+            .show(ui, |ui| self.sidebar(ui));
+        egui::Panel::bottom("actions").show(ui, |ui| self.bottom_bar(ui));
+        egui::CentralPanel::default().show(ui, |ui| self.page_area(ui));
+        self.show_modal(&ctx);
     }
+}
+
+// Widget helpers --------------------------------------------------------
+
+fn checkbox(ui: &mut egui::Ui, config: &mut Config, key: &str, label: &str) {
+    let mut value = config.get(key).as_deref() == Some("true");
+    if ui.checkbox(&mut value, label).changed() {
+        let _ = config.set(key, if value { "true" } else { "false" });
+    }
+}
+
+fn radio_group(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    key: &str,
+    label: &str,
+    items: &[(&str, &str)],
+) {
+    ui.label(egui::RichText::new(label).strong());
+    let current = config.get(key).unwrap_or_default();
+    for (value, text) in items {
+        if ui.radio(current == *value, *text).clicked() {
+            let _ = config.set(key, value);
+        }
+    }
+}
+
+fn combo_row(
+    ui: &mut egui::Ui,
+    config: &mut Config,
+    key: &str,
+    label: &str,
+    items: &[(String, String)],
+) {
+    let current = config.get(key).unwrap_or_default();
+    let selected = items
+        .iter()
+        .find(|(id, _)| *id == current)
+        .map(|(id, name)| format!("{id}: {name}"))
+        .unwrap_or_else(|| current.clone());
+    ui.horizontal(|ui| {
+        ui.label(label);
+        egui::ComboBox::from_id_salt(format!("combo-{key}"))
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                for (id, name) in items {
+                    if ui
+                        .selectable_label(current == *id, format!("{id}: {name}"))
+                        .clicked()
+                    {
+                        let _ = config.set(key, id);
+                    }
+                }
+            });
+    });
 }
 
 #[cfg(test)]
@@ -1467,11 +1629,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn checklist_items_with_pipes_survive() {
-        // A snippet's cursor marker is `|`, so the old separator split it.
-        assert_eq!(
-            split_checklist("подп => С уважением, |Отдел продаж\nplain\n"),
-            ["подп => С уважением, |Отдел продаж", "plain"]
-        );
+    fn section_ids_round_trip() {
+        for section in Section::ALL {
+            assert_eq!(Section::from_id(section.id()), section);
+        }
+        // The CLI and the tray pass lower-case ids.
+        assert_eq!(Section::from_id("about"), Section::About);
+        assert_eq!(Section::from_id("unknown"), Section::General);
+    }
+
+    #[test]
+    fn pending_edits_commit_before_saving() {
+        let mut app = SettingsApp::new(Config::default(), None, None);
+        app.edits.insert("auto-switch".into(), "false".into());
+        assert!(app.commit_all_edits());
+        assert!(!app.config.auto_switch);
+        assert!(app.edits.is_empty());
+        // An invalid value stays in the editor with its error.
+        app.edits.insert("clipboard-capacity".into(), "many".into());
+        assert!(!app.commit_all_edits());
+        assert!(app.errors.contains_key("clipboard-capacity"));
+        assert!(app.edits.contains_key("clipboard-capacity"));
     }
 }

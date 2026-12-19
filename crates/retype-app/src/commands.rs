@@ -148,7 +148,7 @@ pub(crate) fn run_search_command(args: &[String], path: Option<&std::path::Path>
     let config = Config::load(path).unwrap_or_default();
     let mut text = args.join(" ");
     if text.trim().is_empty() {
-        let Some(entered) = crate::zenity_entry("Search", "") else {
+        let Some(entered) = crate::dialogs::zenity_entry("Search", "") else {
             return ExitCode::SUCCESS;
         };
         text = entered;

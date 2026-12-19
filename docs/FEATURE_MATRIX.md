@@ -65,7 +65,7 @@ Legend:
 | Flag-style indicator | ✅ | `indicator-flags = true` draws the RU/EN flags in the floating indicator |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
 | Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`; `none` disables an action |
-| Settings UI | ✅ | Dialog-based window (`retype --settings`) with every feature area, search, and keyboard navigation, plus CLI and tray toggles |
+| Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray toggles |
 | Sound on switch | ✅ | Linux; `sound = true` |
 | Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset`; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` |

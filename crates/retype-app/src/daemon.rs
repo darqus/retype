@@ -61,8 +61,9 @@ pub(crate) enum IpcCommand {
     Reload,
     /// Check for a newer version in the background.
     UpdateCheck,
-    /// Open the settings window as a child of the running daemon.
-    Settings,
+    /// Open the settings window as a child of the running daemon, optionally
+    /// at a section.
+    Settings(Option<String>),
     /// Insert a configured snippet's expansion at the caret.
     ExpandSnippet(String),
 }
@@ -529,17 +530,21 @@ pub(crate) fn run_layout_command(args: &[String]) -> ExitCode {
 
 /// Start a fresh daemon with the same arguments once the old one exits.
 /// Open the settings window in a child process, so the daemon keeps running.
-pub(crate) fn open_settings_window() {
+pub(crate) fn open_settings_window(section: Option<&str>) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let _ = ProcessCommand::new(exe)
+    let mut command = ProcessCommand::new(exe);
+    command
         .arg("--settings")
         .env("RETYPE_SETTINGS_DIRECT", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+        .stderr(Stdio::null());
+    if let Some(section) = section {
+        command.env("RETYPE_SETTINGS_SECTION", section);
+    }
+    let _ = command.spawn();
 }
 
 /// Start another copy of this binary with the given arguments.
@@ -560,7 +565,7 @@ pub(crate) fn spawn_self(args: &[&str]) {
 /// Returns whether the id was handled.
 pub(crate) fn handle_app_hotkey(id: &str, config: &Config) -> bool {
     match id {
-        "open-settings" => open_settings_window(),
+        "open-settings" => open_settings_window(None),
         "convert-clipboard" => {
             match convert_clipboard(retype_agent::clipboard::ClipboardTool::Convert, config) {
                 Ok(result) => {
@@ -711,12 +716,16 @@ pub(crate) fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
         "restart" => return Some(IpcCommand::Restart),
         "reload" => return Some(IpcCommand::Reload),
         "update-check" => return Some(IpcCommand::UpdateCheck),
-        "settings" => return Some(IpcCommand::Settings),
+        "settings" => return Some(IpcCommand::Settings(None)),
         _ => {}
     }
     if let Some(trigger) = line.strip_prefix("expand-snippet ") {
         let trigger = trigger.trim();
         return (!trigger.is_empty()).then(|| IpcCommand::ExpandSnippet(trigger.to_string()));
+    }
+    if let Some(section) = line.strip_prefix("settings ") {
+        let section = section.trim();
+        return (!section.is_empty()).then(|| IpcCommand::Settings(Some(section.to_string())));
     }
     let id = line.strip_prefix("switch-layout ")?.trim();
     (!id.is_empty()).then(|| IpcCommand::SwitchLayout(id.to_string()))
@@ -1193,7 +1202,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                         restart_self();
                         return Ok(());
                     }
-                    IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::Settings(section) => open_settings_window(section.as_deref()),
                     IpcCommand::UpdateCheck => spawn_update_check(&config),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);
@@ -1725,7 +1734,7 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
                         restart_self();
                         return Ok(());
                     }
-                    IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::Settings(section) => open_settings_window(section.as_deref()),
                     IpcCommand::UpdateCheck => spawn_update_check(&config),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);
@@ -2454,7 +2463,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         restart_self();
                         return Ok(());
                     }
-                    IpcCommand::Settings => open_settings_window(),
+                    IpcCommand::Settings(section) => open_settings_window(section.as_deref()),
                     IpcCommand::UpdateCheck => spawn_update_check(&config),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);

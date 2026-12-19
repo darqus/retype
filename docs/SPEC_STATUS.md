@@ -157,7 +157,7 @@ Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Settings interface | ✅ | Sections for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; GTK provides full keyboard navigation (verified: arrows and Enter open a section, Escape returns); every prompt follows `ui-language` (English or Russian) |
+| Settings interface | ✅ | One egui window with a section sidebar and a page for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; the tray's About entry and `retype --settings <section>` open it at a section; every label follows `ui-language` (English or Russian) |
 | Versioned configuration | ✅ | `version = N`; older files load with defaults for new keys, newer files are refused and left untouched |
 | Validation and defaults | ✅ |  |
 | Atomic persistence | ✅ |  |

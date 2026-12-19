@@ -81,6 +81,8 @@ pub struct Engine {
     word_learning: WordLearning,
     /// A word that reached the threshold, waiting for the daemon.
     pending_learn: Option<String>,
+    /// The last token that ended, for the daemon's field check.
+    last_token: Option<String>,
 }
 
 impl Engine {
@@ -119,6 +121,7 @@ impl Engine {
             learn_words: false,
             word_learning: WordLearning::default(),
             pending_learn: None,
+            last_token: None,
         }
     }
 
@@ -278,6 +281,7 @@ impl Engine {
             Some(token) => {
                 self.password_shape_seen = looks_like_password(&token.core);
                 let core = token.core.clone();
+                self.last_token = Some(core.clone());
                 let action = self.evaluate(token, true);
                 self.record_learnable(&core, &action);
                 action
@@ -325,6 +329,11 @@ impl Engine {
     /// Take a word typed often enough to be offered.
     pub fn take_learnable_word(&mut self) -> Option<String> {
         self.pending_learn.take()
+    }
+
+    /// Take the last token that ended.
+    pub fn take_last_token(&mut self) -> Option<String> {
+        self.last_token.take()
     }
 
     /// Teach the detector a word of the active language.
@@ -546,9 +555,9 @@ impl Engine {
         // the real word (`hf,jnftn` is `работает`) instead of a letters-only
         // approximation. Digits and real symbols survive the mapping, so the
         // detector still sees them and stays conservative.
-        let Some(converted) = self
-            .pair
-            .convert_from(&token.core, &active_id, ConversionMode::Strict)
+        let Some(converted) =
+            self.pair
+                .convert_from(&token.core, &active_id, ConversionMode::Strict)
         else {
             return EngineAction::None;
         };
@@ -556,9 +565,9 @@ impl Engine {
             return EngineAction::None;
         }
 
-        let decision = self
-            .detector
-            .decide(&token.core, &converted, active_lang, target_lang, is_final);
+        let decision =
+            self.detector
+                .decide(&token.core, &converted, active_lang, target_lang, is_final);
         if matches!(decision, Decision::Switch { .. }) {
             // The strict conversion already replaced internal punctuation
             // with the letters it stands for in the target layout.

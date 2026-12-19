@@ -1525,7 +1525,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             // may put it in a log (the Wayland loop logs categories only).
             let character = match &key {
                 Key::Char(c) if debug_text_enabled() => format!("Some({c:?})"),
-                Key::Char(_) => "Some(hidden)".to_string(),
+                Key::Char(_) => format!("Some(hidden{})", script_label(&key)),
                 _ => "None".to_string(),
             };
             eprintln!(
@@ -2523,6 +2523,13 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             last_context_check = Instant::now();
             match input.foreground() {
                 Ok(app) => {
+                    if debug_enabled() {
+                        eprintln!(
+                            "retype: foreground exe={:?} title_present={}",
+                            app.executable,
+                            app.window_title.is_some()
+                        );
+                    }
                     excluded = context_exclusions.is_excluded(&app);
                     if excluded {
                         agent.reset();
@@ -2701,7 +2708,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             }
 
             if debug_enabled() {
-                eprintln!("retype: key {}", key_label(&event.key));
+                eprintln!(
+                    "retype: key {}{}",
+                    key_label(&event.key),
+                    script_label(&event.key)
+                );
             }
             action = if event.key == Key::Escape && agent.can_undo() {
                 // Escape right after a switch cancels it.
@@ -2781,6 +2792,17 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 }
             }
         }
+    }
+}
+
+/// Script of a captured character, for logs that must not contain the text.
+pub(crate) fn script_label(key: &Key) -> &'static str {
+    match key {
+        Key::Char(c) if c.is_ascii_alphabetic() => " latin",
+        Key::Char(c) if ('\u{0400}'..='\u{04ff}').contains(c) => " cyrillic",
+        Key::Char(c) if c.is_alphabetic() => " other-script",
+        Key::Char(_) => " symbol",
+        _ => "",
     }
 }
 

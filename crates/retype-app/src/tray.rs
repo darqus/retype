@@ -190,34 +190,11 @@ impl ksni::Tray for RetypeTray {
                 ..Default::default()
             }
             .into(),
-            MenuItem::Separator,
-            SubMenu {
-                label: i18n::tr(self.language, Msg::Settings).into(),
-                icon_name: "preferences-system".into(),
-                submenu: vec![
-                    CheckmarkItem {
-                        label: i18n::tr(self.language, Msg::AutoSwitch).into(),
-                        checked: self.auto_switch.load(Ordering::Relaxed),
-                        activate: Box::new(|tray: &mut Self| tray.toggle()),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: i18n::tr(self.language, Msg::Sound).into(),
-                        checked: self.sound.load(Ordering::Relaxed),
-                        activate: Box::new(|tray: &mut Self| tray.toggle_sound()),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: i18n::tr(self.language, Msg::Autocorrect).into(),
-                        checked: self.autocorrect.load(Ordering::Relaxed),
-                        activate: Box::new(|tray: &mut Self| tray.toggle_autocorrect()),
-                        ..Default::default()
-                    }
-                    .into(),
-                    MenuItem::Separator,
-                ],
+            CheckmarkItem {
+                label: i18n::tr(self.language, Msg::Autocorrect).into(),
+                checked: self.autocorrect.load(Ordering::Relaxed),
+                icon_name: "tools-check-spelling".into(),
+                activate: Box::new(|tray: &mut Self| tray.toggle_autocorrect()),
                 ..Default::default()
             }
             .into(),
@@ -253,7 +230,7 @@ impl ksni::Tray for RetypeTray {
             }
             .into(),
             SubMenu {
-                label: i18n::tr(self.language, Msg::Autocorrect).into(),
+                label: i18n::tr(self.language, Msg::Snippets).into(),
                 icon_name: "accessories-character-map".into(),
                 submenu: {
                     let snippets = self.snippets();
@@ -283,6 +260,7 @@ impl ksni::Tray for RetypeTray {
                 ..Default::default()
             }
             .into(),
+            MenuItem::Separator,
             StandardItem {
                 label: i18n::tr(self.language, Msg::Settings).into(),
                 icon_name: "preferences-system".into(),
@@ -298,7 +276,12 @@ impl ksni::Tray for RetypeTray {
             StandardItem {
                 label: i18n::tr(self.language, Msg::About).into(),
                 icon_name: "help-about".into(),
-                activate: Box::new(|tray: &mut Self| show_about(tray.language)),
+                activate: Box::new(|_| {
+                    // The About page lives in the settings window.
+                    if !retype_startup::instance::send_command("settings about") {
+                        spawn_self(&["--settings", "about"]);
+                    }
+                }),
                 ..Default::default()
             }
             .into(),
@@ -404,14 +387,6 @@ fn spawn_self(args: &[&str]) {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
-        .spawn();
-}
-
-/// Show version and build information in a dialog.
-fn show_about(language: UiLanguage) {
-    let text = i18n::about_text(language);
-    let _ = std::process::Command::new("zenity")
-        .args(["--info", "--title=Retype", &format!("--text={text}")])
         .spawn();
 }
 

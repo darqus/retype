@@ -15,6 +15,7 @@ xvfb=$!
 sleep 1
 
 env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
+    RETYPE_SETTINGS_DIRECT=1 \
     XDG_SESSION_TYPE=x11 GDK_BACKEND=x11 \
     LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe \
     "$1" --settings >"$log" 2>&1 &

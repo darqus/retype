@@ -7,6 +7,7 @@
 
 mod commands;
 mod daemon;
+mod dialogs;
 mod dictionaries;
 mod field_text;
 mod i18n;
@@ -25,7 +26,7 @@ use daemon::*;
 use settings::*;
 
 use std::path::PathBuf;
-use std::process::{Command as ProcessCommand, ExitCode, Stdio};
+use std::process::ExitCode;
 
 use retype_linux::session::{DisplayServer, SessionInfo};
 
@@ -182,7 +183,10 @@ fn main() -> ExitCode {
         Command::Search => run_search_command(&cli.positionals, cli.config_path.as_deref()),
         Command::Verify => run_verify_command(cli.config_path.as_deref()),
         Command::Words => run_words_command(&cli.positionals, cli.config_path.as_deref()),
-        Command::Settings => run_settings(cli.config_path.as_deref()),
+        Command::Settings => run_settings(
+            cli.config_path.as_deref(),
+            cli.positionals.first().map(String::as_str),
+        ),
         Command::AutostartEnable => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -310,6 +314,7 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
                         | Command::Search
                         | Command::Data
                         | Command::Words
+                        | Command::Settings
                 ) =>
             {
                 cli.positionals.push(other.to_string());
@@ -341,8 +346,9 @@ USAGE:
     retype --autostart-enable     start Retype at login (XDG autostart)
     retype --autostart-disable    remove the autostart entry
     retype --autostart-status     print the autostart state
-    retype --settings [--config PATH]
-                                  open the desktop settings window
+    retype --settings [section] [--config PATH]
+                                  open the desktop settings window, at a
+                                  section (General, Hotkeys, About, ...)
     retype convert <layout> <text> [--config PATH]
                                   convert text using the configured layout pair
     retype detect <layout> <text> [--config PATH]
@@ -430,222 +436,10 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use retype_agent::{Agent, AgentAction, ExclusionKind};
-    use retype_config::suggestions::Suggestions;
-    use retype_config::{Config, UiLanguage};
+    use retype_agent::{Agent, AgentAction};
+    use retype_config::Config;
     use retype_linux::X11Event;
     use retype_platform::Key;
-
-    /// One canned answer for the settings dialogs.
-    enum Answer {
-        Radio(String),
-        Checklist(Vec<String>),
-        Entry(String),
-        Confirm(bool),
-        File(String),
-    }
-
-    /// Settings dialogs driven by a script instead of a GUI.
-    struct Scripted {
-        answers: std::collections::VecDeque<Answer>,
-        prompts: Vec<String>,
-    }
-
-    impl Scripted {
-        fn new(answers: Vec<Answer>) -> Self {
-            Self {
-                answers: answers.into(),
-                prompts: Vec::new(),
-            }
-        }
-
-        fn next(&mut self, text: &str) -> Option<Answer> {
-            self.prompts.push(text.to_string());
-            self.answers.pop_front()
-        }
-    }
-
-    impl SettingsDialogs for Scripted {
-        fn radio(&mut self, text: &str, _items: &[(String, bool)]) -> Option<String> {
-            match self.next(text) {
-                Some(Answer::Radio(value)) => Some(value),
-                _ => None,
-            }
-        }
-
-        fn checklist(&mut self, text: &str, _items: &[(String, bool)]) -> Option<Vec<String>> {
-            match self.next(text) {
-                Some(Answer::Checklist(value)) => Some(value),
-                _ => None,
-            }
-        }
-
-        fn entry(&mut self, text: &str, _value: &str) -> Option<String> {
-            match self.next(text) {
-                Some(Answer::Entry(value)) => Some(value),
-                _ => None,
-            }
-        }
-
-        fn info(&mut self, text: &str) {
-            self.prompts.push(format!("info: {text}"));
-        }
-
-        fn confirm(&mut self, text: &str) -> bool {
-            matches!(self.next(text), Some(Answer::Confirm(true)))
-        }
-
-        fn file(&mut self, _save: bool, text: &str) -> Option<String> {
-            match self.next(text) {
-                Some(Answer::File(value)) => Some(value),
-                _ => None,
-            }
-        }
-    }
-
-    #[test]
-    fn snippets_section_adds_and_enables() {
-        let mut config = Config::parse("snippet-off = btw => by the way\n").unwrap();
-        let mut dialogs = Scripted::new(vec![
-            Answer::Radio("space".into()),
-            Answer::Checklist(vec!["btw => by the way".into()]),
-            Answer::Checklist(vec![]),
-            Answer::Entry("omw => on my way".into()),
-        ]);
-        assert!(edit_snippets(&mut dialogs, &mut config));
-        assert_eq!(config.snippets.len(), 2);
-        assert!(config.snippets[0].enabled);
-        assert_eq!(config.snippets[1].trigger, "omw");
-    }
-
-    #[test]
-    fn suggestions_section_accepts_a_no_switch_rule() {
-        let path = std::env::temp_dir().join(format!(
-            "retype-suggestions-test-{}.txt",
-            std::process::id()
-        ));
-        std::fs::write(&path, "внж\n").unwrap();
-        let mut list = Suggestions::load_at(path.clone());
-        let mut config = Config::default();
-        let mut dialogs = Scripted::new(vec![
-            Answer::Radio("внж".into()),
-            Answer::Radio("Accept and never switch it".into()),
-        ]);
-        assert!(edit_suggestions(&mut dialogs, &mut config, &mut list));
-        assert_eq!(config.no_switch, vec!["внж".to_string()]);
-        assert!(list.is_empty());
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn troubleshooting_section_imports_settings() {
-        let path = std::env::temp_dir().join(format!("retype-import-{}.conf", std::process::id()));
-        std::fs::write(&path, "auto-switch = false\n").unwrap();
-        let mut config = Config::default();
-        let mut dialogs = Scripted::new(vec![
-            Answer::Radio("Import settings".into()),
-            Answer::File(path.to_string_lossy().into_owned()),
-        ]);
-        assert!(edit_troubleshooting(&mut dialogs, &mut config, None));
-        assert!(!config.auto_switch);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn rules_section_removes_and_adds() {
-        let mut config = Config::parse("rule = ltkf => convert, exact\n").unwrap();
-        let existing = rule_line(&config.rules[0]);
-        let mut dialogs = Scripted::new(vec![
-            Answer::Checklist(vec![existing]),
-            Answer::Entry("внж => deny, contains".into()),
-        ]);
-        assert!(edit_rules(&mut dialogs, &mut config));
-        assert_eq!(config.rules.len(), 1);
-        assert_eq!(config.rules[0].pattern, "внж");
-    }
-
-    #[test]
-    fn exclusions_section_adds_a_title_pattern() {
-        let mut config = Config::default();
-        let mut dialogs = Scripted::new(vec![Answer::Entry("title:Bank".into())]);
-        assert!(edit_exclusions(&mut dialogs, &mut config));
-        assert_eq!(config.exclusions.len(), 1);
-        assert_eq!(config.exclusions[0].kind, ExclusionKind::Title);
-        assert_eq!(config.exclusions[0].pattern, "Bank");
-    }
-
-    #[test]
-    fn hotkeys_section_rebinds_an_action() {
-        let mut config = Config::default();
-        let current = config
-            .hotkeys
-            .iter()
-            .find(|(id, _)| id == "undo-conversion")
-            .map(|(id, chord)| {
-                format!(
-                    "{id} = {}",
-                    chord.map_or_else(|| "none".to_string(), |chord| chord.to_string())
-                )
-            });
-        let Some(current) = current else {
-            panic!("undo-conversion has no default chord");
-        };
-        let mut dialogs = Scripted::new(vec![
-            Answer::Radio(current),
-            Answer::Entry("ctrl-alt-p".into()),
-        ]);
-        assert!(edit_hotkeys(&mut dialogs, &mut config));
-        assert_eq!(
-            config.get("hotkey-undo-conversion").as_deref(),
-            Some("ctrl-alt-p")
-        );
-    }
-
-    #[test]
-    fn sound_events_section_sets_one_event() {
-        let mut config = Config::default();
-        let mut dialogs = Scripted::new(vec![
-            Answer::Checklist(vec!["typo = off".into()]),
-            Answer::Radio("beep".into()),
-            Answer::Confirm(false),
-        ]);
-        assert!(edit_sound_events(&mut dialogs, &mut config));
-        assert_eq!(config.get("sound-typo").as_deref(), Some("beep"));
-        assert_eq!(config.get("sound-switch").as_deref(), Some("off"));
-    }
-
-    #[test]
-    fn sound_events_section_picks_a_system_sound() {
-        let Some(system) = sound::system_sounds().first().cloned() else {
-            // No sound theme is installed on this machine.
-            return;
-        };
-        let mut config = Config::default();
-        let mut dialogs = Scripted::new(vec![
-            Answer::Checklist(vec!["switch = click".into()]),
-            Answer::Radio("system sound".into()),
-            Answer::Radio(system.clone()),
-            Answer::Confirm(false),
-        ]);
-        assert!(edit_sound_events(&mut dialogs, &mut config));
-        assert_eq!(
-            config.get("sound-switch").as_deref(),
-            Some(format!("system:{system}").as_str())
-        );
-    }
-
-    #[test]
-    fn general_section_updates_features_and_language() {
-        let mut config = Config::default();
-        let mut dialogs = Scripted::new(vec![
-            Answer::Checklist(vec!["auto-switch".into()]),
-            Answer::Radio("Русский".into()),
-        ]);
-        assert!(edit_general(&mut dialogs, &mut config));
-        assert!(config.auto_switch);
-        assert!(!config.sound);
-        assert_eq!(config.ui_language, UiLanguage::Ru);
-    }
 
     #[test]
     fn rules_command_parses_positionals() {
@@ -787,17 +581,6 @@ mod tests {
     }
 
     #[test]
-    fn updates_section_explains_manual_updates() {
-        let mut config = Config::default();
-        let mut dialogs = Scripted::new(vec![]);
-        assert!(!edit_updates(&mut dialogs, &mut config));
-        assert!(dialogs
-            .prompts
-            .iter()
-            .any(|prompt| prompt.contains("installed manually")));
-    }
-
-    #[test]
     fn selection_is_saved_only_with_an_enabled_diary() {
         let mut diary = retype_core::diary::Diary::default();
         assert!(!record_selection(
@@ -922,7 +705,14 @@ mod tests {
         assert_eq!(parse_ipc_command("switch-layout "), None);
         assert_eq!(parse_ipc_command("quit"), Some(IpcCommand::Quit));
         assert_eq!(parse_ipc_command("restart\n"), Some(IpcCommand::Restart));
-        assert_eq!(parse_ipc_command("settings"), Some(IpcCommand::Settings));
+        assert_eq!(
+            parse_ipc_command("settings"),
+            Some(IpcCommand::Settings(None))
+        );
+        assert_eq!(
+            parse_ipc_command("settings about"),
+            Some(IpcCommand::Settings(Some("about".into())))
+        );
         assert_eq!(parse_ipc_command("reload"), Some(IpcCommand::Reload));
         assert_eq!(parse_ipc_command("quit now"), None);
     }

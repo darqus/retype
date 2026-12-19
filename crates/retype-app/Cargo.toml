@@ -20,6 +20,10 @@ retype-startup = { path = "../retype-startup" }
 retype-wayland = { path = "../retype-wayland" }
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 futures-lite = "2"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "wayland", "x11"] }
+# eframe turns off winit's default features; GNOME on Wayland expects
+# client-side decorations, so enable winit's Adwaita-style CSD explicitly.
+winit = { version = "0.30", default-features = false, features = ["wayland-csd-adwaita"] }
 atspi = "0.24.0"
 zbus = "4"
 argon2 = "0.5"

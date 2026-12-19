@@ -117,6 +117,12 @@ Current in-development version: 0.1.0.
 
 ### Changed
 
+- The settings window is one egui window with a section sidebar, a page per
+  feature area, and search, instead of a chain of separate zenity dialogs.
+  `retype --settings [section]` opens it at a section, and the tray's About
+  entry opens the About page there.
+- The tray menu no longer has a duplicate Settings submenu: the quick toggles
+  are top-level items and the snippet expansions have their own submenu.
 - Converted words are injected by switching the layout and retyping by
   default; clipboard paste stays available.
 - The settings save reloads the running daemon and only asks for a restart for

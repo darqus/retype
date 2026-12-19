@@ -849,10 +849,11 @@ impl SettingsApp {
             "Добавить правило: шаблон => convert|deny, exact|prefix|contains[, sensitive|insensitive][, priority=N]",
         ));
         ui.horizontal(|ui| {
+            let width = (ui.available_width() - 100.0).max(120.0);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.rule_input)
                     .hint_text("pattern => convert|deny, exact|prefix|contains")
-                    .desired_width(480.0),
+                    .desired_width(width),
             );
             let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let add = ui.button(t(language, "Add", "Добавить")).clicked();
@@ -901,6 +902,7 @@ impl SettingsApp {
         ui.separator();
         ui.horizontal(|ui| {
             egui::ComboBox::from_id_salt("exclusion-kind")
+                .width(150.0)
                 .selected_text(match self.exclusion_kind {
                     ExclusionKind::Executable => t(language, "Application", "Приложение"),
                     ExclusionKind::Title => t(language, "Window title", "Заголовок окна"),
@@ -923,10 +925,11 @@ impl SettingsApp {
                         t(language, "Folder", "Папка"),
                     );
                 });
+            let width = (ui.available_width() - 100.0).max(120.0);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.exclusion_input)
                     .hint_text(t(language, "Pattern", "Шаблон"))
-                    .desired_width(240.0),
+                    .desired_width(width),
             );
             let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if enter || ui.button(t(language, "Add", "Добавить")).clicked() {
@@ -1182,10 +1185,11 @@ impl SettingsApp {
         }
         ui.separator();
         ui.horizontal(|ui| {
+            let width = (ui.available_width() - 100.0).max(120.0);
             let response = ui.add(
                 egui::TextEdit::singleline(&mut self.snippet_input)
                     .hint_text("trigger => replacement")
-                    .desired_width(360.0),
+                    .desired_width(width),
             );
             let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if enter || ui.button(t(language, "Add", "Добавить")).clicked() {
@@ -1357,9 +1361,9 @@ impl SettingsApp {
                 for event in retype_config::SoundSettings::EVENTS {
                     let current = self.config.sounds.get(event);
                     ui.label(sound_event_label(event, language));
-                    egui::ComboBox::from_id_salt(format!("sound-{event}"))
+                    let combo = egui::ComboBox::from_id_salt(format!("sound-{event}"))
                         .width(160.0)
-                        .selected_text(&current)
+                        .selected_text(sound_choice_label(&current, language))
                         .show_ui(ui, |ui| {
                             for name in ["off", "click", "tick", "chime", "pop", "beep"] {
                                 if ui.selectable_label(current == name, name).clicked() {
@@ -1389,6 +1393,7 @@ impl SettingsApp {
                                 )));
                             }
                         });
+                    combo.response.on_hover_text(&current);
                     if ui.small_button(t(language, "Play", "Играть")).clicked() {
                         sound::preview(&current);
                     }
@@ -1545,18 +1550,11 @@ impl SettingsApp {
             // Keep the field width stable and let the label wrap in what is
             // left, so long labels are never clipped by the field.
             let spacing = ui.spacing().item_spacing.x;
-            let field_width = 280.0_f32.min((ui.available_width() - 80.0).max(100.0));
+            let field_width = FIELD_WIDTH.min((ui.available_width() - 80.0).max(100.0));
             let label_width = (ui.available_width() - field_width - spacing).max(60.0);
             ui.horizontal_top(|ui| {
                 if !label.is_empty() {
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(label_width, ui.spacing().interact_size.y),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_max_width(label_width);
-                            ui.add(egui::Label::new(label).wrap());
-                        },
-                    );
+                    row_label(ui, label, label_width);
                 }
                 let response = ui.add(
                     egui::TextEdit::singleline(buffer)
@@ -1932,6 +1930,20 @@ fn sound_event_label(event: &str, language: UiLanguage) -> String {
     label.to_string()
 }
 
+/// Short form of a chosen sound, for the combo box button.
+fn sound_choice_label(value: &str, language: UiLanguage) -> String {
+    if let Some(name) = value.strip_prefix("system:") {
+        return format!("{} {name}", t(language, "system", "система"));
+    }
+    if value.contains('/') {
+        return std::path::Path::new(value)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| value.to_string());
+    }
+    value.to_string()
+}
+
 fn checkbox(ui: &mut egui::Ui, config: &mut Config, key: &str, label: &str) {
     let mut value = config.get(key).as_deref() == Some("true");
     if ui.checkbox(&mut value, label).changed() {
@@ -1955,6 +1967,23 @@ fn radio_group(
     }
 }
 
+/// Preferred width of an input field, so rows on one page line up.
+const FIELD_WIDTH: f32 = 280.0;
+
+/// Reserve a fixed-width column for a row label, so fields line up and long
+/// labels wrap instead of widening the column.
+fn row_label(ui: &mut egui::Ui, label: &str, width: f32) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, ui.spacing().interact_size.y),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_min_width(width);
+            ui.set_max_width(width);
+            ui.add(egui::Label::new(label).wrap());
+        },
+    );
+}
+
 fn combo_row(
     ui: &mut egui::Ui,
     config: &mut Config,
@@ -1966,11 +1995,15 @@ fn combo_row(
     let selected = items
         .iter()
         .find(|(id, _)| *id == current)
-        .map(|(id, name)| format!("{id}: {name}"))
-        .unwrap_or_else(|| current.clone());
+        .map(|(id, name)| shorten(&format!("{id}: {name}"), 30))
+        .unwrap_or_else(|| shorten(&current, 30));
     ui.horizontal(|ui| {
-        ui.label(label);
+        let spacing = ui.spacing().item_spacing.x;
+        let combo_width = FIELD_WIDTH.min((ui.available_width() - 80.0).max(120.0));
+        let label_width = (ui.available_width() - combo_width - spacing).max(60.0);
+        row_label(ui, label, label_width);
         egui::ComboBox::from_id_salt(format!("combo-{key}"))
+            .width(combo_width)
             .selected_text(selected)
             .show_ui(ui, |ui| {
                 for (id, name) in items {
@@ -1983,6 +2016,16 @@ fn combo_row(
                 }
             });
     });
+}
+
+/// Shorten a display string to `max` characters.
+fn shorten(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut short: String = text.chars().take(max.saturating_sub(1)).collect();
+    short.push('…');
+    short
 }
 
 #[cfg(test)]
@@ -2040,5 +2083,24 @@ mod tests {
             assert_ne!(sound_event_label(event, UiLanguage::En), *event, "{event}");
             assert_ne!(sound_event_label(event, UiLanguage::Ru), *event, "{event}");
         }
+    }
+
+    #[test]
+    fn long_values_are_shortened() {
+        assert_eq!(shorten("abc", 5), "abc");
+        assert_eq!(shorten("abcdef", 5), "abcd…");
+    }
+
+    #[test]
+    fn sound_choices_are_shown_short() {
+        assert_eq!(sound_choice_label("off", UiLanguage::En), "off");
+        assert_eq!(
+            sound_choice_label("system:bell", UiLanguage::En),
+            "system bell"
+        );
+        assert_eq!(
+            sound_choice_label("/usr/share/sounds/a.wav", UiLanguage::En),
+            "a.wav"
+        );
     }
 }

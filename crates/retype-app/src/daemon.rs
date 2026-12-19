@@ -2978,7 +2978,27 @@ fn reconcile_field(
     terminator: &Key,
     field_text: Option<&field_text::FieldText>,
 ) -> Option<AgentAction> {
-    let snapshot = field_text?.around_caret(64, Duration::from_millis(100))?;
+    let Some(field) = field_text else {
+        if debug_enabled() {
+            eprintln!("retype: field check skipped: no field text interface");
+        }
+        return None;
+    };
+    let Some(snapshot) = field.around_caret(64, Duration::from_millis(100)) else {
+        if debug_enabled() {
+            eprintln!("retype: field check skipped: no text before the caret");
+        }
+        return None;
+    };
+    if debug_enabled() {
+        eprintln!(
+            "retype: field check: caret={} count={} read_only={} before={}",
+            snapshot.caret,
+            snapshot.count,
+            snapshot.read_only,
+            snapshot.before_caret.chars().count()
+        );
+    }
     if snapshot.read_only {
         return None;
     }
@@ -3007,10 +3027,19 @@ fn reconcile_token(
         .trim_end_matches(|c: char| !c.is_alphanumeric())
         .to_lowercase();
     if before.ends_with(&token.to_lowercase()) {
+        if debug_enabled() {
+            eprintln!("retype: field check: the field matches the assumed layout");
+        }
         return None;
     }
     if !before.ends_with(&inverted.to_lowercase()) {
+        if debug_enabled() {
+            eprintln!("retype: field check: the field matches neither layout");
+        }
         return None;
+    }
+    if debug_enabled() {
+        eprintln!("retype: field check: the field is in the other layout; replaying");
     }
     // The field holds the other layout's text: replay it under that layout.
     agent.reset();

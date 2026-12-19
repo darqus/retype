@@ -152,6 +152,60 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires a GTK entry and an accessibility bus (scripts/field-check.sh)"]
+    fn live_reads_text_from_a_gtk_entry() {
+        use atspi::proxy::accessible::AccessibleProxy;
+        use atspi::ObjectRef;
+
+        let connection = futures_lite::future::block_on(AccessibilityConnection::new())
+            .expect("accessibility bus");
+        let bus =
+            futures_lite::future::block_on(zbus::fdo::DBusProxy::new(connection.connection()))
+                .expect("session bus proxy");
+        let registry_name = futures_lite::future::block_on(
+            bus.get_name_owner(zbus::names::BusName::try_from("org.a11y.atspi.Registry").unwrap()),
+        )
+        .expect("registry owner");
+        let registry = ObjectRef {
+            name: registry_name,
+            path: "/org/a11y/atspi/accessible/root".try_into().unwrap(),
+        };
+        // Walk the tree from the registry root, looking for the typed text.
+        let mut queue = vec![registry];
+        let mut seen = 0usize;
+        let mut found = None;
+        while let Some(object) = queue.pop() {
+            seen += 1;
+            if seen > 2000 {
+                break;
+            }
+            let builder = AccessibleProxy::builder(connection.connection())
+                .destination(object.name.clone())
+                .and_then(|builder| builder.path(object.path.clone()));
+            let Ok(builder) = builder else {
+                continue;
+            };
+            let Ok(proxy) = futures_lite::future::block_on(builder.build()) else {
+                continue;
+            };
+            if let Ok(children) = futures_lite::future::block_on(proxy.get_children()) {
+                queue.extend(children);
+            }
+            if let Some(snapshot) = futures_lite::future::block_on(read(&connection, &object, 64)) {
+                if snapshot.before_caret.contains("hello") {
+                    found = Some(snapshot);
+                    break;
+                }
+            }
+        }
+        let snapshot = found.expect("the typed text in the accessible tree");
+        eprintln!(
+            "before_caret={:?} caret={} count={} read_only={}",
+            snapshot.before_caret, snapshot.caret, snapshot.count, snapshot.read_only
+        );
+    }
+
+    #[test]
     fn read_only_needs_the_state_without_editable() {
         use atspi::{State, StateSet};
         assert!(is_read_only(&StateSet::new(State::ReadOnly)));

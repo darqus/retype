@@ -6,7 +6,7 @@
 
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use atspi::connection::AccessibilityConnection;
 use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
@@ -34,6 +34,11 @@ enum Request {
 /// Handle to the text-query thread.
 pub struct FieldText {
     requests: Sender<Request>,
+    /// Consecutive reads without text and when to try again.
+    ///
+    /// A slow or unreadable accessibility tree must not cost a timeout on
+    /// every replacement, since the daemon's input loop waits for the reply.
+    backoff: Mutex<(u32, Option<Instant>)>,
 }
 
 impl FieldText {
@@ -50,7 +55,13 @@ impl FieldText {
                 // The tree scan takes a while, so its result is reused.
                 let mut cached: Option<(ObjectRef, std::time::Instant)> = None;
                 const CACHE_TTL: Duration = Duration::from_secs(2);
-                while let Ok(Request::Around { max, reply }) = receiver.recv() {
+                while let Ok(Request::Around { max, mut reply }) = receiver.recv() {
+                    // Only the newest text matters: answer superseded requests
+                    // with nothing instead of scanning for each of them.
+                    while let Ok(Request::Around { reply: older, .. }) = receiver.try_recv() {
+                        let _ = reply.send(None);
+                        reply = older;
+                    }
                     let mut object = focused.lock().ok().and_then(|slot| slot.clone());
                     let mut from_cache = false;
                     if object.is_none() {
@@ -86,14 +97,31 @@ impl FieldText {
                 }
             })
             .ok()?;
-        Some(Self { requests })
+        Some(Self {
+            requests,
+            backoff: Mutex::new((0, None)),
+        })
     }
 
     /// Read the text before the caret, waiting at most `timeout`.
     pub fn around_caret(&self, max: usize, timeout: Duration) -> Option<Snapshot> {
+        let mut backoff = self.backoff.lock().ok()?;
+        if backoff.1.is_some_and(|until| Instant::now() < until) {
+            return None;
+        }
         let (reply, response) = mpsc::channel();
         self.requests.send(Request::Around { max, reply }).ok()?;
-        response.recv_timeout(timeout).ok().flatten()
+        let snapshot = response.recv_timeout(timeout).ok().flatten();
+        if snapshot.is_some() {
+            *backoff = (0, None);
+        } else {
+            backoff.0 += 1;
+            if backoff.0 >= 3 {
+                // Three empty reads in a row: stop paying for them for a while.
+                *backoff = (0, Some(Instant::now() + Duration::from_secs(30)));
+            }
+        }
+        snapshot
     }
 }
 

@@ -3313,9 +3313,13 @@ pub(crate) fn apply_switch_wayland(
         converted,
         cursor_from_end,
     } = switch;
+    // The replacement deletes text at the caret, so check what is really
+    // there when the field exposes it. A stale snapshot can only cause a
+    // skipped replacement, never a wrong deletion. One check: the input loop
+    // is blocked while it waits.
     if let Some(field) = field_text {
         if let Some(snapshot) =
-            field.around_caret(verify_window(&typed), Duration::from_millis(200))
+            field.around_caret(verify_window(&typed), Duration::from_millis(100))
         {
             if snapshot.read_only {
                 eprintln!("retype: the field is read-only; skipping replacement");
@@ -3330,20 +3334,6 @@ pub(crate) fn apply_switch_wayland(
     let Some(target_layout) = group_for_language(input, &target_language) else {
         return false;
     };
-
-    // The replacement deletes text at the caret, so check what is really
-    // there when the field exposes it. A stale snapshot can only cause a
-    // skipped replacement, never a wrong deletion.
-    if let Some(field) = field_text {
-        if let Some(snapshot) =
-            field.around_caret(verify_window(&typed), Duration::from_millis(200))
-        {
-            if !field_allows(&typed, &snapshot.before_caret) {
-                eprintln!("retype: the field does not end with the typed text; skipping");
-                return false;
-            }
-        }
-    }
     // Terminals do not paste with Ctrl+V.
     let paste_shortcut = if secure.is_terminal() {
         PasteShortcut::CtrlShiftV

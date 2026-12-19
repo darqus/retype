@@ -754,7 +754,8 @@ impl PhysicalTyper {
         use x11rb::connection::Connection;
 
         let keysym = match c {
-            '\n' => 0xff0d, // Return
+            '\n' => 0xff0d,   // Return
+            '\x08' => 0xff08, // Backspace
             c if (c as u32) <= 0xff => c as u32,
             _ => return Err(format!("no group-1 keysym for {c:?}")),
         };

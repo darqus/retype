@@ -159,7 +159,19 @@ async fn find_focused(connection: &AccessibilityConnection) -> Option<ObjectRef>
             }
             if let Ok(state) = proxy.get_state().await {
                 if state.contains(atspi::State::Focused) {
-                    return Some(object);
+                    // Several objects can report the focus (the shell's own
+                    // objects do); only one with actual text is the field.
+                    let text = TextProxy::builder(conn)
+                        .destination(object.name.clone())
+                        .ok()
+                        .and_then(|builder| builder.path(object.path.clone()).ok());
+                    if let Some(text) = text {
+                        if let Ok(text) = text.build().await {
+                            if text.character_count().await.is_ok_and(|count| count > 0) {
+                                return Some(object);
+                            }
+                        }
+                    }
                 }
             }
         }

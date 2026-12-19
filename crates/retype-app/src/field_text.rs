@@ -252,11 +252,21 @@ async fn read(
         }
         let parent = match accessible {
             Some(accessible) => accessible.parent().await.ok(),
-            None => None,
+            None => {
+                if debug() {
+                    eprintln!("retype: field text: no accessible proxy");
+                }
+                None
+            }
         };
         match parent {
             Some(parent) if parent.path != current.path => current = parent,
-            _ => return None,
+            _ => {
+                if debug() {
+                    eprintln!("retype: field text: no parent text object");
+                }
+                return None;
+            }
         }
     }
     None

@@ -339,6 +339,26 @@ impl Agent {
         self.learning.set_threshold(threshold);
     }
 
+    /// Enable or disable offering repeated unknown words.
+    pub fn set_learn_words(&mut self, enabled: bool) {
+        self.engine.set_learn_words(enabled);
+    }
+
+    /// Take a word typed often enough to be offered for the dictionary.
+    pub fn take_learnable_word(&mut self) -> Option<String> {
+        self.engine.take_learnable_word()
+    }
+
+    /// Teach the detector a word of the active language.
+    pub fn learn_word(&mut self, word: &str) -> bool {
+        self.engine.learn_word(word)
+    }
+
+    /// Language tag of the active layout.
+    pub fn active_language(&self) -> Option<String> {
+        self.engine.active_language()
+    }
+
     /// Take a rule suggestion produced by the last undo, if any.
     pub fn take_suggestion(&mut self) -> Option<Suggestion> {
         self.pending_suggestion.take()

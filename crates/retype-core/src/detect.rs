@@ -122,6 +122,18 @@ impl Detector {
             .is_some_and(|model| model.has_word(word))
     }
 
+    /// Add a word to the dictionary of one language.
+    ///
+    /// Learned words are extended entries, not curated core words, so short
+    /// abbreviations do not start looking like real words.
+    pub fn learn_word(&mut self, language: &str, word: &str) -> bool {
+        let Some(index) = self.lang_index(language) else {
+            return false;
+        };
+        self.models[index].extend_words([word.to_lowercase()]);
+        true
+    }
+
     /// Suggest a typo fix in the active language, if the word is unknown and
     /// has a single plausible neighbor.
     pub fn correct(&self, word: &str, active: usize) -> Option<String> {
@@ -638,6 +650,16 @@ mod tests {
     #[test]
     fn min_length_is_respected() {
         assert_eq!(decide("я", "ru", "en", true), Decision::None);
+    }
+
+    #[test]
+    fn learned_words_join_the_dictionary() {
+        let mut detector = Detector::default_ru_en();
+        let index = detector.lang_index("ru").unwrap();
+        assert!(!detector.models()[index].has_word("сленг"));
+        assert!(detector.learn_word("ru", "сленг"));
+        assert!(detector.models()[index].has_word("сленг"));
+        assert!(!detector.learn_word("xx", "сленг"));
     }
 
     #[test]

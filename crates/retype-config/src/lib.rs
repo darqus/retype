@@ -252,6 +252,8 @@ pub struct Config {
     pub diary_skip_passwords: bool,
     /// Offer a rule after the same switch is undone repeatedly.
     pub learn_suggestions: bool,
+    /// Offer words typed repeatedly for the user's dictionary.
+    pub learn_words: bool,
     /// Undos before the suggestion is offered.
     pub learn_threshold: usize,
     /// Tokens that are never switched.
@@ -325,6 +327,7 @@ impl Default for Config {
             diary_retention_days: 0,
             diary_skip_passwords: true,
             learn_suggestions: true,
+            learn_words: false,
             learn_threshold: 3,
             no_switch: Vec::new(),
             rules: Vec::new(),
@@ -543,6 +546,7 @@ impl Config {
             "diary-retention-days" => self.diary_retention_days = parse_u32(line, value)?,
             "diary-skip-passwords" => self.diary_skip_passwords = parse_bool(line, value)?,
             "learn-suggestions" => self.learn_suggestions = parse_bool(line, value)?,
+            "learn-words" => self.learn_words = parse_bool(line, value)?,
             "learn-threshold" => self.learn_threshold = parse_usize(line, value)?,
             "no-switch" => {
                 if value.is_empty() {
@@ -699,6 +703,7 @@ impl Config {
             "diary-retention-days" => Some(self.diary_retention_days.to_string()),
             "diary-skip-passwords" => Some(self.diary_skip_passwords.to_string()),
             "learn-suggestions" => Some(self.learn_suggestions.to_string()),
+            "learn-words" => Some(self.learn_words.to_string()),
             "learn-threshold" => Some(self.learn_threshold.to_string()),
             "short-press-switch" => Some(
                 self.short_press_switch
@@ -806,6 +811,7 @@ impl Config {
             self.diary_skip_passwords
         ));
         out.push_str(&format!("learn-suggestions = {}\n", self.learn_suggestions));
+        out.push_str(&format!("learn-words = {}\n", self.learn_words));
         out.push_str(&format!("learn-threshold = {}\n", self.learn_threshold));
         for word in &self.no_switch {
             out.push_str(&format!("no-switch = {word}\n"));

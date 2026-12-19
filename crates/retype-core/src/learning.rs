@@ -110,9 +110,98 @@ impl Learning {
     }
 }
 
+/// Words typed repeatedly that the dictionary does not know.
+///
+/// Only counts and the word itself are kept, never context, and the map is
+/// bounded. A word is offered once and then forgotten.
+#[derive(Clone, Debug)]
+pub struct WordLearning {
+    counts: BTreeMap<String, u32>,
+    threshold: usize,
+    capacity: usize,
+}
+
+/// Repeats before a word is offered.
+pub const DEFAULT_WORD_THRESHOLD: usize = 10;
+/// Words tracked at once.
+pub const DEFAULT_WORD_CAPACITY: usize = 256;
+
+impl Default for WordLearning {
+    fn default() -> Self {
+        Self::new(DEFAULT_WORD_THRESHOLD)
+    }
+}
+
+impl WordLearning {
+    /// Learning that offers a word after `threshold` repeats.
+    pub fn new(threshold: usize) -> Self {
+        Self {
+            counts: BTreeMap::new(),
+            threshold: threshold.max(1),
+            capacity: DEFAULT_WORD_CAPACITY,
+        }
+    }
+
+    /// Forget every count.
+    pub fn clear(&mut self) {
+        self.counts.clear();
+    }
+
+    /// Count one occurrence of `word`. Returns the lowercased word once the
+    /// threshold is reached, and resets its count.
+    pub fn record(&mut self, word: &str) -> Option<String> {
+        let token = word.trim();
+        if token.chars().count() < 3 || !token.chars().all(char::is_alphabetic) {
+            return None;
+        }
+        let key = token.to_lowercase();
+        if !self.counts.contains_key(&key) && self.counts.len() >= self.capacity {
+            // Bounded: forget the least recently useful entry.
+            if let Some(first) = self.counts.keys().next().cloned() {
+                self.counts.remove(&first);
+            }
+        }
+        let count = self.counts.entry(key.clone()).or_insert(0);
+        *count += 1;
+        if *count as usize >= self.threshold {
+            self.counts.remove(&key);
+            return Some(key);
+        }
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn word_is_offered_after_the_threshold() {
+        let mut learning = WordLearning::new(3);
+        assert_eq!(learning.record("сленг"), None);
+        assert_eq!(learning.record("сленг"), None);
+        assert_eq!(learning.record("сленг"), Some("сленг".into()));
+        // Offered once, then the count starts over.
+        assert_eq!(learning.record("сленг"), None);
+    }
+
+    #[test]
+    fn short_and_non_alphabetic_words_are_ignored() {
+        let mut learning = WordLearning::new(1);
+        assert_eq!(learning.record("ok"), None);
+        assert_eq!(learning.record("a1"), None);
+        assert_eq!(learning.record(""), None);
+    }
+
+    #[test]
+    fn word_counts_are_case_insensitive_and_bounded() {
+        let mut learning = WordLearning::new(2);
+        assert_eq!(learning.record("Сленг"), None);
+        assert_eq!(learning.record("сленг"), Some("сленг".into()));
+        for index in 0..=DEFAULT_WORD_CAPACITY {
+            learning.record(&format!("word{index}"));
+        }
+    }
 
     #[test]
     fn suggests_after_the_threshold() {

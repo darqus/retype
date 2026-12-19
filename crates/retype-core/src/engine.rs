@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use crate::buffer::{Token, TokenBuffer};
 use crate::detect::{looks_like_password, Decision, Detector};
 use crate::layout::{default_pair, ConversionMode, LayoutPair};
+use crate::learning::WordLearning;
 use crate::rules::{RuleAction, RuleSet};
 use crate::snippets::{Expansion, SnippetSet, SnippetTrigger};
 
@@ -75,6 +76,11 @@ pub struct Engine {
     /// Whether the last completed token looked like a password. The agent uses
     /// this to mark the current field as heuristically secure.
     password_shape_seen: bool,
+    /// Offer repeated unknown words for the user's dictionary.
+    learn_words: bool,
+    word_learning: WordLearning,
+    /// A word that reached the threshold, waiting for the daemon.
+    pending_learn: Option<String>,
 }
 
 impl Engine {
@@ -110,6 +116,9 @@ impl Engine {
             snippet_trigger: SnippetTrigger::Space,
             snippet_terminators: HashSet::from([' ']),
             password_shape_seen: false,
+            learn_words: false,
+            word_learning: WordLearning::default(),
+            pending_learn: None,
         }
     }
 
@@ -268,7 +277,10 @@ impl Engine {
         match self.buffer.push(c) {
             Some(token) => {
                 self.password_shape_seen = looks_like_password(&token.core);
-                self.evaluate(token, true)
+                let core = token.core.clone();
+                let action = self.evaluate(token, true);
+                self.record_learnable(&core, &action);
+                action
             }
             // Like Punto, decide before the word ends when the prefix is
             // impossible in the active language and clearly a word after
@@ -280,6 +292,54 @@ impl Engine {
             },
             None => EngineAction::None,
         }
+    }
+
+    /// Count a completed token when it may deserve a dictionary entry.
+    fn record_learnable(&mut self, token: &str, action: &EngineAction) {
+        if !self.learn_words || self.password_shape_seen {
+            return;
+        }
+        if !matches!(action, EngineAction::None) {
+            return;
+        }
+        let Some(language) = self.active_language() else {
+            return;
+        };
+        if self.detector.knows(token, &language) {
+            return;
+        }
+        if let Some(word) = self.word_learning.record(token) {
+            self.pending_learn = Some(word);
+        }
+    }
+
+    /// Enable or disable offering repeated unknown words.
+    pub fn set_learn_words(&mut self, enabled: bool) {
+        self.learn_words = enabled;
+        if !enabled {
+            self.word_learning.clear();
+            self.pending_learn = None;
+        }
+    }
+
+    /// Take a word typed often enough to be offered.
+    pub fn take_learnable_word(&mut self) -> Option<String> {
+        self.pending_learn.take()
+    }
+
+    /// Teach the detector a word of the active language.
+    pub fn learn_word(&mut self, word: &str) -> bool {
+        let Some(language) = self.active_language() else {
+            return false;
+        };
+        self.detector.learn_word(&language, word)
+    }
+
+    /// Language tag of the active layout.
+    pub fn active_language(&self) -> Option<String> {
+        self.pair
+            .layout(&self.active_layout)
+            .map(|layout| layout.language.clone())
     }
 
     /// Feed one user character without letting the engine decide.
@@ -1226,6 +1286,40 @@ mod tests {
             EngineAction::Switch { converted, .. } => assert_eq!(converted, "Привет "),
             other => panic!("expected a correction, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn offers_repeated_unknown_words() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        engine.set_learn_words(true);
+        for _ in 0..9 {
+            type_text(&mut engine, "фывап ");
+            assert_eq!(engine.take_learnable_word(), None);
+        }
+        type_text(&mut engine, "фывап ");
+        assert_eq!(engine.take_learnable_word(), Some("фывап".into()));
+        // Offered once; the count starts over.
+        assert_eq!(engine.take_learnable_word(), None);
+    }
+
+    #[test]
+    fn known_words_are_not_offered() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        engine.set_learn_words(true);
+        for _ in 0..12 {
+            type_text(&mut engine, "привет ");
+        }
+        assert_eq!(engine.take_learnable_word(), None);
+    }
+
+    #[test]
+    fn learned_words_are_known() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        assert!(engine.learn_word("сленг"));
+        assert_eq!(engine.active_language().as_deref(), Some("ru"));
     }
 
     #[test]

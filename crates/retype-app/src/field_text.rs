@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use atspi::connection::AccessibilityConnection;
-use atspi::proxy::accessible::ObjectRefExt;
+use atspi::proxy::accessible::{AccessibleProxy, ObjectRefExt};
 use atspi::proxy::text::TextProxy;
 use atspi::ObjectRef;
 
@@ -56,7 +56,10 @@ impl FieldText {
                         Some(object) => {
                             futures_lite::future::block_on(read(&connection, &object, max))
                         }
-                        None => None,
+                        // The focus monitor sees nothing when the toolkit does
+                        // not emit focus events; the tree still knows which
+                        // object has the focus.
+                        None => futures_lite::future::block_on(read_focused(&connection, max)),
                     };
                     let _ = reply.send(snapshot);
                 }
@@ -84,6 +87,53 @@ fn is_read_only(state: &atspi::StateSet) -> bool {
 /// Whether RETYPE_DEBUG is set (the daemon's debug switch).
 fn debug() -> bool {
     std::env::var_os("RETYPE_DEBUG").is_some()
+}
+
+/// Objects visited by one focused-object scan.
+const SCAN_LIMIT: usize = 400;
+
+/// Read the text of the object that has the keyboard focus.
+///
+/// Walks the accessibility tree from the registry root and returns the first
+/// focused object with readable text. Slower than following focus events, so
+/// it is only the fallback when the monitor has no object.
+async fn read_focused(connection: &AccessibilityConnection, max: usize) -> Option<Snapshot> {
+    let conn = connection.connection();
+    let bus = zbus::fdo::DBusProxy::new(conn).await.ok()?;
+    let registry = zbus::names::BusName::try_from("org.a11y.atspi.Registry").ok()?;
+    let name = bus.get_name_owner(registry).await.ok()?;
+    let root = ObjectRef {
+        name,
+        path: "/org/a11y/atspi/accessible/root".try_into().ok()?,
+    };
+    let mut queue = vec![root];
+    let mut seen = 0;
+    while let Some(object) = queue.pop() {
+        seen += 1;
+        if seen > SCAN_LIMIT {
+            break;
+        }
+        let builder = AccessibleProxy::builder(conn)
+            .destination(object.name.clone())
+            .and_then(|builder| builder.path(object.path.clone()));
+        let Ok(builder) = builder else {
+            continue;
+        };
+        let Ok(proxy) = builder.build().await else {
+            continue;
+        };
+        if let Ok(children) = proxy.get_children().await {
+            queue.extend(children);
+        }
+        if let Ok(state) = proxy.get_state().await {
+            if state.contains(atspi::State::Focused) {
+                if let Some(snapshot) = read(connection, &object, max).await {
+                    return Some(snapshot);
+                }
+            }
+        }
+    }
+    None
 }
 
 async fn read(
@@ -182,7 +232,6 @@ mod tests {
     #[test]
     #[ignore = "requires a GTK entry and an accessibility bus (scripts/field-check.sh)"]
     fn live_reads_text_from_a_gtk_entry() {
-        use atspi::proxy::accessible::AccessibleProxy;
         use atspi::ObjectRef;
 
         let connection = futures_lite::future::block_on(AccessibilityConnection::new())
@@ -230,6 +279,15 @@ mod tests {
         eprintln!(
             "before_caret={:?} caret={} count={} read_only={}",
             snapshot.before_caret, snapshot.caret, snapshot.count, snapshot.read_only
+        );
+        // The focused-object scan must find the same typed text without any
+        // focus event.
+        let scanned = futures_lite::future::block_on(read_focused(&connection, 64))
+            .expect("the focused object");
+        assert!(
+            scanned.before_caret.contains("hello"),
+            "unexpected scan text: {:?}",
+            scanned.before_caret
         );
     }
 

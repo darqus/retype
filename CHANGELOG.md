@@ -127,6 +127,9 @@ Current in-development version: 0.1.0.
   default; clipboard paste stays available.
 - The settings save reloads the running daemon and only asks for a restart for
   the settings that still need one.
+- The Hotkeys page groups actions by area, names them in plain language, and
+  draws chords as keycaps; clicking a chord edits it in place (Enter applies,
+  Escape cancels), and a collision is reported next to the row.
 
 ### Fixed
 

@@ -343,6 +343,10 @@ struct SettingsApp {
     exclusion_error: Option<String>,
     snippet_input: String,
     snippet_error: Option<String>,
+    /// The hotkey action whose chord is being edited.
+    editing_hotkey: Option<String>,
+    /// Focus the chord editor on the next frame.
+    focus_hotkey: bool,
     /// Set once the window may really close.
     allow_close: bool,
 }
@@ -373,6 +377,8 @@ impl SettingsApp {
             exclusion_error: None,
             snippet_input: String::new(),
             snippet_error: None,
+            editing_hotkey: None,
+            focus_hotkey: false,
             allow_close: false,
         }
     }
@@ -948,38 +954,193 @@ impl SettingsApp {
         ui.label(
             egui::RichText::new(t(
                 language,
-                "Click a chord, edit it, press Enter",
-                "Измени сочетание и нажми Enter",
+                "Click a combination to edit it, then press Enter",
+                "Нажми на сочетание, чтобы изменить его, затем Enter",
             ))
             .strong(),
         );
-        let actions: Vec<String> = self
-            .config
-            .hotkeys
-            .iter()
-            .map(|(action, _)| action.clone())
-            .collect();
-        for action in actions {
-            let key = format!("hotkey-{action}");
-            let previous = self.config.get(&key).unwrap_or_else(|| "none".into());
-            let hint = previous.clone();
-            if self.entry_row(ui, &key, &action, &hint) {
-                if let Some((chord, first, second)) = self
-                    .config
-                    .hotkey_collisions()
-                    .into_iter()
-                    .find(|(_, first, second)| first == &action || second == &action)
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(t(
+                    language,
+                    "Format: ctrl-alt-k, shift+f9, pause. `none` disables the action.",
+                    "Формат: ctrl-alt-k, shift+f9, pause. `none` отключает действие.",
+                ))
+                .weak(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button(t(language, "Reset hotkeys", "Сбросить сочетания"))
+                    .clicked()
                 {
-                    let _ = self.config.set(&key, &previous);
-                    self.errors.insert(
-                        key,
-                        format!(
-                            "{} `{chord}`: {first}, {second}",
-                            t(language, "Already used by", "Уже используется действиями")
-                        ),
+                    self.config.hotkeys = retype_config::default_hotkeys();
+                    self.edits.retain(|key, _| !key.starts_with("hotkey-"));
+                    self.errors.retain(|key, _| !key.starts_with("hotkey-"));
+                    self.editing_hotkey = None;
+                }
+            });
+        });
+        ui.add_space(4.0);
+        let mut start_edit = None;
+        egui::Grid::new("hotkeys")
+            .num_columns(2)
+            .spacing([28.0, 6.0])
+            .striped(true)
+            .min_col_width(220.0)
+            .show(ui, |ui| {
+                for group in HOTKEY_GROUPS {
+                    let actions: Vec<String> = self
+                        .config
+                        .hotkeys
+                        .iter()
+                        .map(|(action, _)| action.clone())
+                        .filter(|action| hotkey_group(action) == group)
+                        .collect();
+                    if actions.is_empty() {
+                        continue;
+                    }
+                    ui.label(
+                        egui::RichText::new(group.label(language))
+                            .strong()
+                            .size(14.0),
+                    );
+                    ui.end_row();
+                    for action in &actions {
+                        let label = hotkey_label(action, language)
+                            .map_or_else(|| action.clone(), str::to_string);
+                        ui.label(label).on_hover_text(action);
+                        self.hotkey_row(ui, action, &mut start_edit);
+                        ui.end_row();
+                    }
+                }
+            });
+        if let Some(action) = start_edit {
+            let key = format!("hotkey-{action}");
+            if !self.edits.contains_key(&key) {
+                let current = self.config.get(&key).unwrap_or_default();
+                self.edits.insert(key, current);
+            }
+            self.editing_hotkey = Some(action);
+            self.focus_hotkey = true;
+        }
+    }
+
+    /// One hotkey row: keycaps (or the editor while the chord is edited).
+    fn hotkey_row(&mut self, ui: &mut egui::Ui, action: &str, start_edit: &mut Option<String>) {
+        let language = self.config.ui_language;
+        let key = format!("hotkey-{action}");
+        let current = self.config.get(&key).unwrap_or_else(|| "none".into());
+
+        if self.editing_hotkey.as_deref() == Some(action) {
+            let Self {
+                config,
+                edits,
+                errors,
+                editing_hotkey,
+                focus_hotkey,
+                ..
+            } = self;
+            ui.vertical(|ui| {
+                ui.set_max_width(340.0);
+                let buffer = edits.entry(key.clone()).or_insert_with(|| current.clone());
+                let editor_id = egui::Id::unique(("hotkey-editor", action));
+                let response = ui.add(
+                    egui::TextEdit::singleline(buffer)
+                        .id(editor_id)
+                        .font(egui::TextStyle::Monospace)
+                        .hint_text("ctrl-alt-k")
+                        .desired_width(240.0),
+                );
+                if *focus_hotkey {
+                    response.request_focus();
+                    // Select the whole chord so typing replaces it.
+                    if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), editor_id) {
+                        state
+                            .cursor
+                            .set_char_range(Some(egui::text::CCursorRange::select_all_str(buffer)));
+                        state.store(ui.ctx(), editor_id);
+                    }
+                    *focus_hotkey = false;
+                }
+                let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                if escape {
+                    edits.remove(&key);
+                    errors.remove(&key);
+                    *editing_hotkey = None;
+                } else if enter || response.lost_focus() {
+                    let value = buffer.trim().to_string();
+                    match config.set(&key, &value) {
+                        Ok(()) => {
+                            let collision = config
+                                .hotkey_collisions()
+                                .into_iter()
+                                .find(|(_, first, second)| first == action || second == action);
+                            if let Some((chord, first, second)) = collision {
+                                let _ = config.set(&key, &current);
+                                let other = if first == action { second } else { first };
+                                let owner = hotkey_label(&other, language)
+                                    .map_or_else(|| other.clone(), str::to_string);
+                                let chord = chord_parts(&chord).join("+");
+                                errors.insert(
+                                    key.clone(),
+                                    format!(
+                                        "{} `{chord}`: {owner}",
+                                        t(
+                                            language,
+                                            "Already used by",
+                                            "Уже используется действием"
+                                        )
+                                    ),
+                                );
+                            } else {
+                                errors.remove(&key);
+                                edits.remove(&key);
+                                *editing_hotkey = None;
+                            }
+                        }
+                        Err(error) => {
+                            errors.insert(key.clone(), error.to_string());
+                        }
+                    }
+                }
+                if let Some(error) = errors.get(&key) {
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(error).color(egui::Color32::RED))
+                            .wrap(),
                     );
                 }
-            }
+            });
+            return;
+        }
+
+        let parts = chord_parts(&current);
+        let response = ui
+            .horizontal(|ui| {
+                if parts.is_empty() {
+                    ui.label(
+                        egui::RichText::new(t(language, "Not set", "Не задано"))
+                            .weak()
+                            .italics(),
+                    );
+                } else {
+                    let last = parts.len() - 1;
+                    for (index, part) in parts.iter().enumerate() {
+                        keycap(ui, part, index == last);
+                    }
+                }
+            })
+            .response
+            .interact(egui::Sense::click())
+            .on_hover_text(t(language, "Click to change", "Нажми, чтобы изменить"));
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            *start_edit = Some(action.to_string());
+        }
+        if let Some(error) = self.errors.get(&key) {
+            ui.colored_label(egui::Color32::RED, error);
         }
     }
 
@@ -1571,6 +1732,170 @@ impl eframe::App for SettingsApp {
 
 // Widget helpers --------------------------------------------------------
 
+/// The hotkey groups on the Hotkeys page, in display order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HotkeyGroup {
+    General,
+    Conversion,
+    Selection,
+    Clipboard,
+    Diary,
+    Search,
+    Other,
+}
+
+const HOTKEY_GROUPS: [HotkeyGroup; 7] = [
+    HotkeyGroup::General,
+    HotkeyGroup::Conversion,
+    HotkeyGroup::Selection,
+    HotkeyGroup::Clipboard,
+    HotkeyGroup::Diary,
+    HotkeyGroup::Search,
+    HotkeyGroup::Other,
+];
+
+impl HotkeyGroup {
+    fn label(self, language: UiLanguage) -> &'static str {
+        match self {
+            Self::General => t(language, "General", "Общие"),
+            Self::Conversion => t(language, "Text conversion", "Преобразование текста"),
+            Self::Selection => t(language, "Selected text", "Выделенный текст"),
+            Self::Clipboard => t(language, "Clipboard", "Буфер обмена"),
+            Self::Diary => t(language, "Diary", "Дневник"),
+            Self::Search => t(language, "Search", "Поиск"),
+            Self::Other => t(language, "Other", "Прочее"),
+        }
+    }
+}
+
+fn hotkey_group(action: &str) -> HotkeyGroup {
+    match action {
+        "toggle-auto-switch" | "undo-conversion" | "open-settings" => HotkeyGroup::General,
+        "convert-last-word" | "expand-snippet" => HotkeyGroup::Conversion,
+        "convert-selection" | "transliterate-selection" | "case-selection" | "number-selection" => {
+            HotkeyGroup::Selection
+        }
+        "paste-plain" | "convert-clipboard" | "clipboard-history" => HotkeyGroup::Clipboard,
+        "open-diary" | "save-selection" => HotkeyGroup::Diary,
+        "search-selection" | "open-search" => HotkeyGroup::Search,
+        _ => HotkeyGroup::Other,
+    }
+}
+
+/// Human-readable name of a hotkey action, if it is a known one.
+fn hotkey_label(action: &str, language: UiLanguage) -> Option<&'static str> {
+    Some(match action {
+        "toggle-auto-switch" => t(
+            language,
+            "Turn auto-switch on or off",
+            "Включить или выключить автопереключение",
+        ),
+        "undo-conversion" => t(
+            language,
+            "Undo the last switch",
+            "Отменить последнее переключение",
+        ),
+        "open-settings" => t(language, "Open settings", "Открыть настройки"),
+        "convert-last-word" => t(
+            language,
+            "Reconvert the last word",
+            "Переконвертировать последнее слово",
+        ),
+        "expand-snippet" => t(language, "Expand a snippet", "Развернуть сниппет"),
+        "convert-selection" => t(
+            language,
+            "Switch the layout of the selection",
+            "Сменить раскладку выделенного текста",
+        ),
+        "transliterate-selection" => t(
+            language,
+            "Transliterate the selection",
+            "Транслитерировать выделенный текст",
+        ),
+        "case-selection" => t(
+            language,
+            "Change the case of the selection",
+            "Сменить регистр выделенного текста",
+        ),
+        "number-selection" => t(
+            language,
+            "Convert a number to text",
+            "Преобразовать число в текст",
+        ),
+        "paste-plain" => t(
+            language,
+            "Paste as plain text",
+            "Вставить текст без форматирования",
+        ),
+        "convert-clipboard" => t(
+            language,
+            "Switch the clipboard layout",
+            "Сменить раскладку в буфере обмена",
+        ),
+        "clipboard-history" => t(
+            language,
+            "Show clipboard history",
+            "Показать историю буфера обмена",
+        ),
+        "open-diary" => t(language, "Open the diary", "Открыть дневник"),
+        "save-selection" => t(
+            language,
+            "Save the selection to the diary",
+            "Сохранить выделенное в дневник",
+        ),
+        "search-selection" => t(
+            language,
+            "Search for the selection",
+            "Найти выделенный текст",
+        ),
+        "open-search" => t(language, "Open the search window", "Открыть окно поиска"),
+        _ => return None,
+    })
+}
+
+/// `ctrl-alt-super-k` as `["Ctrl", "Alt", "Super", "K"]`; empty when unset.
+fn chord_parts(chord: &str) -> Vec<String> {
+    if chord.trim().is_empty() || chord.trim().eq_ignore_ascii_case("none") {
+        return Vec::new();
+    }
+    chord
+        .split(['+', '-'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "ctrl" | "control" => "Ctrl".to_string(),
+            "alt" | "option" => "Alt".to_string(),
+            "shift" => "Shift".to_string(),
+            "super" | "meta" | "win" | "cmd" | "command" => "Super".to_string(),
+            "pause" | "break" => "Pause".to_string(),
+            other => other.to_uppercase(),
+        })
+        .collect()
+}
+
+/// A keycap-style badge for one part of a chord.
+fn keycap(ui: &mut egui::Ui, text: &str, primary: bool) {
+    let (fill, stroke) = {
+        let visuals = ui.visuals();
+        if primary {
+            (visuals.selection.bg_fill, visuals.selection.stroke)
+        } else {
+            (
+                visuals.widgets.inactive.bg_fill,
+                visuals.widgets.inactive.bg_stroke,
+            )
+        }
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).monospace().strong().size(11.0));
+        });
+}
+
 fn checkbox(ui: &mut egui::Ui, config: &mut Config, key: &str, label: &str) {
     let mut value = config.get(key).as_deref() == Some("true");
     if ui.checkbox(&mut value, label).changed() {
@@ -1650,5 +1975,26 @@ mod tests {
         assert!(!app.commit_all_edits());
         assert!(app.errors.contains_key("clipboard-capacity"));
         assert!(app.edits.contains_key("clipboard-capacity"));
+    }
+
+    #[test]
+    fn chords_render_as_keycaps() {
+        assert_eq!(
+            chord_parts("ctrl-alt-super-k"),
+            ["Ctrl", "Alt", "Super", "K"]
+        );
+        assert_eq!(chord_parts("shift+pause"), ["Shift", "Pause"]);
+        assert_eq!(chord_parts("f9"), ["F9"]);
+        assert!(chord_parts("none").is_empty());
+        assert!(chord_parts("").is_empty());
+    }
+
+    #[test]
+    fn every_default_hotkey_has_a_label_and_a_group() {
+        for (action, _) in retype_config::default_hotkeys() {
+            assert!(hotkey_label(&action, UiLanguage::En).is_some(), "{action}");
+            assert!(hotkey_label(&action, UiLanguage::Ru).is_some(), "{action}");
+            assert_ne!(hotkey_group(&action), HotkeyGroup::Other, "{action}");
+        }
     }
 }

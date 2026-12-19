@@ -912,6 +912,20 @@ impl WaylandInput {
         }
     }
 
+    /// Make XWayland use `group`, when it is not already there.
+    ///
+    /// The compositor does not always push a layout change to XWayland
+    /// without a focus change, so X11 clients can receive the previous
+    /// layout while Retype follows the compositor. Mirroring keeps both
+    /// stacks on the same group.
+    pub fn mirror_group(&mut self, group: usize) -> Result<bool> {
+        if self.keymap.x11().active_group()? == group {
+            return Ok(false);
+        }
+        self.keymap.x11_mut().set_group(group)?;
+        Ok(true)
+    }
+
     /// Switch the compositor layout, best effort.
     ///
     /// Paste mode inserts layout-independent text, so the executor does not

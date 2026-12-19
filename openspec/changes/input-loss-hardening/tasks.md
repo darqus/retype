@@ -39,7 +39,13 @@
   replacements (TypeFailed after deletion, rollback impossible), a missing
   X11 `prepare_text` reachability check, and a quiet window before the
   boundary flush.
-- Remaining: a key can still reach the application between injected events.
-  X11 does not let Retype block input without breaking its own injection, so
-  full serialization needs input ownership (the Wayland backend) or a
-  different transaction design.
+- After the fixes, a 1 ms burst run is clean: 120 s (5426/5426 spaces) and
+  300 s (14208/14208 spaces). Earlier builds lost tens of spaces per minute
+  in the same test, so the deferred-tail, prepare and quiet-window fixes
+  closed the observed loss in this reproduction.
+- Remaining: a key can still in principle reach the application between
+  injected events. An X11 keyboard grab is not a drop-in fix: XTEST events
+  during a grab are delivered to the grab client as core events, not to the
+  target and not as XInput2 raw events, so serializing would require
+  collecting and replaying the whole stream. The 24 h soak on the current
+  build is the gate.

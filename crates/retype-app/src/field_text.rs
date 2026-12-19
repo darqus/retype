@@ -49,6 +49,9 @@ impl FieldText {
                 };
                 while let Ok(Request::Around { max, reply }) = receiver.recv() {
                     let object = focused.lock().ok().and_then(|slot| slot.clone());
+                    if debug() {
+                        eprintln!("retype: field text: focused object {object:?}");
+                    }
                     let snapshot = match object {
                         Some(object) => {
                             futures_lite::future::block_on(read(&connection, &object, max))
@@ -78,6 +81,11 @@ fn is_read_only(state: &atspi::StateSet) -> bool {
     state.contains(atspi::State::ReadOnly) && !state.contains(atspi::State::Editable)
 }
 
+/// Whether RETYPE_DEBUG is set (the daemon's debug switch).
+fn debug() -> bool {
+    std::env::var_os("RETYPE_DEBUG").is_some()
+}
+
 async fn read(
     connection: &AccessibilityConnection,
     object: &ObjectRef,
@@ -101,21 +109,41 @@ async fn read(
             .ok()
             .and_then(|builder| builder.path(current.path.clone()).ok())
         {
-            Some(builder) => builder.build().await.ok(),
+            Some(builder) => match builder.build().await {
+                Ok(proxy) => Some(proxy),
+                Err(error) => {
+                    if debug() {
+                        eprintln!("retype: field text: no text interface: {error}");
+                    }
+                    None
+                }
+            },
             None => None,
         };
         if let Some(proxy) = built {
-            if let (Ok(count), Ok(caret)) =
-                (proxy.character_count().await, proxy.caret_offset().await)
-            {
-                let start = (caret - max as i32).max(0);
-                if let Ok(before_caret) = proxy.get_text(start, caret).await {
-                    return Some(Snapshot {
-                        before_caret,
-                        caret,
-                        count,
-                        read_only,
-                    });
+            match (proxy.character_count().await, proxy.caret_offset().await) {
+                (Ok(count), Ok(caret)) => {
+                    let start = (caret - max as i32).max(0);
+                    match proxy.get_text(start, caret).await {
+                        Ok(before_caret) => {
+                            return Some(Snapshot {
+                                before_caret,
+                                caret,
+                                count,
+                                read_only,
+                            });
+                        }
+                        Err(error) => {
+                            if debug() {
+                                eprintln!("retype: field text: cannot read text: {error}");
+                            }
+                        }
+                    }
+                }
+                (count, caret) => {
+                    if debug() {
+                        eprintln!("retype: field text: count={count:?} caret={caret:?}");
+                    }
                 }
             }
         }

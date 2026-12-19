@@ -2162,6 +2162,28 @@ pub(crate) fn sync_layout(
     }
 }
 
+/// Follow the compositor layout between key events.
+///
+/// On Wayland the layout can change (Super+Space) without any key reaching
+/// the daemon, so the tray and the agent would keep the previous group. The
+/// exact per-window source is a cheap file read; without it the poll would
+/// spawn `gsettings`, so only key events refresh the group then.
+pub(crate) fn poll_layout_group(
+    input: &mut WaylandInput,
+    agent: &mut Agent,
+    layout_state: &Arc<Mutex<String>>,
+) {
+    if !retype_wayland::layout_group::exact_source_available() {
+        return;
+    }
+    if let Ok(active) = input.active_layout() {
+        if let Some(language) = active.language {
+            agent.set_active_layout(&language);
+        }
+    }
+    refresh_tray_layout(layout_state, input);
+}
+
 pub(crate) fn refresh_tray_layout(state: &Arc<Mutex<String>>, platform: &impl LayoutController) {
     if let Ok(layout) = platform.active_layout() {
         // The id, not the label: two layouts can share a language label.
@@ -2457,6 +2479,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             match input.next_key_timeout(REPLACEMENT_IDLE) {
                 Ok(Some(event)) => event,
                 Ok(None) => {
+                    poll_layout_group(&mut input, &mut agent, &layout_state);
                     flush_deferred(
                         &mut input,
                         &secure,
@@ -2472,7 +2495,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         } else {
             match input.next_key_timeout(power.poll_interval()) {
                 Ok(Some(event)) => event,
-                Ok(None) => continue,
+                Ok(None) => {
+                    poll_layout_group(&mut input, &mut agent, &layout_state);
+                    continue;
+                }
                 Err(error) => return input_connection_lost(error),
             }
         };

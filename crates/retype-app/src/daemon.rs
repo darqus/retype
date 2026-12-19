@@ -2177,6 +2177,19 @@ pub(crate) fn poll_layout_group(
         return;
     }
     if let Ok(active) = input.active_layout() {
+        // XWayland can lag behind the compositor; X11 clients would receive
+        // the old layout while Retype follows the new one.
+        if let Ok(group) = active.id.parse::<usize>() {
+            match input.mirror_group(group) {
+                Ok(true) => {
+                    if debug_enabled() {
+                        eprintln!("retype: mirrored layout group {group} to XWayland");
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => eprintln!("retype: cannot mirror the layout group: {error}"),
+            }
+        }
         if let Some(language) = active.language {
             agent.set_active_layout(&language);
         }

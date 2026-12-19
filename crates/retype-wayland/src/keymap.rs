@@ -40,6 +40,11 @@ impl WaylandKeymap {
         &self.x11
     }
 
+    /// The X11 platform, for changing the XWayland group.
+    pub fn x11_mut(&mut self) -> &mut X11Platform {
+        &mut self.x11
+    }
+
     /// Current XKB group index.
     pub fn group(&self) -> Result<usize> {
         self.x11.active_group()

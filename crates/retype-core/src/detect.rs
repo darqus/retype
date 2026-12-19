@@ -166,7 +166,11 @@ impl Detector {
             return Decision::None;
         }
         let typed_len = typed.chars().count();
-        if is_conservative(typed) || is_conservative(converted) {
+        // A punctuation key is a letter in the other layout (`,` is `б`), so
+        // the typed form alone cannot tell a symbol from a mapped key. Only
+        // the converted form can: a mapped key becomes a letter there, while
+        // digits, mixed scripts and real symbols survive the mapping.
+        if is_conservative(converted) {
             return Decision::None;
         }
         // One or two complete letters: the score gates are too coarse there
@@ -352,9 +356,21 @@ mod tests {
             let typed = pair
                 .convert_from(&word, "ru", ConversionMode::Strict)
                 .unwrap();
-            // Only pure Latin tokens: an edge punctuation sign would be
-            // trimmed from the token core and change the comparison.
-            if typed == word || !typed.chars().all(|c| c.is_ascii_alphabetic()) {
+            if typed == word {
+                continue;
+            }
+            // An edge punctuation sign is trimmed from the token core and
+            // would change the comparison; internal punctuation is a mapped
+            // letter (`hf,jnftn` is `работает`) and must still switch.
+            let internal_only = typed
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic())
+                && typed
+                    .chars()
+                    .last()
+                    .is_some_and(|c| c.is_ascii_alphabetic());
+            if !internal_only {
                 continue;
             }
             if detector.decide(&typed, &word, en, ru, true) != switch("ru") {
@@ -407,6 +423,20 @@ mod tests {
         }
         // Known English words still stay put.
         assert_eq!(detector.decide("aud", "фгв", en, ru, true), Decision::None);
+    }
+
+    #[test]
+    fn punctuation_keys_are_letters_after_conversion() {
+        let detector = detector();
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+        // `;` is `ж` on the Russian layout, so the converted form is `может`.
+        assert_eq!(
+            detector.decide("vj;t", "может", en, ru, true),
+            Decision::Switch { target: ru }
+        );
+        // Digits and real symbols survive the conversion and still block it.
+        assert_eq!(detector.decide("a1b2", "ф1и2", en, ru, true), Decision::None);
     }
 
     /// Words of a Hunspell `.dic` file, or none when it is not installed.

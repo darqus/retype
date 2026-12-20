@@ -2718,6 +2718,14 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         }
                         agent.set_active_layout(&language);
                     }
+                    // Keep XWayland on the same group before the next key:
+                    // an X11 client would otherwise keep the previous layout
+                    // and receive the wrong characters.
+                    if retype_wayland::layout_group::exact_source_available() {
+                        if let Ok(group) = active.id.parse::<usize>() {
+                            let _ = input.mirror_group(group);
+                        }
+                    }
                 }
                 refresh_tray_layout(&layout_state, &input);
             }

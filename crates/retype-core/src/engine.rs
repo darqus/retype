@@ -253,6 +253,14 @@ impl Engine {
         &self.switch_terminators
     }
 
+    /// Whether the backend holds `c` back until the token is decided.
+    ///
+    /// Space is always delivered as typed; Enter/Tab are only held when the
+    /// backend owns the input pipeline and can forward them afterwards.
+    fn terminator_is_held(&self, c: char) -> bool {
+        matches!(c, '\n' | '\t') && self.switch_terminators.contains(&c)
+    }
+
     /// Terminators the engine is allowed to expand snippets after.
     pub fn snippet_terminators(&self) -> &HashSet<char> {
         &self.snippet_terminators
@@ -488,8 +496,12 @@ impl Engine {
                     &active_id,
                 );
                 let target = self.active_layout.clone();
-                let snippet_suffix: String =
-                    token.terminator.map(|c| c.to_string()).unwrap_or_default();
+                // A held terminator is forwarded by the backend after the
+                // replacement: retyping it here would insert it twice.
+                let snippet_suffix: String = match token.terminator {
+                    Some(c) if !self.terminator_is_held(c) => c.to_string(),
+                    _ => String::new(),
+                };
                 // The terminator follows the marker, so the caret stays after it.
                 let cursor_from_end = expansion
                     .cursor_from_end
@@ -1411,6 +1423,26 @@ mod tests {
     }
 
     #[test]
+    fn a_punctuation_key_does_not_block_a_conversion() {
+        // `;` is `ж` on the Russian layout, so this is a plain word. The
+        // bundled dictionary need not contain it; a learned word is enough
+        // to show that the password heuristic is not what blocks it.
+        let mut detector = Detector::default_ru_en();
+        detector.learn_word("ru", "продолжай");
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "en");
+        assert_eq!(
+            type_text(&mut engine, "ghjljk;fq "),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ghjljk;fq ".into(),
+                converted: "продолжай ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
     fn a_plausible_prefix_is_not_switched_early() {
         let mut engine = Engine::default_ru_en();
         engine.set_early_switch(true);
@@ -1589,6 +1621,26 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "дд\n".into(),
                 converted: "добрый день\n".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_held_enter_is_not_retyped_by_a_snippet() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("дд", "добрый день")]));
+        engine.set_snippet_trigger(SnippetTrigger::Enter);
+        engine.set_snippet_terminators(HashSet::from([' ', '\n']));
+        // The backend parks Enter and forwards it after the expansion.
+        engine.set_switch_terminators(HashSet::from([' ', '\n']));
+        assert_eq!(
+            type_text(&mut engine, "дд\n"),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "дд".into(),
+                converted: "добрый день".into(),
                 early: false,
                 cursor_from_end: None,
             }

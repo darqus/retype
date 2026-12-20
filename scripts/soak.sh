@@ -156,7 +156,11 @@ received_spaces=$(tr -cd ' ' <"$work/typed.txt" | wc -c)
 echo "ran ${seconds}s: ${index} phrases, RSS ${rss_min}..${rss_max} kB"
 echo "spaces typed=${typed_spaces} received=${received_spaces}"
 if [ "$typed_spaces" -ne "$received_spaces" ]; then
-    echo "FAILED: input was lost"
+    if [ "$received_spaces" -lt "$typed_spaces" ]; then
+        echo "FAILED: input was lost"
+    else
+        echo "FAILED: input was duplicated"
+    fi
     exit 1
 fi
 if ! kill -0 "$daemon_pid" 2>/dev/null; then

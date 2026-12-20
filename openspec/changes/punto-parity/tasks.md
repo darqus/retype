@@ -52,10 +52,9 @@ language (`selection-layout`, on by default), as the macOS settings offer.
 - 🟠 Configurable expansion key (Space/Enter/Tab/hotkey): `snippet-trigger`
   accepts all four values and the settings window exposes them. Space and
   the `expand-snippet` hotkey work on every backend. Enter/Tab expansion is
-  implemented in the engine but is only safe when the backend owns the input
-  pipeline and can suppress the original event; that is not enabled on
-  X11/Wayland yet, so those values currently fall back to no automatic
-  expansion.
+  enabled on Wayland when the backend owns the input pipeline (the key is
+  held and forwarded after the expansion). X11 cannot suppress the key, so
+  those values fall back to no automatic expansion there.
 - ✅ Typo repair (doubled capital, Caps Lock, abbreviations), each part
   switchable (`autocorrect-caps`, `autocorrect-abbreviations`).
 - ✅ Edit-distance correction is opt-in (`autocorrect-nearest`, default off):
@@ -112,7 +111,9 @@ snippet is gone or input access is missing.
   `arrow-undo` is enabled, the arrow also reverts the last switch; on X11
   this is opt-in because the arrow event cannot be suppressed and may race
   the replacement injection.
-- ✅ No replacement on Tab/Enter terminators.
+- ✅ No replacement on Tab/Enter terminators where the key cannot be
+  suppressed (X11). On Wayland with input ownership the word is converted
+  first and the held Enter/Tab is forwarded afterwards.
 - ✅ Separate "only ru/en" and "don't interact with exclusions" options exist
   as different settings (`layout-a`/`layout-b` vs `hard-exclusions`).
 

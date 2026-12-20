@@ -1888,6 +1888,7 @@ pub(crate) fn flush_x11_deferred(
         return;
     };
     if !pending.valid {
+        eprintln!("retype: X11 deferred mirror drifted; dropping the pending run");
         return;
     }
     // The unconverted tail was typed as it is and is already in the field.
@@ -2515,6 +2516,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     poll_layout_group(&mut input, &mut agent, &layout_state);
                     flush_deferred(
                         &mut input,
+                        &mut agent,
                         &secure,
                         &config,
                         &capture_pause,
@@ -2526,12 +2528,14 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         // ended was applied (or dropped after the deadline).
                         flush_before_enter(
                             &mut input,
+                            &mut agent,
                             &secure,
                             &config,
                             &capture_pause,
                             field_text.as_ref(),
                             &mut deferred,
                         );
+                        input.flush_held_forward();
                     }
                     continue;
                 }
@@ -2858,6 +2862,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             // before it, with a bounded wait, then release it.
             flush_before_enter(
                 &mut input,
+                &mut agent,
                 &secure,
                 &config,
                 &capture_pause,
@@ -3241,6 +3246,7 @@ pub(crate) fn replacement_config(config: &Config, tail: &str) -> Config {
 /// Apply a deferred replacement once the input is idle.
 pub(crate) fn flush_deferred(
     input: &mut WaylandInput,
+    agent: &mut Agent,
     secure: &secure_input::SharedSecureInput,
     config: &Config,
     capture_pause: &AtomicU64,
@@ -3251,6 +3257,7 @@ pub(crate) fn flush_deferred(
         return;
     };
     if !pending.valid {
+        eprintln!("retype: deferred mirror drifted; dropping the pending run");
         return;
     }
     // The unconverted tail was pasted as it is and is already in the field.
@@ -3284,20 +3291,33 @@ pub(crate) fn flush_deferred(
             pending.converted.chars().count()
         );
     }
-    let _ = apply_switch_wayland(
+    let target_language = pending.target_language.clone();
+    let applied = apply_switch_wayland(
         input,
         secure,
         &replacement,
         capture_pause,
         field_text,
         PendingSwitch {
-            target_language: pending.target_language,
+            target_language: target_language.clone(),
             typed: pending.raw,
             converted: pending.converted,
             cursor_from_end: pending.cursor_from_end,
         },
     );
-    *deferred = resume;
+    if applied {
+        // Polling the compositor before this replacement may have put the
+        // source language back into the agent. The successful switch is the
+        // authoritative state for the text that follows.
+        agent.set_active_layout(&target_language);
+        *deferred = resume;
+    } else {
+        // The field still holds the raw text. Keeping the converted mirror
+        // would make the next replacement delete the wrong count.
+        eprintln!("retype: deferred replacement failed; dropping the pending run");
+        agent.cancel_last_action();
+        *deferred = None;
+    }
 }
 
 /// Apply a pending run before a held Enter/Tab reaches the application.
@@ -3306,6 +3326,7 @@ pub(crate) fn flush_deferred(
 /// forwarded. The run is dropped only after that deadline.
 fn flush_before_enter(
     input: &mut WaylandInput,
+    agent: &mut Agent,
     secure: &secure_input::SharedSecureInput,
     config: &Config,
     capture_pause: &AtomicU64,
@@ -3318,7 +3339,15 @@ fn flush_before_enter(
         .as_ref()
         .is_some_and(|pending| pending.valid && pending.raw != pending.converted)
     {
-        flush_deferred(input, secure, config, capture_pause, field_text, deferred);
+        flush_deferred(
+            input,
+            agent,
+            secure,
+            config,
+            capture_pause,
+            field_text,
+            deferred,
+        );
         if Instant::now() >= deadline {
             eprintln!("retype: Enter/Tab forwarded before the replacement settled");
             break;
@@ -3326,6 +3355,13 @@ fn flush_before_enter(
         if deferred.is_some() {
             thread::sleep(Duration::from_millis(10));
         }
+    }
+    if deferred
+        .as_ref()
+        .is_some_and(|pending| pending.valid && pending.raw != pending.converted)
+    {
+        // The text was never replaced; keep engine state aligned with the field.
+        agent.cancel_last_action();
     }
     *deferred = None;
 }

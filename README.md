@@ -18,9 +18,10 @@ type-check for their targets. Linux/X11 is the only runtime-verified backend.
   Checked with `aarch64-apple-darwin`.
 
 Windows and macOS runtime behavior has not been tested yet. Remaining work
-includes real-machine runtime matrices, closing the rare input-loss window
-seen in the 24-hour soak (memory stayed stable, but 6 of 334365 typed spaces
-were lost), signed packages, and the parity items tracked in
+includes real-machine runtime matrices, closing or explaining the rare
+input-loss window seen in the xdotool-based 24-hour soak (memory stayed
+stable, but 6 of 334365 typed spaces were lost; a 300 s physical-typing soak
+was clean), signed packages, and the parity items tracked in
 `openspec/changes/punto-parity/tasks.md`.
 
 ## Build and test

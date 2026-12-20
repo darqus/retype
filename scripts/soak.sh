@@ -5,10 +5,16 @@
 # merge tokens, so the received space count must match the typed one. The
 # daemon must stay alive and its RSS must stay bounded.
 #
-# usage: scripts/soak.sh [seconds] [daemon binary]
+# usage: scripts/soak.sh [seconds] [daemon binary] [testbed binary]
+#
+# With a testbed binary the text is typed through its uinput keyboard: unlike
+# `xdotool type`, that never remaps a keycode to fit a character into the
+# current layout, so a layout switch cannot turn the typing itself into a
+# source of mismatched spaces.
 set -u
 seconds=${1:-60}
 daemon=${2:-target/release/retype}
+testbed=${3:-}
 work=${TMPDIR:-/tmp}/opencode/soak-$$
 
 # Re-run inside a private session bus: the daemon needs an accessibility bus
@@ -95,13 +101,15 @@ for _ in $(seq 1 50); do
     sleep 0.1
 done
 
+# Physical key sequences: the active layout decides what they produce, so
+# they also cover a switched layout. Spaces are layout-independent.
 phrases=(
     "ghbdtn rfr ltkf "
     "hello world this is fine "
-    "привет мир как дела "
+    "ghbdtn vbh rfr ltkf "
     "rfr ltkf ghbdtn "
     "the quick brown fox "
-    "руддщ цщкдв "
+    "hello world "
 )
 rss_min=0
 rss_max=0
@@ -135,9 +143,15 @@ while :; do
         echo "FAILED: the test window lost the focus" >&2
         exit 1
     fi
-    xdotool type --delay 50 "$phrase" >/dev/null 2>&1 || true
-    # A newline flushes the pty's canonical line buffer to `cat`.
-    xdotool key Return >/dev/null 2>&1 || true
+    if [ -n "$testbed" ] && [ -x "$testbed" ]; then
+        # XTEST with physical keycodes; the newline both ends the token and
+        # flushes the pty line buffer.
+        "$testbed" xtype "${phrase}"$'\n' 50 >/dev/null 2>&1 || true
+    else
+        xdotool type --delay 50 "$phrase" >/dev/null 2>&1 || true
+        # A newline flushes the pty's canonical line buffer to `cat`.
+        xdotool key Return >/dev/null 2>&1 || true
+    fi
     typed_spaces=$((typed_spaces + $(printf '%s' "$phrase" | tr -cd ' ' | wc -c)))
     rss=$(ps -o rss= -p "$daemon_pid" | tr -d ' ')
     if [ -n "$rss" ]; then

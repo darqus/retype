@@ -366,6 +366,8 @@ pub struct X11Platform {
     indicator_russian: bool,
     /// AT-SPI object published for the indicator.
     indicator_accessible: Option<IndicatorAccessible>,
+    /// Whether secure input is active, shown by the floating indicator.
+    indicator_secure: bool,
     hotkeys: HashMap<(Keycode, u16), String>,
     active_hotkeys: HashSet<(Keycode, u16)>,
     indicator: Option<IndicatorWindow>,
@@ -442,6 +444,7 @@ impl X11Platform {
             indicator_pinned: false,
             indicator_russian: false,
             indicator_accessible: None,
+            indicator_secure: false,
             hotkeys: HashMap::new(),
             active_hotkeys: HashSet::new(),
             indicator: None,
@@ -1079,20 +1082,19 @@ impl X11Platform {
         Ok(())
     }
 
-    /// Name of the indicator state, used for the window and AT-SPI.
-    fn indicator_name(&self, text: &str, auto_switch: bool) -> String {
-        let state = if self.indicator_russian {
-            if auto_switch {
-                "автопереключение вкл"
-            } else {
-                "автопереключение выкл"
-            }
-        } else if auto_switch {
-            "auto-switch on"
-        } else {
-            "auto-switch off"
-        };
-        format!("Retype: {text} ({state})")
+    /// Report whether secure input is active in the floating indicator.
+    ///
+    /// The state is kept even when the indicator is not shown yet, so a
+    /// later [`Self::show_indicator`] draws the current state.
+    pub fn set_indicator_secure(&mut self, secure: bool) -> Result<()> {
+        if self.indicator_secure == secure {
+            return Ok(());
+        }
+        self.indicator_secure = secure;
+        if self.indicator.is_some() {
+            self.draw_indicator()?;
+        }
+        Ok(())
     }
 
     /// Publish the indicator state as its window name, so window lists and
@@ -1147,7 +1149,10 @@ impl X11Platform {
         let width = indicator.width;
         let height = indicator.height;
         let text = indicator.text.clone();
-        let background = if indicator.auto_switch || self.indicator_bright {
+        let background = if self.indicator_secure {
+            // A distinct tint reports secure input at a glance.
+            0x00ff_d9d9
+        } else if indicator.auto_switch || self.indicator_bright {
             0x00ff_ffff
         } else {
             0x00cc_cccc
@@ -1161,7 +1166,12 @@ impl X11Platform {
         self.conn
             .clear_area(false, window, 0, 0, width, height)
             .map_err(xerr)?;
-        let name = self.indicator_name(&text, indicator.auto_switch);
+        let name = indicator_name(
+            &text,
+            indicator.auto_switch,
+            self.indicator_secure,
+            self.indicator_russian,
+        );
         let _ = self.set_indicator_name(window, &name);
         if let Some(accessible) = &self.indicator_accessible {
             accessible.set_name(name);
@@ -2089,9 +2099,41 @@ fn caps_inverts_shift(shift: bool, caps_lock: bool, unshifted: char) -> bool {
     }
 }
 
+/// Name of the indicator state, used for the window and AT-SPI.
+fn indicator_name(text: &str, auto_switch: bool, secure: bool, russian: bool) -> String {
+    let state = match (russian, auto_switch) {
+        (true, true) => "автопереключение вкл",
+        (true, false) => "автопереключение выкл",
+        (false, true) => "auto-switch on",
+        (false, false) => "auto-switch off",
+    };
+    let secure = match (russian, secure) {
+        (true, true) => ", защищённый ввод",
+        (false, true) => ", secure input",
+        _ => "",
+    };
+    format!("Retype: {text} ({state}{secure})")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_indicator_name_reports_layout_and_state() {
+        assert_eq!(
+            indicator_name("EN", true, false, false),
+            "Retype: EN (auto-switch on)"
+        );
+        assert_eq!(
+            indicator_name("RU", false, true, false),
+            "Retype: RU (auto-switch off, secure input)"
+        );
+        assert_eq!(
+            indicator_name("RU", true, true, true),
+            "Retype: RU (автопереключение вкл, защищённый ввод)"
+        );
+    }
 
     #[test]
     fn session_summary_is_never_empty() {

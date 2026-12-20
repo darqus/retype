@@ -132,7 +132,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | macOS backend behavior | 🟡 |  |
 | Linux X11 backend behavior | ✅ |  |
 | Linux Wayland behavior | 🟠 | Privileged evdev/uinput backend, runtime-exercised in a GNOME/XWayland session where input access is available and the GlobalShortcuts portal is present. The exact per-window layout comes from the GNOME Shell extension in `packaging/gnome-shell/` (`$XDG_RUNTIME_DIR/retype-layout`): a live session reported compositor group 1 (Russian) while XWayland still said group 0, with `mru-sources` only as a fallback. The portal fallback itself is fake-tested but has not bound a shortcut in a real session. Layout-switch is the default; paste remains available |
-| Single instance | ✅ | One agent per session; a second `retype --settings` opens the window in the running daemon over its socket; stale sockets are reclaimed |
+| Single instance | ✅ | One agent per session (Unix socket, Windows named mutex); the Windows/macOS shells take the same guard, so a second copy exits instead of installing a second hook; a second `retype --settings` opens the window in the running daemon over its socket; stale sockets are reclaimed |
 | Command-line interface | ✅ |  |
 | Clean shutdown | ✅ | SIGINT/SIGTERM end the loop so Drop releases the grab, held keys, and the instance socket (verified on Xvfb) |
 | Upgrade and update behavior | ✅ | `retype update check` (opt-in network), `update verify`, the settings section, a tray item, and a background check at startup only when enabled; a newer signed version is reported and installation stays an explicit package-manager action |

@@ -2754,6 +2754,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 // layout; a mismatch means the application is on another
                 // layout than the compositor reported.
                 if matches!(result, AgentAction::None)
+                    && !matches!(terminator, Key::Enter | Key::Tab)
                     && last_reconcile.elapsed() >= Duration::from_secs(1)
                 {
                     last_reconcile = Instant::now();

@@ -49,3 +49,9 @@
   target and not as XInput2 raw events, so serializing would require
   collecting and replaying the whole stream. The 24 h soak on the current
   build is the gate.
+- 2026-12-20: the synthetic guard now resynchronizes when the X server
+  swallows an injected event (instead of letting the rest of the burst through
+  as user input), and dropping an unapplied deferred run clears the engine's
+  undo state instead of leaving a stale mirror. `scripts/stress.sh 12` and the
+  slow-typing e2e pass; a 120 s soak still received 2 extra spaces, so the
+  gate above remains open.

@@ -141,6 +141,14 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- The synthetic-event guard re-syncs after a swallowed injected event instead
+  of letting the rest of the replacement through as user input.
+- Dropping a deferred replacement on an arrow, Escape, or a modified key now
+  clears the engine's unapplied undo state and follows the layout that is
+  really active, so `arrow-undo` cannot rewrite text that was never injected.
+- The password-shape heuristic no longer treats a lone layout punctuation key
+  as a password: a word like `ghjljk;fq` (a Russian word typed in English) is
+  converted again instead of marking the field secure.
 - Words typed with punctuation keys switch now: `,` is `б` and `;` is `ж` on
   the Russian layout, so `hf,jnftn` becomes `работает` instead of being
   treated as an identifier.
@@ -150,9 +158,12 @@ Current in-development version: 0.1.0.
   own layout, decisions are deterministic, and switches always target the
   other language.
 - Configurable snippet expansion trigger (`snippet-trigger = space|enter|tab|hotkey`).
-  Space and the `expand-snippet` hotkey work on every backend; Enter/Tab are
-  honored only when the backend owns the input pipeline and can suppress the
-  original event (not yet enabled on X11/Wayland).
+  Space and the `expand-snippet` hotkey work on every backend; Enter/Tab also
+  work on the Wayland backend when it owns the input pipeline (the key is held
+  and forwarded after the expansion). X11 cannot suppress the key.
+- On Wayland with input ownership, a word ended by Enter or Tab is converted
+  before the held key is forwarded, so a message typed in the wrong layout and
+  sent with Enter is fixed too.
 - Non-standard password-field heuristic: a token that looks like a password
   (letters mixed with digits/symbols, 6–256 characters, no whitespace) now
   marks the current field as heuristically secure until focus changes, so

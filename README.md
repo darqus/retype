@@ -18,9 +18,10 @@ type-check for their targets. Linux/X11 is the only runtime-verified backend.
   Checked with `aarch64-apple-darwin`.
 
 Windows and macOS runtime behavior has not been tested yet. Remaining work
-includes real-machine runtime matrices, the 24-hour soak re-run (the first run
-found an X11 injection interleaving bug, now fixed), signed packages, and the
-parity items tracked in `openspec/changes/punto-parity/tasks.md`.
+includes real-machine runtime matrices, closing the rare input-loss window
+seen in the 24-hour soak (memory stayed stable, but 6 of 334365 typed spaces
+were lost), signed packages, and the parity items tracked in
+`openspec/changes/punto-parity/tasks.md`.
 
 ## Build and test
 
@@ -76,7 +77,7 @@ frequency and load; re-run the benchmark before comparing.
 | [`openspec/changes/add-retype-mvp/design.md`](openspec/changes/add-retype-mvp/design.md) | Architecture and platform plan |
 | [`openspec/changes/add-retype-mvp/tasks.md`](openspec/changes/add-retype-mvp/tasks.md) | Milestones M0-M4 |
 | [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) | Punto Switcher features vs. current implementation |
-| [`docs/SPEC_STATUS.md`](docs/SPEC_STATUS.md) | Line-by-line status of all 120 requirements |
+| [`docs/SPEC_STATUS.md`](docs/SPEC_STATUS.md) | Line-by-line status of every tracked requirement |
 | [`docs/TESTING.md`](docs/TESTING.md) | Automated and manual test matrix for Windows/macOS |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Protected and unprotected security assumptions |
 | [`docs/PACKAGING.md`](docs/PACKAGING.md) | Package and install on Linux, Windows, and macOS |

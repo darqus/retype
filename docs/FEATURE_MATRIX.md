@@ -1,6 +1,6 @@
 # Feature matrix: Punto Switcher → Retype
 
-Status snapshot: 2026-12-17. Requirement-level status is in `docs/SPEC_STATUS.md`.
+Status snapshot: 2026-12-20. Requirement-level status is in `docs/SPEC_STATUS.md`.
 
 Status of every documented Punto behavior against this repository. The
 long-form behavior is in `openspec/changes/add-retype-desktop-switcher/`; the
@@ -17,7 +17,7 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries only |
+| Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries, and before Enter/Tab on Wayland when Retype owns the input (X11 cannot hold those keys) |
 | Early switch before the word ends | 🟠 | Applied in layout-switch mode when the exact layout source is available; early switches now wait while the typed prefix can still become a matching rule or snippet. Paste mode still waits for a boundary |
 | Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends, and reverses the last switch when nothing is pending; Alt tap does the same (`alt-tap-undo`) |
 | Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check |
@@ -29,7 +29,7 @@ Legend:
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
 | Password/secure-field protection | 🟠 | AT-SPI on Linux, UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS; a content-shape heuristic (letters mixed with digits/symbols, 6–256 chars) marks non-standard fields as secure until focus changes |
-| Elevated target handling | 🟠 | Windows detects and warns; does not restart elevated |
+| Elevated target handling | 🟠 | Windows detects and warns; the tray can restart Retype elevated through the UAC prompt. Not runtime-tested |
 | Caps Lock and double-capital correction | ✅ | Conservative: duplicated leading capital (`ПРивет`) and Caps Lock signatures (`пРИВЕТ`); all-caps words are left alone |
 | Abbreviation correction | ✅ | All-caps tokens are switched when the target layout knows the result; `autocorrect-abbreviations` |
 
@@ -40,17 +40,17 @@ Legend:
 | Transliteration RU↔EN | 🟠 | Core, `translit` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
 | Case inversion | 🟠 | Core, `case` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
 | Number to words / currency | 🟠 | Core, `number` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
-| Paste without formatting | ✅ | `Ctrl+Alt+V` re-owns the clipboard as plain text and pastes it (both Linux daemons) |
+| Paste without formatting | ✅ | Linux: `Ctrl+Alt+V` re-owns the clipboard as plain text and pastes it (both Linux daemons) |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ✅ | `retype clipboard convert\|translit\|case`, the `Ctrl+Alt+Super+X` hotkey, and a tray item for conversion |
-| Autocorrect snippets | ✅ | Core expansion, cross-layout matching, `snippet = trigger => replacement` config, a `|` cursor marker, a Snippets section in the settings, and a configurable expansion trigger (`space|enter|tab|hotkey`; Enter/Tab need input ownership and are not enabled on X11/Wayland yet) |
+| Autocorrect snippets | ✅ | Core expansion, cross-layout matching (always on, no separate toggle yet), `snippet = trigger => replacement` config, a `|` cursor marker, a Snippets section in the settings, and a configurable expansion trigger (`space|enter|tab|hotkey`; Enter/Tab work on Wayland when Retype owns the input, Space and the hotkey work everywhere, X11 cannot use Enter/Tab) |
 | Typo corrections | ✅ | Capital/Caps Lock repair on by default (`autocorrect-caps`); edit-distance correction is opt-in (`autocorrect-nearest`) because it rewrote plausible abbreviations |
 
 ## Data and history
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Clipboard history | ✅ | Opt-in polling capture in the Wayland daemon; bounded, de-duplicated, memory by default; CLI viewer, tray item, and hotkey |
+| Clipboard history | ✅ | Opt-in polling capture in the X11 and Wayland daemons; bounded, de-duplicated, memory by default; CLI viewer, tray item, and hotkey |
 | Diary | ✅ | Opt-in; records lines on Enter per window; CLI viewer with date/period filters and text/RTF export, tray item, and hotkey; password-shaped lines are skipped (`diary-skip-passwords`) |
 | Diary password / encryption | 🟠 | Argon2 + ChaCha20-Poly1305 when `RETYPE_DIARY_PASSWORD` is set; no settings UI or keyring |
 
@@ -64,12 +64,12 @@ Legend:
 | Floating indicator | ✅ | X11 only |
 | Flag-style indicator | ✅ | `indicator-flags = true` draws the RU/EN flags in the floating indicator |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
-| Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`; `none` disables an action |
+| Configurable global hotkeys | ✅ | Linux: config and settings section; characters, `f1`–`f24`, `pause`; `none` disables an action. The Windows/macOS shells register a fixed set of chords |
 | Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray toggles |
 | Sound on switch | ✅ | Linux; `sound = true` |
 | Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset`; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` |
-| Search selected text | ✅ | `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11 |
+| Search selected text | ✅ | Linux: `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11. Not wired in the Windows/macOS shells |
 | Automatic search bar | ❌ | Out of scope: the spec marks it optional, no UI toolkit is present, and the core search features above already cover the requirement |
 | Multi-user mode | ❌ | Single user by design |
 

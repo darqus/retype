@@ -1,6 +1,6 @@
 # Requirement status
 
-Status snapshot: 2026-12-17.
+Status snapshot: 2026-12-20.
 
 Line-by-line status for every requirement in
 `openspec/changes/add-retype-desktop-switcher/specs/`.
@@ -9,7 +9,8 @@ Legend: ✅ implemented or runtime-exercised on Linux · 🟡 cross-platform bui
 verified but not runtime-tested · 🟠 partial or platform-dependent · ❌ not
 implemented.
 
-Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
+Total: 122 tracked entries (the 120 requirements in the specs plus the two
+search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · 🟠 8 · ❌ 1.
 
 ## app-integration
 
@@ -51,7 +52,7 @@ Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Snippet matching | ✅ | Exact match at a word boundary; managed in the settings window |
-| Expansion triggers | 🟠 | `snippet-trigger = space|enter|tab|hotkey`; Space and the `expand-snippet` hotkey work on every backend. Enter/Tab expansion is implemented in the engine and is allowed only when the backend owns the input pipeline and can suppress the original event (currently not enabled on X11/Wayland) |
+| Expansion triggers | 🟠 | `snippet-trigger = space|enter|tab|hotkey`; Space and the `expand-snippet` hotkey work on every backend. Enter/Tab also expand on the Wayland backend when it owns the input pipeline (it holds the key and forwards it after the expansion); X11 cannot suppress the key, so only Space works there |
 | Cursor position in expansion | ✅ | `|` in the replacement; implemented on Linux, type-checked for Windows/macOS. |
 | Case handling in snippets | ✅ | Leading capital and all-caps preserved |
 | Cross-layout snippet matching | ✅ |  |
@@ -67,8 +68,8 @@ Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
-| Default binding table | ✅ | Every primary action has a default (see `retype config list`); some chords differ from the spec's fallback table |
-| Hotkey customization | ✅ | Every action (including the Pause defaults) is editable in the config and the settings window; chords support characters, `f1`–`f24`, and `pause`, and `none` disables an action. X11 regrabs on reload |
+| Default binding table | ✅ | Every primary action has a default (see `retype config list`); some chords differ from the spec's fallback table: Punto's Break/Shift+Break/Alt+Break/Alt+ScrollLock map to Pause, Shift+Pause, Alt+Super+X and Alt+Super+T, and undo is Ctrl+Alt+Super+Z (Pause also undoes when no word is pending) |
+| Hotkey customization | ✅ | Every action (including the Pause defaults) is editable in the config and the settings window; chords support characters, `f1`–`f24`, and `pause`, and `none` disables an action. X11 regrabs on reload. The Windows/macOS shells still register a fixed set of chords, so edits there are not applied yet |
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |
 | Hotkey suppression in sensitive contexts | ✅ |  |
@@ -105,7 +106,7 @@ Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Search selected text | ✅ | `Super+S` (configurable `search-selection`), tray item, double-click on X11, and `retype search [text]` all open `search-url` with the query URL-encoded |
+| Search selected text | ✅ | Linux: `Super+S` (configurable `search-selection`), tray item, double-click on X11, and `retype search [text]` all open `search-url` with the query URL-encoded. The Windows/macOS shells do not wire the search action yet |
 | Automatic search bar | ❌ | Out of scope: the requirement is optional ("SHALL optionally show a search bar"), the project has no UI toolkit, and the core search features above satisfy the mandatory part |
 
 ## performance-reliability
@@ -115,11 +116,11 @@ Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
 | Keyboard hook latency | 🟠 | Detection ~1.1 µs and a full 7-character engine token ~43 µs (release bench); evdev delivery lag over 278 samples on Xvfb: p50 27 µs, p95 55 µs, p99 69 µs, max 80 µs (`RETYPE_DEBUG=1`). The replacement transaction (backspaces, layout switch, retyping) over 60 samples in release was p50 0.49 ms, p95 2.3 ms, p99 2.4 ms, max 2.6 ms. End-to-end p99 including the target application on real hardware is not measured |
 | Bounded memory | ✅ |  |
 | Idle resource usage | ✅ | 0.20% CPU and ~21 MB RSS while idle in an Xvfb session (10 s sample); the loops block on events instead of busy-polling, and on battery the command poll backs off from 200 ms to 1 s (power state re-read once a minute) |
-| Input ordering and no loss | ✅ | Owned evdev input forwards every event exactly once in order with a bounded held queue; the slow-typing regression passes at 120/300/600 ms. |
+| Input ordering and no loss | 🟠 | Owned evdev input forwards every event exactly once in order with a bounded held queue; the slow-typing regression passes at 120/300/600 ms, but the 24-hour soak still lost 6 of 334365 typed spaces, so rare input loss under continuous synthetic typing remains open (see the soak row). |
 | Watchdog and self-recovery | 🟡 | Replacement-grab watchdog; the macOS tap re-enables itself when disabled; a dead Wayland keyboard reader is retried at most five times a minute, and a dying Windows hook message pump is reinstalled up to three times, after which automatic switching turns off while the tray stays available; `packaging/linux/retype.service` restarts a crashed daemon with a bounded retry. The Windows supervisor is not runtime-tested |
 | Crash isolation | ✅ | Release builds unwind, so a worker panic no longer aborts the agent; the panic hook logs only the location unless `RETYPE_DEBUG_TEXT` is set; config, history, and diary writes are atomic (temp file + rename) and are only persisted after a successful replacement. The optional systemd unit supervises the process |
 | Startup time | ✅ | Daemon ready in 124 ms (release, Xvfb, loaded machine) including tray registration (budget 1 s); the settings window is interactive in 222–234 ms over three runs (budget 500 ms) |
-| Soak and stress verification | 🟠 | The injection interleaving bug from the first soak was fixed by batching the burst (09d3353). A full 24 h re-run under a private Xvfb/xterm session completed: the daemon stayed alive and RSS stayed bounded (9168–22152 kB, no upward trend), but 6 of 334365 typed spaces were lost, so a rare input-loss window remains. Earlier 10 minute runs were clean (0 mismatched lines) and 12 repeated isolated e2e runs passed. |
+| Soak and stress verification | 🟠 | The injection interleaving bug from the first soak was fixed by batching the burst (09d3353). A full 24 h re-run under a private Xvfb/xterm session completed: the daemon stayed alive and RSS stayed bounded (9168–22152 kB, no upward trend), but 6 of 334365 typed spaces were lost, so a rare input-loss window remains. Earlier 10 minute runs were clean (0 mismatched lines) and 12 repeated isolated e2e runs passed. On 2026-12-20 a 120 s run received 2 extra spaces, so the same window can duplicate as well as lose an injected key; the synthetic guard now resynchronizes afterwards instead of garbling the rest of the replacement. |
 | Cross-platform verification | 🟠 | `cargo check` passes for `x86_64-pc-windows-gnu` and `aarch64-apple-darwin` after the shared-crate changes; runtime on those systems is untested |
 
 ## platform-support
@@ -173,7 +174,7 @@ Total: 122 requirements — ✅ 102 · 🟡 14 · 🟠 6 · ❌ 1.
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Clipboard capture is opt-in | ✅ | Polling capture in the Wayland daemon only while `clipboard-history` is enabled. |
+| Clipboard capture is opt-in | ✅ | Polling capture in the X11 and Wayland daemons only while `clipboard-history` is enabled. |
 | Bounded clipboard history | ✅ | Default 30 entries, de-duplicated, newest first. |
 | Clipboard entry limits | ✅ | Text only; oversized entries are skipped. |
 | Clipboard privacy | ✅ | Memory by default, optional persistence with 0600 files, sealed when a password is set; skipped during secure input and replacements. |

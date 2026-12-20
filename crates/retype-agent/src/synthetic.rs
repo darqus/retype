@@ -58,19 +58,23 @@ impl SyntheticGuard {
         !self.expected.is_empty()
     }
 
-    /// Drop the event if it is the next expected injected event.
+    /// Drop the event if it is one of the expected injected events.
+    ///
+    /// The X server can swallow a single injected event (for example a press
+    /// for a key that is still held). Waiting strictly for the next expected
+    /// event would then let every later injected event through as user input
+    /// and garble the replacement. Match anywhere in the queue instead and
+    /// discard the events that can no longer arrive.
     pub fn should_drop(&mut self, key: KeySignature, now: Instant) -> bool {
         self.expire(now);
-        match self.expected.front().copied() {
-            Some(expected) if expected == key => {
-                self.expected.pop_front();
-                if self.expected.is_empty() {
-                    self.deadline = None;
-                }
-                true
-            }
-            _ => false,
+        let Some(position) = self.expected.iter().position(|expected| *expected == key) else {
+            return false;
+        };
+        self.expected.drain(..=position);
+        if self.expected.is_empty() {
+            self.deadline = None;
         }
+        true
     }
 
     fn expire(&mut self, now: Instant) {
@@ -126,6 +130,23 @@ mod tests {
         guard.arm([key(10, true)], now);
         assert!(!guard.should_drop(key(10, false), now));
         assert!(guard.should_drop(key(10, true), now));
+    }
+
+    #[test]
+    fn a_swallowed_event_does_not_leak_the_rest() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm(
+            [key(10, true), key(10, false), key(11, true), key(11, false)],
+            now,
+        );
+        // The press for 10 never comes back (swallowed by the server).
+        assert!(guard.should_drop(key(10, false), now));
+        assert!(guard.should_drop(key(11, true), now));
+        assert!(guard.should_drop(key(11, false), now));
+        assert!(!guard.is_armed());
+        // A user event after the burst is no longer swallowed.
+        assert!(!guard.should_drop(key(12, true), now));
     }
 
     #[test]

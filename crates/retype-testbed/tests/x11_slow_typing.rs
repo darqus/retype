@@ -39,7 +39,12 @@ fn typed_text_is_not_mangled() {
         ("300", "ghbdtn ", "привет "),
         ("600", "ghbdtn ", "привет "),
         ("300", "Ghbdtn ", "Привет "),
-        ("300", "ghbdtn x", "привет x"),
+        // The layout follows the conversion, so the trailing `x` is typed on
+        // the Russian layout and reaches the window as `ч`.
+        ("300", "ghbdtn x", "привет ч"),
+        // Digits are layout-independent, so they check the trailing text
+        // without depending on the switched layout.
+        ("300", "ghbdtn 1", "привет 1"),
         ("300", "ghjljk;fq ", "продолжай "),
         ("300", "ghbdtn rfr ltkf& ", "привет как дела? "),
         // Nearest-word correction is opt-in now; caps repair is not.

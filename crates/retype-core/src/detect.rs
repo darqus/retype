@@ -227,8 +227,10 @@ impl Detector {
 
 /// Best-effort guess that a token is a password or another secret.
 ///
-/// One whitespace-free token of moderate length that mixes letters with
-/// digits or symbols. Prose with spaces never matches; a passphrase does.
+/// One whitespace-free token of moderate length with a digit, or with mixed
+/// case and a symbol. Prose with spaces never matches; a passphrase does.
+/// Punctuation alone is not enough: `;` is `ж` on the Russian layout, so a
+/// plain word typed in the wrong layout must stay convertible.
 pub fn looks_like_password(text: &str) -> bool {
     let text = text.trim();
     let length = text.chars().count();
@@ -236,8 +238,11 @@ pub fn looks_like_password(text: &str) -> bool {
         return false;
     }
     let has_letter = text.chars().any(char::is_alphabetic);
-    let has_other = text.chars().any(|c| !c.is_alphabetic());
-    has_letter && has_other
+    let has_digit = text.chars().any(|c| c.is_ascii_digit());
+    let has_upper = text.chars().any(char::is_uppercase);
+    let has_lower = text.chars().any(char::is_lowercase);
+    let has_symbol = text.chars().any(|c| !c.is_alphanumeric());
+    has_letter && (has_digit || (has_upper && has_lower && has_symbol))
 }
 
 /// Heuristic for tokens that must never be switched automatically.
@@ -637,6 +642,16 @@ mod tests {
     #[test]
     fn refuses_password_like() {
         assert_eq!(decide("Passw0rd", "en", "ru", true), Decision::None);
+    }
+
+    #[test]
+    fn a_word_with_a_layout_punctuation_key_is_not_a_password() {
+        // `;` is `ж` on the Russian layout: this is a plain word.
+        assert!(!looks_like_password("ghjljk;fq"));
+        assert!(!looks_like_password("hello!"));
+        assert!(looks_like_password("Passw0rd"));
+        assert!(looks_like_password("Xk9#mP"));
+        assert!(looks_like_password("Hello!"));
     }
 
     #[test]

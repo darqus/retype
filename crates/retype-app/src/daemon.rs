@@ -1503,11 +1503,12 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         agent.set_secure(secure.get());
 
         // Only presses change the text: X11 delivers releases too.
+        let mut discard_deferred = false;
         if event.pressed {
             if event.ctrl || event.alt || event.meta {
                 // A modified key can edit more than the mirror shows
                 // (Ctrl+Backspace deletes a word), so the mirror is unusable.
-                deferred = None;
+                discard_deferred = true;
             } else if let Some(pending) = deferred.as_mut() {
                 match &event.key {
                     Key::Char(c) => pending.push(*c),
@@ -1519,10 +1520,17 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     | Key::ArrowRight
                     | Key::ArrowUp
                     | Key::ArrowDown
-                    | Key::Escape => deferred = None,
+                    | Key::Escape => discard_deferred = true,
                     _ => {}
                 }
             }
+        }
+        if discard_deferred {
+            let actual = platform
+                .active_layout()
+                .ok()
+                .and_then(|layout| layout.language);
+            drop_deferred(&mut agent, &mut deferred, actual);
         }
 
         if needs_layout_sync(&event.key) {
@@ -2319,16 +2327,6 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     ));
     agent.set_snippet_trigger(config.snippet_trigger);
     agent.set_snippet_terminators(HashSet::from([' ']));
-    if matches!(
-        config.snippet_trigger,
-        SnippetTrigger::Enter | SnippetTrigger::Tab
-    ) {
-        eprintln!(
-            "retype: snippet-trigger={} needs input ownership; \
-             space and the expand-snippet hotkey work on this backend",
-            config.snippet_trigger
-        );
-    }
     configure_agent(&mut agent, &config);
     apply_layout_pair(&mut agent, &config);
     let mut layout_memory = LayoutMemory::default();
@@ -2339,8 +2337,19 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let mut input = WaylandInput::open()?;
     if input.owns_input() {
         // Enter and Tab are held until the token is decided, so a word typed
-        // right before sending a message still converts.
+        // right before sending a message still converts, and a snippet can
+        // expand on them without retyping the terminator.
         agent.set_switch_terminators(HashSet::from([' ', '\n', '\t']));
+        agent.set_snippet_terminators(HashSet::from([' ', '\n', '\t']));
+    } else if matches!(
+        config.snippet_trigger,
+        SnippetTrigger::Enter | SnippetTrigger::Tab
+    ) {
+        eprintln!(
+            "retype: snippet-trigger={} needs input ownership; \
+             space and the expand-snippet hotkey work on this backend",
+            config.snippet_trigger
+        );
     }
     input.set_paste_shortcut(config.paste_shortcut);
     input.set_injection_mode(config.injection);
@@ -2609,10 +2618,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             continue;
         }
 
+        let mut discard_deferred = false;
         if event.ctrl || event.alt || event.meta {
             // A modified key can edit more than the mirror shows
             // (Ctrl+Backspace deletes a word), so the mirror is unusable.
-            deferred = None;
+            discard_deferred = true;
         } else if let Some(pending) = deferred.as_mut() {
             match &event.key {
                 Key::Char(c) => pending.push(*c),
@@ -2621,10 +2631,17 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 // Enter/Tab are handled after the token is evaluated, so a
                 // pending run can still be converted before the key goes on.
                 Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
-                    deferred = None
+                    discard_deferred = true;
                 }
                 _ => {}
             }
+        }
+        if discard_deferred {
+            let actual = input
+                .active_layout()
+                .ok()
+                .and_then(|layout| layout.language);
+            drop_deferred(&mut agent, &mut deferred, actual);
         }
 
         let key = event.key.clone();
@@ -3243,6 +3260,29 @@ pub(crate) fn replacement_config(config: &Config, tail: &str) -> Config {
     config
 }
 
+/// Drop a pending run that the caret or context moved away from.
+///
+/// The engine recorded the conversion, but the text was never injected. Its
+/// mirror and undo state must not outlive the run: a later undo would rewrite
+/// text that is not in the field. Follow the layout that is really active.
+pub(crate) fn drop_deferred(
+    agent: &mut Agent,
+    deferred: &mut Option<Deferred>,
+    actual_layout: Option<String>,
+) {
+    let unapplied = deferred
+        .as_ref()
+        .is_some_and(|pending| pending.valid && pending.raw != pending.converted);
+    *deferred = None;
+    if !unapplied {
+        return;
+    }
+    agent.reset();
+    if let Some(language) = actual_layout {
+        agent.set_active_layout(&language);
+    }
+}
+
 /// Apply a deferred replacement once the input is idle.
 pub(crate) fn flush_deferred(
     input: &mut WaylandInput,
@@ -3839,6 +3879,38 @@ mod tests {
         assert_eq!(pending.converted, "x ");
         assert_eq!(pending.tail, "x ");
         assert!(pending.valid);
+    }
+
+    #[test]
+    fn dropping_an_unapplied_run_clears_undo_and_follows_the_layout() {
+        let mut agent = test_agent();
+        agent.set_active_layout("en");
+        for c in "ghbdtn ".chars() {
+            let _ = agent.on_key(plain_key(Key::Char(c)));
+        }
+        assert!(agent.can_undo());
+        assert_eq!(agent.active_layout(), "ru");
+        let mut deferred = Some(Deferred::new("ru".into(), "ghbdtn ", "привет ", None));
+        drop_deferred(&mut agent, &mut deferred, Some("en".into()));
+        assert!(deferred.is_none());
+        assert!(!agent.can_undo());
+        assert_eq!(agent.active_layout(), "en");
+    }
+
+    #[test]
+    fn dropping_an_applied_tail_keeps_undo() {
+        let mut agent = test_agent();
+        agent.set_active_layout("en");
+        for c in "ghbdtn ".chars() {
+            let _ = agent.on_key(plain_key(Key::Char(c)));
+        }
+        assert!(agent.can_undo());
+        // A tail is already in the field; dropping it is not an undo.
+        let mut deferred = Some(Deferred::resume("ru".into(), "x ".into()));
+        drop_deferred(&mut agent, &mut deferred, Some("ru".into()));
+        assert!(deferred.is_none());
+        assert!(agent.can_undo());
+        assert_eq!(agent.active_layout(), "ru");
     }
 
     #[test]

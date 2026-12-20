@@ -12,7 +12,7 @@ mod app {
         Agent, AgentAction, ExclusionSet, ReplacementConfig, ReplacementExecutor,
         ReplacementRequest, SelectionTool,
     };
-    use retype_core::{Rule, RuleSet};
+    use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
     use retype_macos::{MacosKeyCapture, MacosPlatform};
     use retype_platform::{
         AppContextProvider, InputEvent, Key, KeyCapture, LayoutController, SecureInputProvider,
@@ -144,6 +144,35 @@ mod app {
             config.short_press_switch,
             std::time::Duration::from_millis(config.short_press_ms),
         );
+        agent.set_autocorrect(config.autocorrect);
+        agent.set_autocorrect_caps(config.autocorrect_caps);
+        agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
+        agent.set_autocorrect_nearest(config.autocorrect_nearest);
+        agent.set_snippets(SnippetSet::new(
+            config
+                .snippets
+                .iter()
+                .map(|snippet| {
+                    let mut entry =
+                        Snippet::new(snippet.trigger.clone(), snippet.replacement.clone());
+                    entry.enabled = snippet.enabled;
+                    entry
+                })
+                .collect(),
+        ));
+        agent.set_snippet_trigger(config.snippet_trigger);
+        agent.set_snippet_terminators(std::collections::HashSet::from([' ']));
+        agent.set_shift_switch(config.shift_switch);
+        agent.set_alt_tap_undo(config.alt_tap_undo);
+        agent.set_arrow_undo(config.arrow_undo);
+        agent.set_ignore_hotkeys_when_paused(config.ignore_hotkeys_paused);
+        agent.set_learn_words(config.learn_words);
+        if config.hotkeys != retype_config::default_hotkeys() {
+            eprintln!(
+                "retype: custom hotkeys are not applied on this platform yet; \
+                 using the built-in set"
+            );
+        }
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
                 agent.set_active_layout(&language);

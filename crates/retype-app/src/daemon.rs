@@ -2582,6 +2582,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 let _ = text_history::save_diary(&diary);
             }
             deferred = None;
+            input.flush_held_forward();
             continue;
         }
 
@@ -2589,6 +2590,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         if secure.get() {
             diary_capture.reset();
             deferred = None;
+            input.flush_held_forward();
             continue;
         }
 
@@ -2601,13 +2603,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 Key::Char(c) => pending.push(*c),
                 Key::Space => pending.push(' '),
                 Key::Backspace => pending.backspace(),
-                Key::Enter
-                | Key::Tab
-                | Key::ArrowLeft
-                | Key::ArrowRight
-                | Key::ArrowUp
-                | Key::ArrowDown
-                | Key::Escape => deferred = None,
+                // Enter/Tab are handled after the token is evaluated, so a
+                // pending run can still be converted before the key goes on.
+                Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
+                    deferred = None
+                }
                 _ => {}
             }
         }
@@ -2621,6 +2621,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 .then(|| id.clone())
         });
         if let Some(id) = chord {
+            input.flush_held_forward();
             if id == "save-selection" {
                 if secure.get() {
                     notify_user("Not while secure input is active");
@@ -2790,6 +2791,8 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 refresh_tray_layout(&layout_state, &input);
             }
         }
+        let enter_like = matches!(key, Key::Enter | Key::Tab);
+        let was_switch = matches!(action, AgentAction::Switch { .. });
         if let AgentAction::Switch {
             target_language,
             typed,
@@ -2840,7 +2843,26 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 }
             }
         }
-        if deferred.is_none() {
+        if enter_like && !was_switch {
+            // The token did not convert: apply a still-pending run first when
+            // it is exact, drop it when it has an unconverted tail, then let
+            // the held key reach the application.
+            if deferred
+                .as_ref()
+                .is_some_and(|pending| pending.valid && pending.tail.is_empty())
+            {
+                flush_deferred(
+                    &mut input,
+                    &secure,
+                    &config,
+                    &capture_pause,
+                    field_text.as_ref(),
+                    &mut deferred,
+                );
+            }
+            deferred = None;
+            input.flush_held_forward();
+        } else if deferred.is_none() {
             // Nothing to convert: let a held Enter/Tab reach the application.
             input.flush_held_forward();
         }

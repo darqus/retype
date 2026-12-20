@@ -272,6 +272,11 @@ impl Agent {
         self.engine.set_snippet_terminators(terminators);
     }
 
+    /// Set which terminators may end a converted token.
+    pub fn set_switch_terminators(&mut self, terminators: HashSet<char>) {
+        self.engine.set_switch_terminators(terminators);
+    }
+
     /// Add "do not switch" rules for the given tokens.
     pub fn set_no_switch(&mut self, words: &[String]) {
         let mut rules = self.engine.rules().clone();

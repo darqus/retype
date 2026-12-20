@@ -339,6 +339,9 @@ impl WaylandInput {
 
             self.track_held(&raw);
             self.forward(&raw)?;
+            if std::env::var_os("RETYPE_DEBUG").is_some() {
+                eprintln!("retype: raw key {} value {}", raw.keycode, raw.value);
+            }
             // The timeout loop is the one the daemon uses, so the group must
             // be refreshed here too: otherwise characters are translated
             // with the group from startup.

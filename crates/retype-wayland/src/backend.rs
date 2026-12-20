@@ -360,7 +360,9 @@ impl WaylandInput {
             };
 
             self.track_held(&raw);
-            if should_hold_forward(self.owns_input, &raw, &self.held_forward) {
+            let is_enter_tab = self.owns_input && matches!(raw.keycode, KEY_ENTER | KEY_TAB);
+            let held_forward = should_hold_forward(self.owns_input, &raw, &self.held_forward);
+            if held_forward {
                 self.held_forward.push(raw);
             } else {
                 self.forward(&raw)?;
@@ -398,6 +400,12 @@ impl WaylandInput {
                     TrackedKey::AltGr | TrackedKey::CapsLock => Key::Modifier(Modifier::CapsLock),
                 };
                 return Ok(Some(self.event(key, pressed)));
+            }
+
+            // Only the press of a parked Enter/Tab is a decision point; its
+            // repeat/release were either parked or already forwarded above.
+            if is_enter_tab && raw.value != 1 {
+                continue;
             }
 
             // Autorepeat (value 2) is a press: the target types the character
@@ -1280,16 +1288,22 @@ fn key_is_held(held: &[u16], held_forward: &[RawKey]) -> bool {
 
 /// Whether an Enter/Tab event must wait for the token decision.
 ///
-/// A release is parked only while its press is still waiting. Once the press
-/// has been forwarded, a later release goes straight through: keeping it
-/// would leave the application with a key held down forever.
+/// Press is parked so the daemon can decide the token first. Repeat/release
+/// are parked only while that press is still waiting; once the press was
+/// forwarded, they must go straight through or the app sees a stuck key / a
+/// lost repeat.
 fn should_hold_forward(owns_input: bool, raw: &RawKey, held_forward: &[RawKey]) -> bool {
-    owns_input
-        && matches!(raw.keycode, KEY_ENTER | KEY_TAB)
-        && (raw.value != 0
-            || held_forward
-                .iter()
-                .any(|held| held.keycode == raw.keycode && held.value != 0))
+    if !owns_input || !matches!(raw.keycode, KEY_ENTER | KEY_TAB) {
+        return false;
+    }
+    let press_pending = held_forward
+        .iter()
+        .any(|held| held.keycode == raw.keycode && held.value == 1);
+    match raw.value {
+        1 => true,
+        2 | 0 => press_pending,
+        _ => false,
+    }
 }
 
 /// Merge the keys held back before and during a replacement.

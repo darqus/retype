@@ -14,8 +14,8 @@ mod app {
     };
     use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
     use retype_platform::{
-        AppContextProvider, InputEvent, Key, KeyCapture, LayoutController, SecureInputProvider,
-        TextInjector,
+        AppContextProvider, HotkeyChord, InputEvent, Key, KeyCapture, LayoutController,
+        SecureInputProvider, TextInjector,
     };
     use retype_windows::{
         WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT,
@@ -80,46 +80,7 @@ mod app {
         };
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
         let mut platform = WindowsPlatform::new();
-        let hotkeys = vec![
-            (
-                "toggle-auto-switch".to_string(),
-                HOTKEY_MOD_CTRL | HOTKEY_MOD_ALT | HOTKEY_MOD_WIN,
-                'K' as u32,
-            ),
-            (
-                "undo-conversion".to_string(),
-                HOTKEY_MOD_CTRL | HOTKEY_MOD_ALT | HOTKEY_MOD_WIN,
-                'Z' as u32,
-            ),
-            (
-                // Pause/Break with no modifiers, like Punto Switcher.
-                "convert-last-word".to_string(),
-                0,
-                0x13,
-            ),
-            // Selection tools, following the specification's Windows fallbacks.
-            (
-                "convert-selection".to_string(),
-                HOTKEY_MOD_WIN | HOTKEY_MOD_SHIFT,
-                'X' as u32,
-            ),
-            (
-                "case-selection".to_string(),
-                HOTKEY_MOD_WIN | HOTKEY_MOD_ALT,
-                'X' as u32,
-            ),
-            (
-                "transliterate-selection".to_string(),
-                HOTKEY_MOD_WIN | HOTKEY_MOD_ALT,
-                'T' as u32,
-            ),
-            (
-                "number-selection".to_string(),
-                HOTKEY_MOD_WIN | HOTKEY_MOD_ALT | HOTKEY_MOD_CTRL,
-                'N' as u32,
-            ),
-        ];
-        let mut capture = WindowsKeyCapture::start_with_hotkeys(hotkeys)?;
+        let mut capture = WindowsKeyCapture::start_with_hotkeys(configured_hotkeys(&config))?;
         if let Err(error) = retype_windows::start_tray() {
             eprintln!("retype: tray unavailable: {error}");
         }
@@ -306,6 +267,55 @@ mod app {
                 _ => {}
             }
         }
+    }
+
+    /// Actions the Windows shell can actually perform.
+    const SHELL_HOTKEYS: &[&str] = &[
+        "toggle-auto-switch",
+        "undo-conversion",
+        "convert-last-word",
+        "convert-selection",
+        "case-selection",
+        "transliterate-selection",
+        "number-selection",
+        "expand-snippet",
+    ];
+
+    /// Register the configured hotkeys this shell supports.
+    ///
+    /// A chord whose key has no Windows virtual key is reported and skipped
+    /// instead of failing silently; a duplicate keeps the first action.
+    fn configured_hotkeys(config: &retype_config::Config) -> Vec<(String, u32, u32)> {
+        let mut hotkeys: Vec<(String, u32, u32)> = Vec::new();
+        for (id, chord) in &config.hotkeys {
+            if !SHELL_HOTKEYS.contains(&id.as_str()) {
+                continue;
+            }
+            let Some(chord) = chord else {
+                continue;
+            };
+            let Some(key) = retype_windows::hotkeys::windows_virtual_key(chord.key) else {
+                eprintln!("retype: hotkey `{id}` uses a key Windows cannot register; skipping it");
+                continue;
+            };
+            let modifiers = hotkey_modifiers(chord);
+            if hotkeys
+                .iter()
+                .any(|(_, known_mods, known_key)| *known_mods == modifiers && *known_key == key)
+            {
+                eprintln!("retype: hotkey `{id}` collides with another action; keeping the first");
+                continue;
+            }
+            hotkeys.push((id.clone(), modifiers, key));
+        }
+        hotkeys
+    }
+
+    fn hotkey_modifiers(chord: &HotkeyChord) -> u32 {
+        (if chord.ctrl { HOTKEY_MOD_CTRL } else { 0 })
+            | (if chord.alt { HOTKEY_MOD_ALT } else { 0 })
+            | (if chord.shift { HOTKEY_MOD_SHIFT } else { 0 })
+            | (if chord.meta { HOTKEY_MOD_WIN } else { 0 })
     }
 
     fn apply(

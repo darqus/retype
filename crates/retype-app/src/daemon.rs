@@ -2917,6 +2917,7 @@ pub(crate) fn key_label(key: &Key) -> &'static str {
         Key::Escape => "Escape",
         Key::Space => "Space",
         Key::Pause => "Pause",
+        Key::ScrollLock => "ScrollLock",
         Key::Function(_) => "Function",
         Key::ArrowLeft => "ArrowLeft",
         Key::ArrowRight => "ArrowRight",

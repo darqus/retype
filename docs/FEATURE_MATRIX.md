@@ -64,7 +64,7 @@ Legend:
 | Floating indicator | ✅ | X11 only |
 | Flag-style indicator | ✅ | `indicator-flags = true` draws the RU/EN flags in the floating indicator |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
-| Configurable global hotkeys | ✅ | Linux: config and settings section; characters, `f1`–`f24`, `pause`; `none` disables an action. The Windows/macOS shells register a fixed set of chords |
+| Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`, `scrolllock`; `none` disables an action. The Windows and macOS shells register the configured chords for the actions they support; macOS substitutes its documented fallback when a Mac keyboard lacks the key |
 | Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray toggles |
 | Sound on switch | ✅ | Linux; `sound = true` |
 | Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset`; the settings editor lists the choices |

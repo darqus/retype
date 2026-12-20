@@ -53,6 +53,7 @@ const XK_CAPS_LOCK: Keysym = 0xffe5;
 const XK_ISO_LEVEL3_SHIFT: Keysym = 0xfe03;
 const XK_MODE_SWITCH: Keysym = 0xff7e;
 const XK_PAUSE: Keysym = 0xff13;
+const XK_SCROLL_LOCK: Keysym = 0xff14;
 const XK_F1: Keysym = 0xffbe;
 
 /// A raw key event from XInput2.
@@ -227,6 +228,7 @@ impl X11Keymap {
             (XK_RIGHT, Key::ArrowRight),
             (XK_DOWN, Key::ArrowDown),
             (XK_PAUSE, Key::Pause),
+            (XK_SCROLL_LOCK, Key::ScrollLock),
         ] {
             if let Some(keycode) = find(keysym) {
                 special.insert(keycode, key);
@@ -622,6 +624,7 @@ impl X11Platform {
             HotkeyKey::Char(c) => c.to_ascii_lowercase() as Keysym,
             HotkeyKey::Function(number) => XK_F1 + Keysym::from(number.saturating_sub(1)),
             HotkeyKey::Pause => XK_PAUSE,
+            HotkeyKey::ScrollLock => XK_SCROLL_LOCK,
         };
         self.register_hotkey(id, keysym, modifiers)
     }

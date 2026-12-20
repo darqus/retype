@@ -60,3 +60,8 @@
   hotplugged, so XTEST is the working physical path. A 300 s run was clean
   (1044/1044 spaces, stable RSS); earlier xdotool runs mismatched. The 24 h
   physical-typing run is still the gate.
+- 2026-12-20: the slow-typing e2e is still intermittent. It passed fully once
+  after the guard fix, then failed at delay 120 on `ghbdtn rfr ltkf` with
+  `ghивет как дела`: two injected events did not reach the field. Guard
+  resynchronization limits the damage but does not remove the swallowed-event
+  root cause.

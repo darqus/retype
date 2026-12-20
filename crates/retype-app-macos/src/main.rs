@@ -15,7 +15,8 @@ mod app {
     use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
     use retype_macos::{MacosKeyCapture, MacosPlatform};
     use retype_platform::{
-        AppContextProvider, InputEvent, Key, KeyCapture, LayoutController, SecureInputProvider,
+        AppContextProvider, HotkeyChord, HotkeyKey, InputEvent, Key, KeyCapture, LayoutController,
+        SecureInputProvider,
     };
 
     pub fn diagnose() -> Result<(), Box<dyn Error>> {
@@ -106,17 +107,8 @@ mod app {
             .into());
         }
         let mut capture = MacosKeyCapture::start()?;
-        for (id, keycode, ctrl, alt, shift, meta) in [
-            ("toggle-auto-switch", 0x28, true, true, false, true),
-            ("undo-conversion", 0x06, true, true, false, true),
-            ("convert-last-word", 0x23, true, true, false, true),
-            // Selection tools, following the specification's macOS fallbacks.
-            ("convert-selection", 0x07, false, false, true, true),
-            ("case-selection", 0x07, false, true, false, true),
-            ("transliterate-selection", 0x11, false, true, false, true),
-            ("number-selection", 0x2D, true, true, false, true),
-        ] {
-            if let Err(error) = capture.register_hotkey(id, keycode, ctrl, alt, shift, meta) {
+        for (id, keycode, ctrl, alt, shift, meta) in configured_hotkeys(&config) {
+            if let Err(error) = capture.register_hotkey(&id, keycode, ctrl, alt, shift, meta) {
                 eprintln!("retype: hotkey `{id}` is unavailable: {error}");
             }
         }
@@ -282,6 +274,86 @@ mod app {
             eprintln!("retype: the focused element is not editable; skipping replacement");
         }
         editable.unwrap_or(true)
+    }
+
+    /// Actions the macOS shell can actually perform.
+    const SHELL_HOTKEYS: &[&str] = &[
+        "toggle-auto-switch",
+        "undo-conversion",
+        "convert-last-word",
+        "convert-selection",
+        "case-selection",
+        "transliterate-selection",
+        "number-selection",
+        "expand-snippet",
+    ];
+
+    /// Chord used when the configured key does not exist on a Mac keyboard.
+    fn fallback_chord(id: &str) -> Option<HotkeyChord> {
+        Some(match id {
+            "toggle-auto-switch" => HotkeyChord::new(HotkeyKey::Char('k'), true, true, false, true),
+            "undo-conversion" => HotkeyChord::new(HotkeyKey::Char('z'), true, true, false, true),
+            "convert-last-word" => HotkeyChord::new(HotkeyKey::Char('p'), true, true, false, true),
+            "convert-selection" => HotkeyChord::new(HotkeyKey::Char('x'), false, false, true, true),
+            "case-selection" => HotkeyChord::new(HotkeyKey::Char('x'), false, true, false, true),
+            "transliterate-selection" => {
+                HotkeyChord::new(HotkeyKey::Char('t'), false, true, false, true)
+            }
+            "number-selection" => HotkeyChord::new(HotkeyKey::Char('n'), true, true, false, true),
+            _ => return None,
+        })
+    }
+
+    /// Register the configured hotkeys this shell supports.
+    ///
+    /// A key a Mac keyboard lacks (Pause, Scroll Lock) falls back to the
+    /// documented platform chord, and anything still unrepresentable is
+    /// reported instead of failing silently.
+    fn configured_hotkeys(
+        config: &retype_config::Config,
+    ) -> Vec<(String, u16, bool, bool, bool, bool)> {
+        let mut hotkeys = Vec::new();
+        for (id, chord) in &config.hotkeys {
+            if !SHELL_HOTKEYS.contains(&id.as_str()) {
+                continue;
+            }
+            let Some(mut chord) = *chord else {
+                continue;
+            };
+            let mut keycode = retype_macos::hotkeys::macos_keycode(chord.key);
+            if keycode.is_none() {
+                if let Some(fallback) = fallback_chord(id) {
+                    if let Some(code) = retype_macos::hotkeys::macos_keycode(fallback.key) {
+                        eprintln!(
+                            "retype: hotkey `{id}` uses a key a Mac keyboard lacks; \
+                             using {fallback}"
+                        );
+                        chord = fallback;
+                        keycode = Some(code);
+                    }
+                }
+            }
+            let Some(keycode) = keycode else {
+                eprintln!("retype: hotkey `{id}` uses a key a Mac keyboard lacks; skipping it");
+                continue;
+            };
+            let modifiers = (chord.ctrl, chord.alt, chord.shift, chord.meta);
+            if hotkeys.iter().any(|(_, known, ctrl, alt, shift, meta)| {
+                *known == keycode && (*ctrl, *alt, *shift, *meta) == modifiers
+            }) {
+                eprintln!("retype: hotkey `{id}` collides with another action; keeping the first");
+                continue;
+            }
+            hotkeys.push((
+                id.clone(),
+                keycode,
+                chord.ctrl,
+                chord.alt,
+                chord.shift,
+                chord.meta,
+            ));
+        }
+        hotkeys
     }
 
     fn apply(

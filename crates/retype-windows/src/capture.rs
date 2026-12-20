@@ -16,8 +16,8 @@ use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, GetKeyboardState, RegisterHotKey, ToUnicodeEx, UnregisterHotKey, VK_BACK,
     VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
-    VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE, VK_TAB,
-    VK_UP,
+    VK_PAUSE, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT,
+    VK_SPACE, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
@@ -100,6 +100,11 @@ impl WindowsKeyCapture {
                             let id = index as i32 + 1;
                             if RegisterHotKey(std::ptr::null_mut(), id, *modifiers, *key) != 0 {
                                 hotkey_names.insert(id, name.clone());
+                            } else {
+                                eprintln!(
+                                    "retype: cannot register hotkey `{name}`; \
+                                     another application may own it"
+                                );
                             }
                         }
                         if !ready {
@@ -277,6 +282,8 @@ fn special_key(vk: u16) -> Option<Key> {
         VK_RIGHT => Key::ArrowRight,
         VK_UP => Key::ArrowUp,
         VK_DOWN => Key::ArrowDown,
+        VK_PAUSE => Key::Pause,
+        VK_SCROLL => Key::ScrollLock,
         VK_LSHIFT => Key::ShiftLeft,
         VK_RSHIFT => Key::ShiftRight,
         VK_CONTROL | VK_LCONTROL | VK_RCONTROL => Key::Modifier(Modifier::Ctrl),

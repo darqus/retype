@@ -48,6 +48,7 @@ const KEY_RIGHT: u16 = 106;
 const KEY_UP: u16 = 103;
 const KEY_DOWN: u16 = 108;
 const KEY_PAUSE: u16 = 119;
+const KEY_SCROLLLOCK: u16 = 70;
 
 /// Function key number for an evdev keycode (F1 is 1).
 fn function_key(keycode: u16) -> Option<u8> {
@@ -454,6 +455,7 @@ impl WaylandInput {
             KEY_UP => Key::ArrowUp,
             KEY_DOWN => Key::ArrowDown,
             KEY_PAUSE => Key::Pause,
+            KEY_SCROLLLOCK => Key::ScrollLock,
             _ => match self.keymap.char_for(
                 keycode,
                 self.modifiers.shift,

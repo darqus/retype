@@ -1171,10 +1171,6 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         if SHUTDOWN.load(Ordering::Relaxed) {
             return Ok(());
         }
-        if secure.get() != indicator_secure {
-            indicator_secure = secure.get();
-            let _ = platform.set_indicator_secure(indicator_secure);
-        }
         if let Some(commands) = &commands {
             while let Ok(command) = commands.try_recv() {
                 match command {
@@ -1640,6 +1636,14 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 let _ = platform.update_indicator(agent.auto_switch());
                 refresh_tray_layout(&layout_state, &platform);
             }
+        }
+
+        // The secure state can change while the event is handled (a
+        // password-shaped token, a focus change), so publish it before the
+        // loop blocks again.
+        if agent.is_secure() != indicator_secure {
+            indicator_secure = agent.is_secure();
+            let _ = platform.set_indicator_secure(indicator_secure);
         }
     }
 }

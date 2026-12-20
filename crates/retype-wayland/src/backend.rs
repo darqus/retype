@@ -95,6 +95,9 @@ pub struct WaylandInput {
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
     /// Nesting depth of the keyboard grab.
     grab_holds: usize,
+    /// Group last pushed to XWayland, so an X11 client never lags behind
+    /// what the daemon assumes.
+    mirrored_group: Option<usize>,
     grab_started: Option<Instant>,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
@@ -215,6 +218,7 @@ impl WaylandInput {
             held: Vec::new(),
             grab_fds,
             grab_holds: 0,
+            mirrored_group: None,
             grab_started: None,
             virtual_keyboard,
             keymap,
@@ -264,6 +268,7 @@ impl WaylandInput {
             }
 
             self.refresh_group();
+            self.sync_xwayland_group();
 
             let pressed = raw.value == 1;
             if let Some(tracked) = self.tracked_key(raw.keycode) {
@@ -334,6 +339,7 @@ impl WaylandInput {
 
             self.track_held(&raw);
             self.forward(&raw)?;
+            self.sync_xwayland_group();
             let pressed = raw.value == 1;
             if let Some(tracked) = self.tracked_key(raw.keycode) {
                 if let Some(down) = modifier_change(raw.value) {
@@ -913,6 +919,21 @@ impl WaylandInput {
             self.group = group;
         } else if let Ok(group) = self.keymap.group() {
             self.group = group;
+        }
+    }
+
+    /// Keep XWayland on the group the daemon assumes.
+    ///
+    /// X11 clients (XWayland, Electron, ...) translate keys with the X
+    /// server's group, which can drift from the compositor's. Aligning it
+    /// before every key means the application and the daemon always agree,
+    /// whichever of the two sources is right.
+    fn sync_xwayland_group(&mut self) {
+        if self.mirrored_group == Some(self.group) {
+            return;
+        }
+        if self.keymap.x11_mut().set_group(self.group).is_ok() {
+            self.mirrored_group = Some(self.group);
         }
     }
 

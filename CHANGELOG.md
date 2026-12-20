@@ -152,8 +152,6 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
-- The synthetic-event guard re-syncs after a swallowed injected event instead
-  of letting the rest of the replacement through as user input.
 - Dropping a deferred replacement on an arrow, Escape, or a modified key now
   clears the engine's unapplied undo state and follows the layout that is
   really active, so `arrow-undo` cannot rewrite text that was never injected.

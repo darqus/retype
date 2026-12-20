@@ -1483,6 +1483,14 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             continue;
         }
 
+        if debug_enabled() {
+            // Key codes only: the character is never logged.
+            eprintln!(
+                "retype: raw key {} {}",
+                raw.keycode,
+                if raw.pressed { "down" } else { "up" }
+            );
+        }
         if guard.should_drop(
             KeySignature::new(raw.keycode as u32, raw.pressed),
             Instant::now(),
@@ -3640,6 +3648,17 @@ pub(crate) fn apply_switch(
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
     let injected = platform.take_injected();
+    if debug_enabled() {
+        eprintln!(
+            "retype: armed guard with {} injected keys: {}",
+            injected.len(),
+            injected
+                .iter()
+                .map(|key| format!("{}:{}", key.keycode, u8::from(key.pressed)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+    }
     guard.arm(
         injected
             .into_iter()

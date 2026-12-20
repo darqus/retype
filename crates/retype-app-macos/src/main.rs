@@ -35,6 +35,17 @@ mod app {
             config.auto_switch,
             config.exclusions.len()
         );
+        let active: Vec<String> = configured_hotkeys(&config)
+            .into_iter()
+            .map(|(id, ..)| id)
+            .collect();
+        for (id, chord) in &config.hotkeys {
+            if let Some(chord) = chord {
+                if !active.contains(id) {
+                    println!("hotkey {id} ({chord}): not available on this platform");
+                }
+            }
+        }
         let platform = MacosPlatform::new();
         println!("accessibility: {}", platform.accessibility_trusted());
         println!("input monitoring: {}", platform.input_monitoring_granted());

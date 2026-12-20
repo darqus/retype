@@ -3380,6 +3380,8 @@ pub(crate) fn apply_switch_wayland(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
+    // Never keep an injected key pressed after the transaction.
+    input.release_injected();
     let elapsed = started.elapsed();
     if let Some(before) = hold {
         input.release_input(before);
@@ -3460,6 +3462,7 @@ pub(crate) fn apply_switch(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
+    // Never keep an injected key pressed after the transaction.
     let elapsed = started.elapsed();
     if debug_enabled() {
         eprintln!("retype: outcome: {outcome:?} in {} us", elapsed.as_micros());

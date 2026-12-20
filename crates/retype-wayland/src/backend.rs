@@ -830,6 +830,17 @@ impl WaylandInput {
         self.key(code, 0)
     }
 
+    /// Release every key this backend still holds down.
+    ///
+    /// A failed emit in the middle of a replacement must not leave a key
+    /// pressed: the application would see it held (or repeat it) forever.
+    pub fn release_injected(&mut self) {
+        for code in std::mem::take(&mut self.injected) {
+            let event = InputEvent::new(EventType::KEY.0, code, 0);
+            let _ = self.virtual_keyboard.emit(&[event]);
+        }
+    }
+
     fn key(&mut self, code: KeyCode, value: i32) -> Result<()> {
         let event = InputEvent::new(EventType::KEY.0, code.code(), value);
         self.virtual_keyboard

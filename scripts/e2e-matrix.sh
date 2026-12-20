@@ -67,6 +67,8 @@ cases=(
     'contains|привет|50|early|ghbdtn '
     'contains|Привет, как дела, |10|paste|Ghbdtn, rfr ltkf? '
     'contains|Привет, как дела, |50|early|Ghbdtn, rfr ltkf? '
+    'contains|привет как дела|1|paste|ghbdtn rfr ltkf?'
+    'contains|привет как дела|1|early|ghbdtn rfr ltkf?'
     'contains|дела|10|paste|ltkf? '
     'contains|привет!|10|paste|ghbdtn! '
     'contains|как дела привет|1|paste|rfr ltkf ghbdtn '

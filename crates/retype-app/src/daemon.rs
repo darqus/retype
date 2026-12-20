@@ -2521,7 +2521,18 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         field_text.as_ref(),
                         &mut deferred,
                     );
-                    input.flush_held_forward();
+                    if input.has_held_forward() {
+                        // A held Enter/Tab may only go out after the run it
+                        // ended was applied (or dropped after the deadline).
+                        flush_before_enter(
+                            &mut input,
+                            &secure,
+                            &config,
+                            &capture_pause,
+                            field_text.as_ref(),
+                            &mut deferred,
+                        );
+                    }
                     continue;
                 }
                 Err(error) => return input_connection_lost(error),
@@ -2792,7 +2803,6 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             }
         }
         let enter_like = matches!(key, Key::Enter | Key::Tab);
-        let was_switch = matches!(action, AgentAction::Switch { .. });
         if let AgentAction::Switch {
             target_language,
             typed,
@@ -2843,27 +2853,17 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 }
             }
         }
-        if enter_like && !was_switch {
-            // The token did not convert: apply a still-pending run first when
-            // it is exact, drop it when it has an unconverted tail, then let
-            // the held key reach the application.
-            if deferred
-                .as_ref()
-                .is_some_and(|pending| pending.valid && pending.tail.is_empty())
-            {
-                flush_deferred(
-                    &mut input,
-                    &secure,
-                    &config,
-                    &capture_pause,
-                    field_text.as_ref(),
-                    &mut deferred,
-                );
-            }
-            deferred = None;
-            input.flush_held_forward();
-        } else if deferred.is_none() {
-            // Nothing to convert: let a held Enter/Tab reach the application.
+        if enter_like {
+            // The key is held by the backend: apply everything that belongs
+            // before it, with a bounded wait, then release it.
+            flush_before_enter(
+                &mut input,
+                &secure,
+                &config,
+                &capture_pause,
+                field_text.as_ref(),
+                &mut deferred,
+            );
             input.flush_held_forward();
         }
     }
@@ -2907,11 +2907,11 @@ pub(crate) fn key_label(key: &Key) -> &'static str {
 /// A replacement deletes text at the caret, so it must not run while the user
 /// is still typing: the backspaces would delete the newer characters.
 pub(crate) fn input_is_quiet(input: &mut WaylandInput) -> bool {
-    if input.pending_text_input() || input.key_held() {
+    if input.pending_text_input() || input.key_held_for_replacement() {
         return false;
     }
     thread::sleep(Duration::from_millis(12));
-    !input.pending_text_input() && !input.key_held()
+    !input.pending_text_input() && !input.key_held_for_replacement()
 }
 
 /// How long typing must pause before deferred replacements are applied.
@@ -3223,6 +3223,21 @@ impl ClickTracker {
     }
 }
 
+/// Config for one deferred replacement.
+///
+/// Direct typing cannot reproduce an unconverted tail: it was typed in the
+/// previous layout and would change if retyped in the target one. A paste
+/// carries it unchanged, so use it even when the user prefers layout-switch
+/// injection. Without this, a run ending with unconverted text was postponed
+/// forever and its first conversion was lost.
+pub(crate) fn replacement_config(config: &Config, tail: &str) -> Config {
+    let mut config = config.clone();
+    if config.injection == InjectionMode::LayoutSwitch && !tail.is_empty() {
+        config.injection = InjectionMode::Paste;
+    }
+    config
+}
+
 /// Apply a deferred replacement once the input is idle.
 pub(crate) fn flush_deferred(
     input: &mut WaylandInput,
@@ -3247,13 +3262,10 @@ pub(crate) fn flush_deferred(
         *deferred = resume;
         return;
     }
-    // Direct typing cannot reproduce the tail: it was typed in the previous
-    // layout, and typing it again in the target one would change it. Wait for
-    // the next conversion to cover it. A paste carries it unchanged.
-    if config.injection == InjectionMode::LayoutSwitch && !pending.tail.is_empty() {
-        *deferred = Some(pending);
-        return;
-    }
+    // A tail can only be carried unchanged by a paste. Do not keep the whole
+    // run pending in layout-switch mode: that silently dropped its earlier
+    // conversions when typing stopped.
+    let replacement = replacement_config(config, &pending.tail);
     // The previous paste may still be on its way into the field. Its
     // backspaces would land in front of the inserted text.
     if !input.paste_settled(PASTE_SETTLE) {
@@ -3275,7 +3287,7 @@ pub(crate) fn flush_deferred(
     let _ = apply_switch_wayland(
         input,
         secure,
-        config,
+        &replacement,
         capture_pause,
         field_text,
         PendingSwitch {
@@ -3286,6 +3298,36 @@ pub(crate) fn flush_deferred(
         },
     );
     *deferred = resume;
+}
+
+/// Apply a pending run before a held Enter/Tab reaches the application.
+///
+/// Waiting is bounded: a stuck target must never keep the key from being
+/// forwarded. The run is dropped only after that deadline.
+fn flush_before_enter(
+    input: &mut WaylandInput,
+    secure: &secure_input::SharedSecureInput,
+    config: &Config,
+    capture_pause: &AtomicU64,
+    field_text: Option<&field_text::FieldText>,
+    deferred: &mut Option<Deferred>,
+) {
+    const MAX_WAIT: Duration = Duration::from_millis(500);
+    let deadline = Instant::now() + MAX_WAIT;
+    while deferred
+        .as_ref()
+        .is_some_and(|pending| pending.valid && pending.raw != pending.converted)
+    {
+        flush_deferred(input, secure, config, capture_pause, field_text, deferred);
+        if Instant::now() >= deadline {
+            eprintln!("retype: Enter/Tab forwarded before the replacement settled");
+            break;
+        }
+        if deferred.is_some() {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    *deferred = None;
 }
 
 /// Characters to read before the caret to verify `typed`: the token itself
@@ -3657,6 +3699,40 @@ mod tests {
         assert!(!clicks.register(1, true, now + Duration::from_secs(2)));
         // Other buttons are ignored.
         assert!(!clicks.register(3, true, now + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn a_deferred_tail_forces_paste_in_layout_switch_mode() {
+        let config = Config {
+            injection: InjectionMode::LayoutSwitch,
+            ..Config::default()
+        };
+        assert_eq!(
+            replacement_config(&config, "x ").injection,
+            InjectionMode::Paste
+        );
+        assert_eq!(
+            replacement_config(&config, "").injection,
+            InjectionMode::LayoutSwitch
+        );
+    }
+
+    #[test]
+    fn a_fast_phrase_keeps_the_first_switch_in_its_tail() {
+        let config = Config {
+            injection: InjectionMode::LayoutSwitch,
+            ..Config::default()
+        };
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        for c in "как дела?".chars() {
+            pending.push(c);
+        }
+        assert_eq!(pending.converted, "привет как дела?");
+        assert_eq!(pending.tail, "как дела?");
+        assert_eq!(
+            replacement_config(&config, &pending.tail).injection,
+            InjectionMode::Paste
+        );
     }
 
     #[test]

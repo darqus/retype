@@ -1,10 +1,12 @@
 //! Linux implementations of the testbed commands.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -905,29 +907,44 @@ fn run_x11(args: &[String]) -> Result<(), String> {
             .or_else(default_daemon)
             .ok_or("no retype binary: pass `--daemon PATH` or set RETYPE_BIN")?;
         let debug = std::env::var_os("RETYPE_DEBUG").is_some();
-        children.spawn(
-            Command::new(&daemon)
-                .env("DISPLAY", &display)
-                .env("XDG_SESSION_TYPE", "x11")
-                .env("XDG_CONFIG_HOME", &config_home)
-                // Keep the daemon away from the user's runtime directory: the
-                // GNOME layout bridge file there describes the real session, not
-                // this Xvfb.
-                .env("XDG_RUNTIME_DIR", dir.join("run"))
-                .env_remove("WAYLAND_DISPLAY")
-                .env_remove("WAYLAND_SOCKET")
-                .stdout(Stdio::null())
-                .stderr(if debug {
-                    Stdio::inherit()
-                } else {
-                    Stdio::null()
-                })
-                .spawn()
-                .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?,
-        );
-        // Give the daemon time to connect and select raw key events: keys
-        // typed before that are never delivered to it.
-        thread::sleep(Duration::from_millis(1500));
+        let mut child = Command::new(&daemon)
+            .env("DISPLAY", &display)
+            .env("XDG_SESSION_TYPE", "x11")
+            .env("XDG_CONFIG_HOME", &config_home)
+            // Keep the daemon away from the user's runtime directory: the
+            // GNOME layout bridge file there describes the real session, not
+            // this Xvfb.
+            .env("XDG_RUNTIME_DIR", dir.join("run"))
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("cannot start {}: {error}", daemon.display()))?;
+        // Wait for the daemon's own readiness line instead of guessing: keys
+        // typed before it selects raw key events are never delivered to it.
+        let ready = Arc::new(AtomicBool::new(false));
+        if let Some(stderr) = child.stderr.take() {
+            let flag = Arc::clone(&ready);
+            thread::spawn(move || {
+                for line in std::io::BufReader::new(stderr)
+                    .lines()
+                    .map_while(Result::ok)
+                {
+                    if debug {
+                        eprintln!("{line}");
+                    }
+                    if line.starts_with("ready") {
+                        flag.store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+        children.spawn(child);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.load(Ordering::Relaxed) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
         let typer = PhysicalTyper::connect(&display)?;
         for c in options.text.chars() {
             // Physical keys: the active layout decides the produced

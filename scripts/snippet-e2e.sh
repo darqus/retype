@@ -86,9 +86,16 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
     XDG_RUNTIME_DIR="$work/run" \
     "$daemon" x11 >"$work/daemon.log" 2>&1 &
 daemon_pid=$!
-sleep 2
+# Keys typed before the daemon selects raw key events are never delivered.
+for _ in $(seq 1 100); do
+    grep -q '^ready' "$work/daemon.log" 2>/dev/null && break
+    sleep 0.1
+done
 
 xdotool type --delay 30 'btw '
+# Let the deferred expansion settle: on X11 a pending replacement is
+# discarded when Enter arrives first, because the key cannot be suppressed.
+sleep 0.3
 # xterm's `cat` is line-buffered; send Enter to flush the captured text.
 xdotool key Return
 sleep 1

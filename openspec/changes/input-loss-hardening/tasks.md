@@ -49,19 +49,24 @@
   target and not as XInput2 raw events, so serializing would require
   collecting and replaying the whole stream. The 24 h soak on the current
   build is the gate.
-- 2026-12-20: the synthetic guard now resynchronizes when the X server
-  swallows an injected event (instead of letting the rest of the burst through
-  as user input), and dropping an unapplied deferred run clears the engine's
-  undo state instead of leaving a stale mirror. `scripts/stress.sh 50` and the
+- 2026-12-20: dropping an unapplied deferred run now clears the engine's undo
+  state instead of leaving a stale mirror. `scripts/stress.sh 50` and the
   slow-typing e2e pass.
+- 2026-12-20: the slow-typing failures were traced to the testbed typing before
+  the daemon had selected raw key events (a fixed 1.5 s sleep). The testbed now
+  waits for the daemon's `ready` line; the previously failing case passed
+  20/20 and the full suite passed. A guard that resynchronized on a later
+  matching event was tried and reverted: it can swallow the user's own key
+  (observed as a double conversion of `gHBDTN`). Strict next-event matching
+  stays.
 - 2026-12-20: `scripts/soak.sh` can now type through the testbed's XTEST
   physical typer (`xtype`) instead of `xdotool type`, which remaps keycodes
   when the layout changes. Under Xvfb the uinput `type` command is not
   hotplugged, so XTEST is the working physical path. A 300 s run was clean
   (1044/1044 spaces, stable RSS); earlier xdotool runs mismatched. The 24 h
   physical-typing run is still the gate.
-- 2026-12-20: the slow-typing e2e is still intermittent. It passed fully once
-  after the guard fix, then failed at delay 120 on `ghbdtn rfr ltkf` with
-  `ghивет как дела`: two injected events did not reach the field. Guard
-  resynchronization limits the damage but does not remove the swallowed-event
-  root cause.
+- 2026-12-20: no swallowed injected event was reproduced after the startup fix.
+  The earlier `ghивет как дела` failure was the daemon missing the first four
+  keys at startup, not a lost injected event. The xdotool-based soak remains
+  unreliable while the layout changes, so the physical-typing path is the one
+  to trust.

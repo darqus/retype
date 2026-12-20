@@ -537,7 +537,12 @@ impl Engine {
             .then(|| crate::caps::fix_capitalization(&token.core))
             .flatten();
         if let Some(fixed) = &caps_fixed {
-            if self.detector.knows(fixed, &active.language) {
+            // A Caps Lock signature is repaired in place, like the original;
+            // a duplicated capital may still be a word in the other layout,
+            // so that one needs the dictionary to agree.
+            if self.detector.knows(fixed, &active.language)
+                || crate::caps::is_caps_lock_accident(&token.core)
+            {
                 let fixed_raw = replace_core(&token.raw, &token.core, fixed);
                 return self.commit(
                     self.active_layout.clone(),
@@ -1131,6 +1136,23 @@ mod tests {
                 target_layout: "ru".into(),
                 typed: "пРИВЕТ ".into(),
                 converted: "Привет ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_caps_lock_accident_is_repaired_before_a_layout_switch() {
+        let mut engine = Engine::default_ru_en();
+        assert!(engine.set_active_layout("en"));
+        // The Caps Lock signature wins over the (plausible) Russian word.
+        assert_eq!(
+            type_text(&mut engine, "gHBDTN "),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "gHBDTN ".into(),
+                converted: "Ghbdtn ".into(),
                 early: false,
                 cursor_from_end: None,
             }

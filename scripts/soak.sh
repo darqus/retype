@@ -87,7 +87,12 @@ env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
     XDG_RUNTIME_DIR="$work/run" \
     "$daemon" x11 >"$work/daemon.log" 2>&1 &
 daemon_pid=$!
-sleep 2
+# Wait for the daemon's own readiness line: keys typed before it selects raw
+# key events are never delivered to it.
+for _ in $(seq 1 100); do
+    grep -q '^ready' "$work/daemon.log" 2>/dev/null && break
+    sleep 0.1
+done
 : >"$work/typed.txt"
 xterm -title "soak target" \
     -xrm "XTerm*VT100*translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)" \

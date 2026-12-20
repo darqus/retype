@@ -14,14 +14,7 @@ pub fn fix_capitalization(word: &str) -> Option<String> {
         return None;
     }
 
-    // Caps Lock accident: a lower-case first letter followed by upper case.
-    let uppercase_after = chars[1..].iter().filter(|c| c.is_uppercase()).count();
-    let caps_lock = chars[0].is_lowercase()
-        && uppercase_after >= 2
-        && chars[1..]
-            .iter()
-            .all(|c| !c.is_alphabetic() || c.is_uppercase());
-    if caps_lock {
+    if is_caps_lock_accident(word) {
         return Some(title_case(&chars));
     }
 
@@ -40,6 +33,26 @@ pub fn fix_capitalization(word: &str) -> Option<String> {
     }
 
     None
+}
+
+/// Whether the word has the Caps Lock signature: a lower-case first letter
+/// followed by upper case only.
+///
+/// This signature is unambiguous enough to repair in place, before any layout
+/// switch: Punto fixes `gHBDTN` to `Ghbdtn`, it does not reinterpret it.
+pub fn is_caps_lock_accident(word: &str) -> bool {
+    let mut chars = word.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_lowercase() {
+        return false;
+    }
+    let rest: Vec<char> = chars.collect();
+    rest.len() >= 2
+        && rest.iter().all(|c| c.is_alphabetic())
+        && rest.iter().filter(|c| c.is_uppercase()).count() >= 2
+        && rest.iter().all(|c| c.is_uppercase())
 }
 
 fn title_case(chars: &[char]) -> String {

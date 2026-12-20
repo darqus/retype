@@ -73,6 +73,10 @@ pub struct Engine {
     /// Terminators the current platform can safely replace together with the
     /// token. Space is always safe; Enter/Tab need input ownership.
     snippet_terminators: HashSet<char>,
+    /// Terminators after which a word may be converted without retyping the
+    /// terminator: space is always safe; Enter/Tab need input ownership,
+    /// where the backend holds the key until the replacement is done.
+    switch_terminators: HashSet<char>,
     /// Whether the last completed token looked like a password. The agent uses
     /// this to mark the current field as heuristically secure.
     password_shape_seen: bool,
@@ -117,6 +121,7 @@ impl Engine {
             snippets: SnippetSet::default(),
             snippet_trigger: SnippetTrigger::Space,
             snippet_terminators: HashSet::from([' ']),
+            switch_terminators: HashSet::from([' ']),
             password_shape_seen: false,
             learn_words: false,
             word_learning: WordLearning::default(),
@@ -236,6 +241,16 @@ impl Engine {
     /// include them, even if the user requested them as triggers.
     pub fn set_snippet_terminators(&mut self, terminators: HashSet<char>) {
         self.snippet_terminators = terminators;
+    }
+
+    /// Set which terminators may end a converted token.
+    pub fn set_switch_terminators(&mut self, terminators: HashSet<char>) {
+        self.switch_terminators = terminators;
+    }
+
+    /// Terminators that may end a converted token.
+    pub fn switch_terminators(&self) -> &HashSet<char> {
+        &self.switch_terminators
     }
 
     /// Terminators the engine is allowed to expand snippets after.
@@ -441,6 +456,7 @@ impl Engine {
         // the input pipeline and the user chose that trigger.
         let suffix = match token.terminator {
             Some(' ') => " ",
+            Some(c) if self.switch_terminators.contains(&c) => "",
             Some(_) if self.snippet_trigger_matches(&token) => "",
             Some(_) => return EngineAction::None,
             None => "",
@@ -694,6 +710,7 @@ impl Engine {
         }
         let suffix = match token.terminator {
             Some(' ') => " ",
+            Some(c) if self.switch_terminators.contains(&c) => "",
             Some(_) => return EngineAction::None,
             None => "",
         };
@@ -1022,6 +1039,26 @@ mod tests {
                 target_layout: "en".into(),
                 typed: "ghbdtn ".into(),
                 converted: "здравствуйте ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn enter_terminates_a_converted_word_when_owned() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("en");
+        assert_eq!(type_text(&mut engine, "ghbdtn\n"), EngineAction::None);
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("en");
+        engine.set_switch_terminators(HashSet::from([' ', '\n', '\t']));
+        assert_eq!(
+            type_text(&mut engine, "ghbdtn\n"),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "ghbdtn".into(),
+                converted: "привет".into(),
                 early: false,
                 cursor_from_end: None,
             }

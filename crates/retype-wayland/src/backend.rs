@@ -95,6 +95,8 @@ pub struct WaylandInput {
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
     /// Nesting depth of the keyboard grab.
     grab_holds: usize,
+    /// Keys held back until the token they ended is decided.
+    held_forward: Vec<RawKey>,
     /// Group last pushed to XWayland, so an X11 client never lags behind
     /// what the daemon assumes.
     mirrored_group: Option<usize>,
@@ -218,6 +220,7 @@ impl WaylandInput {
             held: Vec::new(),
             grab_fds,
             grab_holds: 0,
+            held_forward: Vec::new(),
             mirrored_group: None,
             grab_started: None,
             virtual_keyboard,
@@ -240,6 +243,18 @@ impl WaylandInput {
             unreachable_paste: false,
             readers_exhausted,
         })
+    }
+
+    /// Whether this backend owns the input path (keyboards are grabbed).
+    pub fn owns_input(&self) -> bool {
+        self.owns_input
+    }
+
+    /// Forward the keys held back while a token was being decided.
+    pub fn flush_held_forward(&mut self) {
+        for raw in std::mem::take(&mut self.held_forward) {
+            let _ = self.forward(&raw);
+        }
     }
 
     /// Whether a keyboard reader gave up after repeated failures.
@@ -338,7 +353,11 @@ impl WaylandInput {
             };
 
             self.track_held(&raw);
-            self.forward(&raw)?;
+            if self.owns_input && matches!(raw.keycode, KEY_ENTER | KEY_TAB) {
+                self.held_forward.push(raw);
+            } else {
+                self.forward(&raw)?;
+            }
             if std::env::var_os("RETYPE_DEBUG").is_some() {
                 eprintln!("retype: raw key {} value {}", raw.keycode, raw.value);
             }

@@ -2336,6 +2336,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let autocorrect_state = Arc::new(AtomicBool::new(config.autocorrect));
     let layout_state = Arc::new(Mutex::new(String::from("?")));
     let mut input = WaylandInput::open()?;
+    if input.owns_input() {
+        // Enter and Tab are held until the token is decided, so a word typed
+        // right before sending a message still converts.
+        agent.set_switch_terminators(HashSet::from([' ', '\n', '\t']));
+    }
     input.set_paste_shortcut(config.paste_shortcut);
     input.set_injection_mode(config.injection);
     input.set_layout_switch(config.layout_switch);
@@ -2516,6 +2521,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         field_text.as_ref(),
                         &mut deferred,
                     );
+                    input.flush_held_forward();
                     continue;
                 }
                 Err(error) => return input_connection_lost(error),
@@ -2832,6 +2838,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     }
                 }
             }
+        }
+        if deferred.is_none() {
+            // Nothing to convert: let a held Enter/Tab reach the application.
+            input.flush_held_forward();
         }
     }
 }

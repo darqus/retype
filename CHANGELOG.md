@@ -10,6 +10,9 @@ Current in-development version: 0.1.0.
 
 ### Added
 
+- `scripts/soak.sh` can type through the testbed's XTEST physical typer
+  (`xtype`) instead of `xdotool type`, which remaps keycodes while the layout
+  changes; a 300 s run was clean at 1044/1044 spaces.
 - The floating indicator reports secure input: it tints the badge and adds
   the state to its window and AT-SPI name.
 - Tray submenu with the enabled snippets: choosing one inserts its expansion

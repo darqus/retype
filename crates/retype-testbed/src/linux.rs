@@ -19,6 +19,7 @@ pub fn main() -> ExitCode {
     let rest: Vec<String> = args.collect();
     let result = match command.as_str() {
         "type" => type_text(&rest),
+        "xtype" => type_x11(&rest),
         "click" => click(&rest),
         "vkbd" => dump_vkbd(&rest),
         "pty" => run_pty(&rest),
@@ -27,7 +28,7 @@ pub fn main() -> ExitCode {
         "ui" => run_ui(&rest),
         other => {
             eprintln!("retype-testbed: unknown command `{other}`");
-            eprintln!("commands: type, click, vkbd, pty, x11, sandbox, ui");
+            eprintln!("commands: type, xtype, click, vkbd, pty, x11, sandbox, ui");
             return ExitCode::FAILURE;
         }
     };
@@ -141,6 +142,26 @@ fn type_text(args: &[String]) -> Result<(), String> {
         keyboard
             .emit(&[InputEvent::new(EventType::KEY.0, code.code(), 0)])
             .map_err(|error| error.to_string())?;
+        thread::sleep(Duration::from_millis(delay));
+    }
+    Ok(())
+}
+
+/// Type text through XTEST with physical keycodes on the running display.
+///
+/// Unlike `type` (a uinput device, which Xvfb does not hotplug) this works in
+/// the synthetic soak session and, unlike `xdotool type`, never remaps a
+/// keycode: the active layout decides what each key produces.
+fn type_x11(args: &[String]) -> Result<(), String> {
+    let text = args.first().ok_or("xtype needs text")?;
+    let delay: u64 = args
+        .get(1)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(50);
+    let display = std::env::var("DISPLAY").map_err(|_| "xtype needs DISPLAY")?;
+    let typer = PhysicalTyper::connect(&display)?;
+    for c in text.replace("\\n", "\n").chars() {
+        typer.type_char(c)?;
         thread::sleep(Duration::from_millis(delay));
     }
     Ok(())

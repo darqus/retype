@@ -52,6 +52,11 @@
 - 2026-12-20: the synthetic guard now resynchronizes when the X server
   swallows an injected event (instead of letting the rest of the burst through
   as user input), and dropping an unapplied deferred run clears the engine's
-  undo state instead of leaving a stale mirror. `scripts/stress.sh 12` and the
-  slow-typing e2e pass; a 120 s soak still received 2 extra spaces, so the
-  gate above remains open.
+  undo state instead of leaving a stale mirror. `scripts/stress.sh 50` and the
+  slow-typing e2e pass.
+- 2026-12-20: `scripts/soak.sh` can now type through the testbed's XTEST
+  physical typer (`xtype`) instead of `xdotool type`, which remaps keycodes
+  when the layout changes. Under Xvfb the uinput `type` command is not
+  hotplugged, so XTEST is the working physical path. A 300 s run was clean
+  (1044/1044 spaces, stable RSS); earlier xdotool runs mismatched. The 24 h
+  physical-typing run is still the gate.

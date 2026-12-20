@@ -311,7 +311,7 @@ impl IndicatorAccessibleObject {
 
     #[zbus(property)]
     fn description(&self) -> String {
-        "Current keyboard layout and automatic switching state".into()
+        "Current keyboard layout, automatic switching, and secure input state".into()
     }
 
     #[zbus(property)]

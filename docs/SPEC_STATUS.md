@@ -85,7 +85,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | Application menu | ✅ | Auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit |
 | Floating indicator | ✅ |  |
 | Indicator appearance | ✅ | Text or flag style (`indicator-flags`), `indicator-bright`, drag/pin, and a DPI-derived scale (verified 80x32 at 96 dpi, 160x64 at 192 dpi) |
-| Indicator accessibility and localization | ✅ | The floating indicator is published on the AT-SPI bus as a status-bar object of a `Retype` application: its name reports the layout and auto-switch state (verified through the registry, with a `PropertyChange` event on change) and `ui-language = en|ru` localizes the tray and the name, live on reload |
+| Indicator accessibility and localization | ✅ | The floating indicator is published on the AT-SPI bus as a status-bar object of a `Retype` application: its name reports the layout, auto-switch and secure-input state (verified through the registry, with a `PropertyChange` event on change) and `ui-language = en|ru` localizes the tray and the name, live on reload. Secure input also tints the indicator |
 | Menu reflects real state | ✅ | Auto-switch state and layout label follow XKB state changes. |
 
 ## layout-core

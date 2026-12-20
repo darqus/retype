@@ -1166,9 +1166,14 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     let mut word_offer: Option<WordOffer> = None;
     let mut clicks = ClickTracker::default();
     let mut power = PowerState::new();
+    let mut indicator_secure = false;
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
             return Ok(());
+        }
+        if secure.get() != indicator_secure {
+            indicator_secure = secure.get();
+            let _ = platform.set_indicator_secure(indicator_secure);
         }
         if let Some(commands) = &commands {
             while let Ok(command) = commands.try_recv() {

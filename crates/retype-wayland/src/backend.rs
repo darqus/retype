@@ -339,6 +339,10 @@ impl WaylandInput {
 
             self.track_held(&raw);
             self.forward(&raw)?;
+            // The timeout loop is the one the daemon uses, so the group must
+            // be refreshed here too: otherwise characters are translated
+            // with the group from startup.
+            self.refresh_group();
             self.sync_xwayland_group();
             let pressed = raw.value == 1;
             if let Some(tracked) = self.tracked_key(raw.keycode) {

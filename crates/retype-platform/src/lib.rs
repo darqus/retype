@@ -88,6 +88,8 @@ pub enum Key {
     Space,
     /// Pause/Break.
     Pause,
+    /// Scroll Lock.
+    ScrollLock,
     /// A function key, `Function(1)` is F1.
     Function(u8),
     /// Left arrow.
@@ -219,6 +221,8 @@ pub enum HotkeyKey {
     Function(u8),
     /// The Pause/Break key.
     Pause,
+    /// The Scroll Lock key.
+    ScrollLock,
 }
 
 impl HotkeyKey {
@@ -227,6 +231,12 @@ impl HotkeyKey {
         let lower = value.to_lowercase();
         if lower == "pause" || lower == "break" {
             return Ok(Self::Pause);
+        }
+        if matches!(
+            lower.replace(['-', '_'], "").as_str(),
+            "scrolllock" | "scroll"
+        ) {
+            return Ok(Self::ScrollLock);
         }
         if let Some(digits) = lower.strip_prefix('f') {
             if let Ok(number) = digits.parse::<u8>() {
@@ -240,7 +250,7 @@ impl HotkeyKey {
             (Some(c), None) if c.is_ascii() => Ok(Self::Char(c)),
             (Some(_), None) => Err("hotkey key must be ASCII".into()),
             _ => Err(format!(
-                "hotkey key `{value}` must be one character, f1..f24, or pause"
+                "hotkey key `{value}` must be one character, f1..f24, pause, or scrolllock"
             )),
         }
     }
@@ -251,6 +261,7 @@ impl HotkeyKey {
             (Self::Char(want), Key::Char(have)) => want.eq_ignore_ascii_case(have),
             (Self::Function(want), Key::Function(have)) => want == *have,
             (Self::Pause, Key::Pause) => true,
+            (Self::ScrollLock, Key::ScrollLock) => true,
             _ => false,
         }
     }
@@ -262,6 +273,7 @@ impl fmt::Display for HotkeyKey {
             Self::Char(c) => write!(f, "{c}"),
             Self::Function(number) => write!(f, "f{number}"),
             Self::Pause => write!(f, "pause"),
+            Self::ScrollLock => write!(f, "scrolllock"),
         }
     }
 }
@@ -331,20 +343,26 @@ impl std::str::FromStr for HotkeyChord {
             .map(str::trim)
             .filter(|part| !part.is_empty())
             .collect();
-        let Some((key, modifiers)) = parts.split_last() else {
+        if parts.is_empty() {
             return Err("empty hotkey chord".into());
-        };
+        }
         let mut chord = HotkeyChord::new(HotkeyKey::Char(' '), false, false, false, false);
-        for modifier in modifiers {
-            match modifier.to_lowercase().as_str() {
+        let mut index = 0;
+        while let Some(part) = parts.get(index) {
+            match part.to_lowercase().as_str() {
                 "ctrl" | "control" => chord.ctrl = true,
                 "alt" | "option" => chord.alt = true,
                 "shift" => chord.shift = true,
                 "super" | "meta" | "win" | "cmd" | "command" => chord.meta = true,
-                other => return Err(format!("unknown hotkey modifier `{other}`")),
+                _ => break,
             }
+            index += 1;
         }
-        chord.key = HotkeyKey::parse(key)?;
+        if index == parts.len() {
+            return Err("hotkey chord needs a key".into());
+        }
+        // Multi-part key names (`scroll-lock`) follow the modifiers.
+        chord.key = HotkeyKey::parse(&parts[index..].join("-"))?;
         Ok(chord)
     }
 }
@@ -676,6 +694,13 @@ mod tests {
         assert_eq!(function.to_string(), "ctrl-shift-f9");
         let pause: HotkeyChord = "shift+pause".parse().unwrap();
         assert_eq!(pause.to_string(), "shift-pause");
+        let scroll: HotkeyChord = "alt+scroll-lock".parse().unwrap();
+        assert_eq!(
+            scroll,
+            HotkeyChord::new(HotkeyKey::ScrollLock, false, true, false, false)
+        );
+        assert_eq!(scroll.to_string(), "alt-scrolllock");
+        assert_eq!("alt-scrolllock".parse::<HotkeyChord>().unwrap(), scroll);
         assert!("ctrl-f25".parse::<HotkeyChord>().is_err());
         let chord: HotkeyChord = "ctrl+shift+v".parse().unwrap();
         assert_eq!(
@@ -699,6 +724,9 @@ mod tests {
         assert!(!function.matches(&Key::Function(8), false, false, false, false));
         let pause = HotkeyChord::new(HotkeyKey::Pause, false, false, false, false);
         assert!(pause.matches(&Key::Pause, false, false, false, false));
+        let scroll = HotkeyChord::new(HotkeyKey::ScrollLock, false, true, false, false);
+        assert!(scroll.matches(&Key::ScrollLock, false, true, false, false));
+        assert!(!scroll.matches(&Key::Pause, false, true, false, false));
     }
 
     #[test]

@@ -996,8 +996,8 @@ impl SettingsApp {
             ui.label(
                 egui::RichText::new(t(
                     language,
-                    "Format: ctrl-alt-k, shift+f9, pause. `none` disables the action.",
-                    "Формат: ctrl-alt-k, shift+f9, pause. `none` отключает действие.",
+                    "Format: ctrl-alt-k, shift+f9, pause, scrolllock. `none` disables the action.",
+                    "Формат: ctrl-alt-k, shift+f9, pause, scrolllock. `none` отключает действие.",
                 ))
                 .weak(),
             );
@@ -2036,6 +2036,7 @@ fn chord_parts(chord: &str) -> Vec<String> {
             "shift" => "Shift".to_string(),
             "super" | "meta" | "win" | "cmd" | "command" => "Super".to_string(),
             "pause" | "break" => "Pause".to_string(),
+            "scrolllock" | "scroll" => "Scroll Lock".to_string(),
             other => other.to_uppercase(),
         })
         .collect()
@@ -2093,7 +2094,11 @@ fn hotkey_key_name(key: egui::Key) -> Option<String> {
             return Some(format!("f{number}"));
         }
     }
-    (name == "Pause").then(|| "pause".to_string())
+    match name {
+        "Pause" => Some("pause".to_string()),
+        "ScrollLock" => Some("scrolllock".to_string()),
+        _ => None,
+    }
 }
 
 /// Turn the next pressed key combination into a chord, if it is one.

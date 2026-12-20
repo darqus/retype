@@ -5,6 +5,8 @@
 
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+pub mod hotkeys;
+
 #[cfg(windows)]
 mod backend;
 #[cfg(windows)]

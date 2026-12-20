@@ -6,9 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 description = "Windows backend for Retype"
 
+[dependencies]
+retype-platform = { path = "../retype-platform" }
+
 [target.'cfg(windows)'.dependencies]
 arboard.workspace = true
-retype-platform = { path = "../retype-platform" }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",

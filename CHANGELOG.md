@@ -10,6 +10,12 @@ Current in-development version: 0.1.0.
 
 ### Added
 
+- Scroll Lock is a supported hotkey key (`scrolllock`, also as
+  `alt-scroll-lock`), translated on X11, the Wayland backend, and Windows.
+- The Windows and macOS shells register the configured hotkeys for the
+  actions they support; macOS falls back to its documented chord when a Mac
+  keyboard lacks the key, and registration failures or collisions are
+  reported instead of ignored.
 - `scripts/soak.sh` can type through the testbed's XTEST physical typer
   (`xtype`) instead of `xdotool type`, which remaps keycodes while the layout
   changes; a 300 s run was clean at 1044/1044 spaces.

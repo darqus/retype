@@ -71,6 +71,15 @@ mod app {
     }
 
     pub fn run() -> Result<(), Box<dyn Error>> {
+        // One agent per session: a second copy would install a second hook.
+        let _instance = match retype_startup::instance::InstanceGuard::acquire() {
+            Ok(guard) => guard,
+            Err(retype_startup::instance::InstanceError::AlreadyRunning) => {
+                eprintln!("retype: another instance is already running");
+                return Ok(());
+            }
+            Err(error) => return Err(error.into()),
+        };
         let config = match retype_config::Config::load(None) {
             Ok(config) => config,
             Err(error) => {

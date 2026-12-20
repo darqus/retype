@@ -12,6 +12,8 @@ Current in-development version: 0.1.0.
 
 - Scroll Lock is a supported hotkey key (`scrolllock`, also as
   `alt-scroll-lock`), translated on X11, the Wayland backend, and Windows.
+- The Windows and macOS shells take the single-instance guard (named mutex or
+  Unix socket), so a second copy exits instead of installing a second hook.
 - The Windows and macOS shells register the configured hotkeys for the
   actions they support; macOS falls back to its documented chord when a Mac
   keyboard lacks the key, and registration failures or collisions are

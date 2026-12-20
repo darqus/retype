@@ -250,10 +250,17 @@ impl WaylandInput {
         self.owns_input
     }
 
+    /// Whether a key is waiting for the token decision.
+    pub fn has_held_forward(&self) -> bool {
+        !self.held_forward.is_empty()
+    }
+
     /// Forward the keys held back while a token was being decided.
     pub fn flush_held_forward(&mut self) {
         for raw in std::mem::take(&mut self.held_forward) {
-            let _ = self.forward(&raw);
+            if let Err(error) = self.forward(&raw) {
+                eprintln!("retype: cannot forward held key {}: {error}", raw.keycode);
+            }
         }
     }
 
@@ -353,7 +360,7 @@ impl WaylandInput {
             };
 
             self.track_held(&raw);
-            if self.owns_input && matches!(raw.keycode, KEY_ENTER | KEY_TAB) {
+            if should_hold_forward(self.owns_input, &raw, &self.held_forward) {
                 self.held_forward.push(raw);
             } else {
                 self.forward(&raw)?;
@@ -496,6 +503,14 @@ impl WaylandInput {
     /// Whether a physical key is still held down.
     pub fn key_held(&self) -> bool {
         !self.held.is_empty()
+    }
+
+    /// Whether a key that the target can see is still held down.
+    ///
+    /// Parked Enter/Tab are not visible to the target yet, so they must not
+    /// block a replacement that has to happen before them.
+    pub fn key_held_for_replacement(&self) -> bool {
+        key_is_held(&self.held, &self.held_forward)
     }
 
     /// Whether a non-modifier key press is already queued.
@@ -1257,6 +1272,26 @@ fn has_text_input(events: &[RawKey]) -> bool {
         .any(|raw| raw.value == 1 && !is_modifier(raw.keycode))
 }
 
+/// Physical keys still held, excluding events the backend suppressed.
+fn key_is_held(held: &[u16], held_forward: &[RawKey]) -> bool {
+    held.iter()
+        .any(|keycode| !held_forward.iter().any(|raw| raw.keycode == *keycode))
+}
+
+/// Whether an Enter/Tab event must wait for the token decision.
+///
+/// A release is parked only while its press is still waiting. Once the press
+/// has been forwarded, a later release goes straight through: keeping it
+/// would leave the application with a key held down forever.
+fn should_hold_forward(owns_input: bool, raw: &RawKey, held_forward: &[RawKey]) -> bool {
+    owns_input
+        && matches!(raw.keycode, KEY_ENTER | KEY_TAB)
+        && (raw.value != 0
+            || held_forward
+                .iter()
+                .any(|held| held.keycode == raw.keycode && held.value != 0))
+}
+
 /// Merge the keys held back before and during a replacement.
 ///
 /// The result can exceed [`HELD_KEY_QUEUE_LIMIT`] by one drain's worth; it is
@@ -1571,6 +1606,40 @@ mod tests {
         assert_eq!(keys[1].keycode, before[1].keycode);
         assert_eq!(keys[2].keycode, 30);
         assert_eq!(keys[3].keycode, 31);
+    }
+
+    #[test]
+    fn only_a_pending_press_parks_its_release() {
+        let key = |keycode: u16, value: i32| RawKey { keycode, value };
+        let press = key(KEY_ENTER, 1);
+        assert!(should_hold_forward(true, &press, &[]));
+        assert!(should_hold_forward(true, &key(KEY_ENTER, 2), &[press]));
+        assert!(should_hold_forward(true, &key(KEY_ENTER, 0), &[press]));
+        assert!(!should_hold_forward(true, &key(KEY_ENTER, 0), &[]));
+        assert!(!should_hold_forward(
+            true,
+            &key(KEY_ENTER, 0),
+            &[key(KEY_ENTER, 0)]
+        ));
+        assert!(!should_hold_forward(true, &key(30, 1), &[]));
+        assert!(!should_hold_forward(false, &press, &[]));
+    }
+
+    #[test]
+    fn held_key_ignores_keys_suppressed_by_the_backend() {
+        let forward = vec![
+            RawKey {
+                keycode: KEY_ENTER,
+                value: 1,
+            },
+            RawKey {
+                keycode: KEY_TAB,
+                value: 0,
+            },
+        ];
+        assert!(!key_is_held(&[KEY_ENTER, KEY_TAB], &forward));
+        assert!(key_is_held(&[KEY_ENTER, KEY_LEFTSHIFT], &forward));
+        assert!(key_is_held(&[KEY_LEFTSHIFT], &[]));
     }
 
     #[test]

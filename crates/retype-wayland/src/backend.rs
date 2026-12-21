@@ -909,8 +909,8 @@ impl WaylandInput {
     }
 
     fn key(&mut self, code: KeyCode, value: i32) -> Result<()> {
-        let physically_held = needs_press_cycle(self.owns_input, &self.held, code.code());
-        if physically_held && value == 1 {
+        let held = self.owns_input && self.held.contains(&code.code());
+        if needs_press_cycle(self.owns_input, &self.held, code.code()) && value == 1 {
             // This virtual device already delivered the physical press. A
             // second press for the same code is a repeat, not a new character:
             // cycle it so the replacement produces its character.
@@ -919,7 +919,18 @@ impl WaylandInput {
                 .emit(&[release])
                 .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
         }
-        if physically_held && value == 0 {
+        if should_defer_modifier(self.owns_input, &self.held, code.code()) {
+            // The physical modifier is already down. A second press changes
+            // nothing, and a synthetic release would drop the user's held
+            // modifier before the next key. Let the physical events own it.
+            match value {
+                0 => self.injected.retain(|pressed| *pressed != code.code()),
+                _ if !self.injected.contains(&code.code()) => self.injected.push(code.code()),
+                _ => {}
+            }
+            return Ok(());
+        }
+        if held && value == 0 {
             // The physical key is still down; its release will be forwarded.
             return Ok(());
         }
@@ -1427,6 +1438,16 @@ fn needs_press_cycle(owns_input: bool, held: &[u16], code: u16) -> bool {
     owns_input && held.contains(&code) && !is_modifier(code)
 }
 
+/// Whether a synthetic modifier event must be left to the physical key.
+///
+/// With input ownership the physical press was already delivered by the
+/// virtual device. Pressing it again cannot change state, while releasing it
+/// would drop a modifier the user is still holding. Such keys are tracked in
+/// `injected` only so cleanup does not emit a stray release later.
+fn should_defer_modifier(owns_input: bool, held: &[u16], code: u16) -> bool {
+    owns_input && held.contains(&code) && is_modifier(code)
+}
+
 /// Whether a device is a keyboard worth capturing.
 fn is_keyboard_device(device: &evdev::Device) -> bool {
     device.name() != Some(VIRTUAL_DEVICE_NAME) && device.supported_keys().is_some_and(is_keyboard)
@@ -1588,6 +1609,10 @@ fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {
 mod tests {
     use super::*;
 
+    /// Russian `е` shares the English `t` keycode; it is the letter from the
+    /// report that a replacement dropped.
+    const KEY_T: u16 = 20;
+
     #[test]
     fn reader_restarts_are_bounded_and_expire() {
         let start = Instant::now();
@@ -1674,10 +1699,22 @@ mod tests {
 
     #[test]
     fn synthetic_press_cycles_only_held_regular_keys() {
-        assert!(needs_press_cycle(true, &[KEY_E], KEY_E));
-        assert!(!needs_press_cycle(false, &[KEY_E], KEY_E));
-        assert!(!needs_press_cycle(true, &[], KEY_E));
+        assert!(needs_press_cycle(true, &[KEY_T], KEY_T));
+        assert!(!needs_press_cycle(false, &[KEY_T], KEY_T));
+        assert!(!needs_press_cycle(true, &[], KEY_T));
         assert!(!needs_press_cycle(true, &[KEY_LEFTSHIFT], KEY_LEFTSHIFT));
+    }
+
+    #[test]
+    fn synthetic_modifier_is_deferred_only_while_physically_held() {
+        assert!(should_defer_modifier(true, &[KEY_LEFTSHIFT], KEY_LEFTSHIFT));
+        assert!(!should_defer_modifier(
+            false,
+            &[KEY_LEFTSHIFT],
+            KEY_LEFTSHIFT
+        ));
+        assert!(!should_defer_modifier(true, &[], KEY_LEFTSHIFT));
+        assert!(!should_defer_modifier(true, &[KEY_T], KEY_T));
     }
 
     #[test]

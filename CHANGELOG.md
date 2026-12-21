@@ -162,6 +162,10 @@ Current in-development version: 0.1.0.
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - The bounded X11 event mirror stops polling when full instead of dropping
   the event it has just read.
+- Wayland replacements leave a modifier that is still physically held to the
+  physical key instead of emitting a synthetic release. A synthetic release
+  dropped the user's real modifier (for example Shift during a replacement),
+  which shifted or desynchronized the following key.
 - Wayland replacements forward modifier events consumed while waiting for a
   clean keyboard. Otherwise the daemon's modifier state changed while the
   application kept a stuck modifier, which broke the following chord or key.

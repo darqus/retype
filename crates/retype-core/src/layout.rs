@@ -92,6 +92,21 @@ impl Layout {
         self.keys.len()
     }
 
+    /// Whether every character of `text` has a key on this layout.
+    ///
+    /// Used to keep learned words in the script of the layout they were
+    /// typed in: a Latin word must not become a Russian dictionary entry
+    /// just because the layout source lagged for a moment.
+    pub fn can_type(&self, text: &str) -> bool {
+        let lower = |c: char| c.to_lowercase().next().unwrap_or(c);
+        text.chars().all(|c| {
+            let c = lower(c);
+            self.keys
+                .iter()
+                .any(|slot| lower(slot.unshifted) == c || lower(slot.shifted) == c)
+        })
+    }
+
     /// Parse a layout definition.
     ///
     /// Format: one `key = value` per line, `#` for comments. Required are
@@ -322,6 +337,16 @@ mod tests {
 
     fn pair() -> LayoutPair {
         default_pair()
+    }
+
+    #[test]
+    fn can_type_follows_the_layout_keys() {
+        let en = english_layout();
+        let ru = russian_layout();
+        assert!(en.can_type("hello"));
+        assert!(!en.can_type("привет"));
+        assert!(ru.can_type("Привет"));
+        assert!(!ru.can_type("ghbdtn"));
     }
 
     #[test]

@@ -341,6 +341,17 @@ impl Engine {
         let Some(language) = self.active_language() else {
             return;
         };
+        // Only learn what the active layout could have produced. A token in
+        // the other script means the layout source was wrong for a moment;
+        // learning it would poison the dictionary and suppress the switch
+        // for exactly that word later.
+        if !self
+            .pair
+            .layout(&self.active_layout)
+            .is_some_and(|layout| layout.can_type(token))
+        {
+            return;
+        }
         if self.detector.knows(token, &language) {
             return;
         }
@@ -1423,6 +1434,20 @@ mod tests {
         type_text(&mut engine, "фывап ");
         assert_eq!(engine.take_learnable_word(), Some("фывап".into()));
         // Offered once; the count starts over.
+        assert_eq!(engine.take_learnable_word(), None);
+    }
+
+    #[test]
+    fn words_from_the_other_script_are_not_learned() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        engine.set_learn_words(true);
+        // Latin text while the engine believes Russian is active means the
+        // layout source was wrong for a moment. Learning it as a Russian word
+        // would suppress the switch for exactly that word forever.
+        for _ in 0..12 {
+            type_text(&mut engine, "ghbdtn ");
+        }
         assert_eq!(engine.take_learnable_word(), None);
     }
 

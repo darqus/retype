@@ -2862,6 +2862,12 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 // Escape right after a switch cancels it.
                 agent.on_hotkey("undo-conversion")
             } else {
+                // The agent must see the layout the backend used to
+                // translate this very key: the external layout source can
+                // lag behind the compositor after a switch.
+                if let Some(language) = input.current_language() {
+                    agent.set_active_layout(&language);
+                }
                 let terminator = event.key.clone();
                 let mut result = agent.on_key(event);
                 offer_word(&mut agent, &config, &mut word_offer);

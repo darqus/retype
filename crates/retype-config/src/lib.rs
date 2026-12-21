@@ -345,28 +345,31 @@ impl Default for Config {
     }
 }
 
-/// The built-in hotkeys. Every action is listed, so `None` means disabled.
+/// The built-in hotkeys: every action is listed but disabled.
+///
+/// Nothing is bound globally by default. A global chord is taken away from
+/// every application, so the user opts in to each action explicitly.
 pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
     [
-        ("toggle-auto-switch", "ctrl-alt-super-k"),
-        ("undo-conversion", "ctrl-alt-super-z"),
-        ("transliterate-selection", "alt-super-t"),
-        ("case-selection", "alt-super-x"),
-        ("number-selection", "ctrl-alt-super-n"),
-        ("save-selection", "ctrl-super-alt-c"),
-        ("expand-snippet", "ctrl-alt-super-e"),
-        ("paste-plain", "ctrl-alt-v"),
-        ("open-settings", "ctrl-alt-super-p"),
-        ("convert-clipboard", "ctrl-alt-super-x"),
-        ("clipboard-history", "ctrl-alt-super-h"),
-        ("open-diary", "ctrl-alt-super-d"),
-        ("search-selection", "super-s"),
-        ("open-search", ""),
-        ("convert-selection", "shift+pause"),
-        ("convert-last-word", "pause"),
+        "toggle-auto-switch",
+        "undo-conversion",
+        "transliterate-selection",
+        "case-selection",
+        "number-selection",
+        "save-selection",
+        "expand-snippet",
+        "paste-plain",
+        "open-settings",
+        "convert-clipboard",
+        "clipboard-history",
+        "open-diary",
+        "search-selection",
+        "open-search",
+        "convert-selection",
+        "convert-last-word",
     ]
     .into_iter()
-    .map(|(action, chord)| (action.to_string(), chord.parse().ok()))
+    .map(|action| (action.to_string(), None))
     .collect()
 }
 
@@ -1277,6 +1280,13 @@ mod tests {
             )]
         );
         assert!(Config::default().hotkey_collisions().is_empty());
+    }
+
+    #[test]
+    fn no_hotkey_is_bound_by_default() {
+        // A global chord steals the key from every application, so nothing
+        // may be grabbed until the user chooses it.
+        assert!(default_hotkeys().iter().all(|(_, chord)| chord.is_none()));
     }
 
     #[test]

@@ -132,6 +132,9 @@ Current in-development version: 0.1.0.
 
 ### Changed
 
+- No global hotkey is bound by default. A global chord takes the key away
+  from every application, so each action stays unbound until the user
+  chooses a chord in the settings.
 - The settings window is one egui window with a section sidebar, a page per
   feature area, and search, instead of a chain of separate zenity dialogs.
   `retype --settings [section]` opens it at a section, and the tray's About

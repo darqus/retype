@@ -625,19 +625,16 @@ mod tests {
     }
 
     #[test]
-    fn pause_and_function_keys_are_default_chords() {
+    fn pause_and_function_keys_parse_as_chords() {
+        // Nothing is bound by default: a global chord steals the key from
+        // every application, so the user opts in.
         let config = Config::default();
-        let chord = |action: &str| {
-            config
-                .hotkeys
-                .iter()
-                .find(|(id, _)| id == action)
-                .and_then(|(_, chord)| *chord)
-                .unwrap_or_else(|| panic!("{action} has no default chord"))
-        };
-        assert!(chord("convert-last-word").matches(&Key::Pause, false, false, false, false));
-        assert!(chord("convert-selection").matches(&Key::Pause, false, false, true, false));
-        assert!(!chord("convert-selection").matches(&Key::Pause, false, false, false, false));
+        assert!(config.hotkeys.iter().all(|(_, chord)| chord.is_none()));
+        let pause: retype_platform::HotkeyChord = "pause".parse().expect("valid chord");
+        assert!(pause.matches(&Key::Pause, false, false, false, false));
+        let shift_pause: retype_platform::HotkeyChord = "shift+pause".parse().expect("valid chord");
+        assert!(shift_pause.matches(&Key::Pause, false, false, true, false));
+        assert!(!shift_pause.matches(&Key::Pause, false, false, false, false));
         let function: retype_platform::HotkeyChord = "ctrl-shift-f9".parse().expect("valid chord");
         assert!(function.matches(&Key::Function(9), true, false, true, false));
     }

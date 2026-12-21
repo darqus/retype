@@ -2735,6 +2735,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 .then(|| id.clone())
         });
         if let Some(id) = chord {
+            if debug_enabled() {
+                eprintln!("retype: hotkey {id}");
+            }
             input.flush_held_forward();
             if id == "save-selection" {
                 if secure.get() {

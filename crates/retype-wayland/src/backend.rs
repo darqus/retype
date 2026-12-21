@@ -90,6 +90,9 @@ pub struct WaylandInput {
     receiver: Receiver<RawKey>,
     /// Events moved out of the channel and waiting to be processed again.
     pending: VecDeque<RawKey>,
+    /// Events already consumed while waiting for a clean keyboard. The bool is
+    /// true when the event was already forwarded to the virtual keyboard.
+    agent_pending: VecDeque<(RawKey, bool)>,
     /// Physical keys pressed and not released yet.
     held: Vec<u16>,
     /// Duplicated keyboard fds, used to grab input during a replacement.
@@ -218,6 +221,7 @@ impl WaylandInput {
         Ok(Self {
             receiver,
             pending: VecDeque::new(),
+            agent_pending: VecDeque::new(),
             held: Vec::new(),
             grab_fds,
             grab_holds: 0,
@@ -343,33 +347,38 @@ impl WaylandInput {
         let deadline = Instant::now() + timeout;
         loop {
             self.check_grab_watchdog();
-            let raw = match self.pending.pop_front() {
-                Some(raw) => raw,
-                None => {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
-                        return Ok(None);
-                    }
-                    match self.receiver.recv_timeout(remaining) {
-                        Ok(raw) => raw,
-                        Err(RecvTimeoutError::Timeout) => return Ok(None),
-                        Err(RecvTimeoutError::Disconnected) => {
-                            return Err(PlatformError::new("Wayland input: capture stopped"))
+            let (raw, already_forwarded) = match self.agent_pending.pop_front() {
+                Some((raw, already_forwarded)) => (raw, already_forwarded),
+                None => match self.pending.pop_front() {
+                    Some(raw) => (raw, false),
+                    None => {
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            return Ok(None);
+                        }
+                        match self.receiver.recv_timeout(remaining) {
+                            Ok(raw) => (raw, false),
+                            Err(RecvTimeoutError::Timeout) => return Ok(None),
+                            Err(RecvTimeoutError::Disconnected) => {
+                                return Err(PlatformError::new("Wayland input: capture stopped"))
+                            }
                         }
                     }
-                }
+                },
             };
 
-            self.track_held(&raw);
             let is_enter_tab = self.owns_input && matches!(raw.keycode, KEY_ENTER | KEY_TAB);
-            let held_forward = should_hold_forward(self.owns_input, &raw, &self.held_forward);
-            if held_forward {
-                self.held_forward.push(raw);
-            } else {
-                self.forward(&raw)?;
-            }
-            if std::env::var_os("RETYPE_DEBUG").is_some() {
-                eprintln!("retype: raw key {} value {}", raw.keycode, raw.value);
+            if !already_forwarded {
+                self.track_held(&raw);
+                let held_forward = should_hold_forward(self.owns_input, &raw, &self.held_forward);
+                if held_forward {
+                    self.held_forward.push(raw);
+                } else {
+                    self.forward(&raw)?;
+                }
+                if std::env::var_os("RETYPE_DEBUG").is_some() {
+                    eprintln!("retype: raw key {} value {}", raw.keycode, raw.value);
+                }
             }
             // The timeout loop is the one the daemon uses, so the group must
             // be refreshed here too: otherwise characters are translated
@@ -378,8 +387,10 @@ impl WaylandInput {
             self.sync_xwayland_group();
             let pressed = raw.value == 1;
             if let Some(tracked) = self.tracked_key(raw.keycode) {
-                if let Some(down) = modifier_change(raw.value) {
-                    self.update_modifiers(raw.keycode, tracked, down);
+                if !already_forwarded {
+                    if let Some(down) = modifier_change(raw.value) {
+                        self.update_modifiers(raw.keycode, tracked, down);
+                    }
                 }
                 if tracked == TrackedKey::AltGr {
                     continue;
@@ -405,7 +416,7 @@ impl WaylandInput {
 
             // Only the press of a parked Enter/Tab is a decision point; its
             // repeat/release were either parked or already forwarded above.
-            if is_enter_tab && raw.value != 1 {
+            if !already_forwarded && is_enter_tab && raw.value != 1 {
                 continue;
             }
 
@@ -528,6 +539,20 @@ impl WaylandInput {
     /// Modifier presses do not move the caret, so they must not block a
     /// replacement. The events are left in the queue.
     pub fn pending_text_input(&mut self) -> bool {
+        if self
+            .agent_pending
+            .iter()
+            .any(|(raw, _)| raw.value == 1 && !is_modifier(raw.keycode))
+        {
+            return true;
+        }
+        if self
+            .pending
+            .iter()
+            .any(|raw| raw.value == 1 && !is_modifier(raw.keycode))
+        {
+            return true;
+        }
         let events = self.take_pending();
         let busy = has_text_input(&events);
         self.push_back(events);
@@ -817,8 +842,9 @@ impl WaylandInput {
                 if let Some(down) = modifier_change(raw.value) {
                     self.update_modifiers(raw.keycode, tracked, down);
                 }
+                self.agent_pending.push_back((raw, true));
             } else {
-                self.pending.push_back(raw);
+                self.agent_pending.push_back((raw, false));
             }
         }
         // Also drain events that arrived in the channel but not in pending.
@@ -830,8 +856,9 @@ impl WaylandInput {
                 if let Some(down) = modifier_change(raw.value) {
                     self.update_modifiers(raw.keycode, tracked, down);
                 }
+                self.agent_pending.push_back((raw, true));
             } else {
-                self.pending.push_back(raw);
+                self.agent_pending.push_back((raw, false));
             }
         }
         let deadline = Instant::now() + Duration::from_millis(500);
@@ -857,8 +884,9 @@ impl WaylandInput {
                 if let Some(down) = modifier_change(raw.value) {
                     self.update_modifiers(raw.keycode, tracked, down);
                 }
+                self.agent_pending.push_back((raw, true));
             } else {
-                self.pending.push_back(raw);
+                self.agent_pending.push_back((raw, false));
             }
         }
         Ok(())

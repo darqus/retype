@@ -810,6 +810,10 @@ impl WaylandInput {
         for raw in queued {
             self.track_held(&raw);
             if let Some(tracked) = self.tracked_key(raw.keycode) {
+                // With ownership these events have not reached the compositor
+                // yet. Consuming them without forwarding would leave the
+                // target's modifier state stuck after the replacement.
+                self.forward(&raw)?;
                 if let Some(down) = modifier_change(raw.value) {
                     self.update_modifiers(raw.keycode, tracked, down);
                 }
@@ -836,6 +840,7 @@ impl WaylandInput {
             };
             self.track_held(&raw);
             if let Some(tracked) = self.tracked_key(raw.keycode) {
+                self.forward(&raw)?;
                 if let Some(down) = modifier_change(raw.value) {
                     self.update_modifiers(raw.keycode, tracked, down);
                 }

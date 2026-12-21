@@ -1074,6 +1074,17 @@ impl WaylandInput {
         }
     }
 
+    /// Language of the group last used to translate keys.
+    ///
+    /// The agent must use the same layout as the translation of the key it
+    /// processes; the external layout source can lag behind it.
+    pub fn current_language(&self) -> Option<String> {
+        self.keymap
+            .x11()
+            .layout_info(self.group)
+            .and_then(|layout| layout.language)
+    }
+
     /// Make XWayland use `group`, when it is not already there.
     ///
     /// The compositor does not always push a layout change to XWayland

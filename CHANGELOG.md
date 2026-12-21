@@ -156,6 +156,12 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- The agent follows the layout group that the backend actually used to
+  translate each key, so a lagging external layout source cannot make it
+  convert in the wrong direction or stop switching.
+- Learned words must be typeable in the active layout. A Latin word seen while
+  the layout source wrongly reported Russian is no longer learned as a Russian
+  word, which used to suppress switching for exactly that word forever.
 - On X11 the synthetic guard now knows which events came from the XTEST
   device and never drops a key from the user's physical keyboard.
 - X11 selection paste restores the clipboard after the target has read it

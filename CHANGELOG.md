@@ -167,8 +167,10 @@ Current in-development version: 0.1.0.
   dropped the user's real modifier (for example Shift during a replacement),
   which shifted or desynchronized the following key.
 - Wayland replacements forward modifier events consumed while waiting for a
-  clean keyboard. Otherwise the daemon's modifier state changed while the
-  application kept a stuck modifier, which broke the following chord or key.
+  clean keyboard, and drain queued non-modifier events so held-key tracking
+  stays accurate before injection. Otherwise the daemon's modifier state
+  changed while the application kept a stuck modifier, or a stale held key
+  made a replacement cycle the wrong code.
 - Wayland replacements cycle a key that is still physically held instead of
   emitting a second press that the kernel treats as a repeat and drops. Its
   release is left to the physical event, so a key held by the user stays down.

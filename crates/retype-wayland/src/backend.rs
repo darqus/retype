@@ -821,6 +821,19 @@ impl WaylandInput {
                 self.pending.push_back(raw);
             }
         }
+        // Also drain events that arrived in the channel but not in pending.
+        // A regular key release here keeps `held` accurate for press cycling.
+        while let Ok(raw) = self.receiver.try_recv() {
+            self.track_held(&raw);
+            if let Some(tracked) = self.tracked_key(raw.keycode) {
+                self.forward(&raw)?;
+                if let Some(down) = modifier_change(raw.value) {
+                    self.update_modifiers(raw.keycode, tracked, down);
+                }
+            } else {
+                self.pending.push_back(raw);
+            }
+        }
         let deadline = Instant::now() + Duration::from_millis(500);
         while self.modifiers.any() {
             let remaining = deadline.saturating_duration_since(Instant::now());

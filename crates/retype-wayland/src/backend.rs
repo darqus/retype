@@ -893,12 +893,31 @@ impl WaylandInput {
     /// pressed: the application would see it held (or repeat it) forever.
     pub fn release_injected(&mut self) {
         for code in std::mem::take(&mut self.injected) {
+            if self.owns_input && self.held.contains(&code) {
+                // The physical key is still down; releasing it here would
+                // drop a real keystroke. Its physical release will be forwarded.
+                continue;
+            }
             let event = InputEvent::new(EventType::KEY.0, code, 0);
             let _ = self.virtual_keyboard.emit(&[event]);
         }
     }
 
     fn key(&mut self, code: KeyCode, value: i32) -> Result<()> {
+        let physically_held = needs_press_cycle(self.owns_input, &self.held, code.code());
+        if physically_held && value == 1 {
+            // This virtual device already delivered the physical press. A
+            // second press for the same code is a repeat, not a new character:
+            // cycle it so the replacement produces its character.
+            let release = InputEvent::new(EventType::KEY.0, code.code(), 0);
+            self.virtual_keyboard
+                .emit(&[release])
+                .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
+        }
+        if physically_held && value == 0 {
+            // The physical key is still down; its release will be forwarded.
+            return Ok(());
+        }
         let event = InputEvent::new(EventType::KEY.0, code.code(), value);
         self.virtual_keyboard
             .emit(&[event])
@@ -1392,6 +1411,17 @@ fn take_input_ownership(grab_fds: &Arc<Mutex<Vec<OwnedFd>>>) -> bool {
     false
 }
 
+/// Whether a synthetic press must cycle the key first.
+///
+/// With input ownership the physical press was already delivered through the
+/// same virtual device. A second press of a still-held key is a repeat and
+/// produces no character, so the replacement has to cycle it. Modifiers are
+/// excluded: their state is tracked separately and cycling one would break
+/// the chord being injected.
+fn needs_press_cycle(owns_input: bool, held: &[u16], code: u16) -> bool {
+    owns_input && held.contains(&code) && !is_modifier(code)
+}
+
 /// Whether a device is a keyboard worth capturing.
 fn is_keyboard_device(device: &evdev::Device) -> bool {
     device.name() != Some(VIRTUAL_DEVICE_NAME) && device.supported_keys().is_some_and(is_keyboard)
@@ -1635,6 +1665,14 @@ mod tests {
         ));
         assert!(!should_hold_forward(true, &key(30, 1), &[]));
         assert!(!should_hold_forward(false, &press, &[]));
+    }
+
+    #[test]
+    fn synthetic_press_cycles_only_held_regular_keys() {
+        assert!(needs_press_cycle(true, &[KEY_E], KEY_E));
+        assert!(!needs_press_cycle(false, &[KEY_E], KEY_E));
+        assert!(!needs_press_cycle(true, &[], KEY_E));
+        assert!(!needs_press_cycle(true, &[KEY_LEFTSHIFT], KEY_LEFTSHIFT));
     }
 
     #[test]

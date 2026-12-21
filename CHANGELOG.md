@@ -162,6 +162,9 @@ Current in-development version: 0.1.0.
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - The bounded X11 event mirror stops polling when full instead of dropping
   the event it has just read.
+- Keys typed during a Wayland replacement stay queued until the whole
+  replacement finishes instead of being replayed between the backspaces and
+  the converted text.
 - Early switching before the word ends is now opt-in (`early-switch = true`,
   off by default): it replaces text while the key that triggered it is still
   held, which can lose a character.

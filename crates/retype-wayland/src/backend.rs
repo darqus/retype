@@ -1199,22 +1199,18 @@ impl TextInjector for WaylandInput {
         self.push_back(queued);
 
         // Hold the keyboard only for the destructive burst: no user key may
-        // land between the deletes. The hold is a few milliseconds, not the
-        // whole paste.
-        let grabbed = self.grab();
+        // land between the deletes. Keys typed meanwhile must stay queued:
+        // replaying them here would put them before the replacement text,
+        // which is injected after this method returns. With ownership the
+        // main loop forwards them after the whole transaction; without it
+        // release_input replays everything captured under the grab.
+        let _ = self.grab();
         let mut result = Ok(());
         for _ in 0..count {
             if let Err(error) = self.tap(KeyCode::KEY_BACKSPACE) {
                 result = Err(error);
                 break;
             }
-        }
-        if grabbed {
-            let held = self.take_pending();
-            for raw in &held {
-                let _ = self.replay(std::slice::from_ref(raw));
-            }
-            self.push_back(held);
         }
         self.ungrab();
         result

@@ -15,12 +15,30 @@ pub struct KeySignature {
     pub code: u32,
     /// Whether the key went down.
     pub pressed: bool,
+    /// Whether the event was injected by Retype rather than typed by the user.
+    pub synthetic: bool,
 }
 
 impl KeySignature {
-    /// Signature for one key event.
+    /// Signature for one injected key event.
     pub fn new(code: u32, pressed: bool) -> Self {
-        Self { code, pressed }
+        Self {
+            code,
+            pressed,
+            synthetic: true,
+        }
+    }
+
+    /// Signature for a key event from the user's own keyboard.
+    ///
+    /// The guard never drops these, even when they match an injected event:
+    /// a real key press must not be swallowed.
+    pub fn user(code: u32, pressed: bool) -> Self {
+        Self {
+            code,
+            pressed,
+            synthetic: false,
+        }
     }
 }
 
@@ -61,6 +79,11 @@ impl SyntheticGuard {
     /// Drop the event if it is the next expected injected event.
     pub fn should_drop(&mut self, key: KeySignature, now: Instant) -> bool {
         self.expire(now);
+        if !key.synthetic {
+            // The user's own key can look like a later injected one; never
+            // consume it, and leave the expected sequence untouched.
+            return false;
+        }
         match self.expected.front().copied() {
             Some(expected) if expected == key => {
                 self.expected.pop_front();
@@ -126,6 +149,17 @@ mod tests {
         guard.arm([key(10, true)], now);
         assert!(!guard.should_drop(key(10, false), now));
         assert!(guard.should_drop(key(10, true), now));
+    }
+
+    #[test]
+    fn a_user_event_is_never_dropped() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true), key(10, false)], now);
+        assert!(!guard.should_drop(KeySignature::user(10, true), now));
+        assert!(guard.is_armed());
+        assert!(guard.should_drop(key(10, true), now));
+        assert!(guard.should_drop(key(10, false), now));
     }
 
     #[test]

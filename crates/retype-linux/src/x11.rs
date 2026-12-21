@@ -7,18 +7,18 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
-use std::thread;
 use std::time::Duration;
 
 use retype_core::layout::{english_layout, russian_layout, ukrainian_layout, KeySlot, Layout};
 use retype_platform::{
-    restore_clipboard, AppContext, AppContextProvider, Clipboard, HotkeyKey, InputEvent, Key,
-    KeyCapture, KeyEvent, LayoutController, LayoutInfo, Modifier, PlatformError, Result,
-    SecureInputProvider, TextInjector,
+    AppContext, AppContextProvider, Clipboard, HotkeyKey, InputEvent, Key, KeyCapture, KeyEvent,
+    LayoutController, LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider,
+    TextInjector,
 };
 
 use crate::atspi_indicator::IndicatorAccessible;
 use crate::clipboard::SystemClipboard;
+use crate::clipboard_owner::ClipboardService;
 use crate::keysyms::keysym_char;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::xinput::{self, ConnectionExt as _};
@@ -63,6 +63,12 @@ pub struct RawKey {
     pub keycode: Keycode,
     /// Whether the key went down.
     pub pressed: bool,
+    /// Whether the event came from the XTEST virtual device, i.e. was
+    /// injected by XTest rather than typed on a physical keyboard.
+    ///
+    /// True when the XTEST device cannot be identified, so the synthetic
+    /// guard keeps its conservative behavior.
+    pub synthetic: bool,
 }
 
 /// An event from the X11 input loop.
@@ -377,6 +383,10 @@ pub struct X11Platform {
     clipboard_staged: Option<String>,
     /// Clipboard text from before the first staging, restored after the paste.
     clipboard_previous: Option<String>,
+    /// Clipboard owner that reports when the target has read the text.
+    clipboard_service: Option<ClipboardService>,
+    /// XTEST virtual keyboard, used to tell injected events from user ones.
+    xtest_device: Option<u16>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -422,6 +432,7 @@ impl X11Platform {
             net_wm_name: intern(&conn, b"_NET_WM_NAME")?,
         };
 
+        let xtest_device = find_xtest_keyboard(&conn);
         Ok(Self {
             conn,
             screen_num,
@@ -452,6 +463,8 @@ impl X11Platform {
             indicator: None,
             clipboard_staged: None,
             clipboard_previous: None,
+            clipboard_service: None,
+            xtest_device,
         })
     }
 
@@ -668,23 +681,31 @@ impl X11Platform {
         if self.clipboard_staged.as_deref() != current.as_deref() {
             self.clipboard_previous = current;
         }
-        clipboard.set_text(text)?;
+        // The owner serves the selection itself, so it can tell when the
+        // target has read it.
+        drop(clipboard);
+        if self.clipboard_service.is_none() {
+            self.clipboard_service = Some(ClipboardService::start()?);
+        }
+        let Some(service) = self.clipboard_service.as_ref() else {
+            return Err(PlatformError::new("X11: clipboard owner is unavailable"));
+        };
+        let signal = service.offer(text)?;
+        // Reads before the chord belong to clipboard managers, reads after it
+        // to the target that consumes the paste.
+        let baseline = signal.count();
         self.clipboard_staged = Some(text.to_string());
         self.send_paste(terminal)?;
-
-        let staged = text.to_string();
         let previous = self.clipboard_previous.clone();
-        // The target reads the clipboard when it handles the paste, which we
-        // cannot observe; 1.5 s is the heuristic. The restore itself only acts
-        // when the clipboard still holds exactly the staged text.
-        let _ = thread::Builder::new()
-            .name("retype-clipboard-restore".into())
-            .spawn(move || {
-                thread::sleep(Duration::from_millis(1500));
-                if let Ok(mut clipboard) = SystemClipboard::open() {
-                    let _ = restore_clipboard(&mut clipboard, &staged, previous.as_deref());
-                }
-            });
+        if let Some(service) = self.clipboard_service.as_ref() {
+            service.restore_when_read(
+                signal,
+                baseline,
+                previous.as_deref(),
+                Duration::from_millis(150),
+                Duration::from_secs(2),
+            );
+        }
         Ok(())
     }
 
@@ -740,7 +761,7 @@ impl X11Platform {
     }
 
     fn handle_event(&mut self, event: &Event) -> Option<X11Event> {
-        if let Some(raw) = raw_key(event) {
+        if let Some(raw) = raw_key(event, self.xtest_device) {
             return Some(X11Event::Key(raw));
         }
         if let Some(button) = raw_button(event) {
@@ -1298,7 +1319,7 @@ impl X11Platform {
     /// Pop one raw key event if one is queued.
     pub fn poll_raw_key(&self) -> Result<Option<RawKey>> {
         while let Some(event) = self.conn.poll_for_event().map_err(xerr)? {
-            if let Some(raw) = raw_key(&event) {
+            if let Some(raw) = raw_key(&event, self.xtest_device) {
                 return Ok(Some(raw));
             }
         }
@@ -1309,7 +1330,7 @@ impl X11Platform {
     pub fn wait_raw_key(&self) -> Result<RawKey> {
         loop {
             let event = self.conn.wait_for_event().map_err(xerr)?;
-            if let Some(raw) = raw_key(&event) {
+            if let Some(raw) = raw_key(&event, self.xtest_device) {
                 return Ok(raw);
             }
         }
@@ -1410,6 +1431,7 @@ impl X11Platform {
         self.injected.push(RawKey {
             keycode,
             pressed: press,
+            synthetic: true,
         });
         Ok(())
     }
@@ -1691,18 +1713,36 @@ fn raw_button(event: &Event) -> Option<RawButton> {
     }
 }
 
-fn raw_key(event: &Event) -> Option<RawKey> {
-    match event {
-        Event::XinputRawKeyPress(event) => Some(RawKey {
-            keycode: event.detail as Keycode,
-            pressed: true,
-        }),
-        Event::XinputRawKeyRelease(event) => Some(RawKey {
-            keycode: event.detail as Keycode,
-            pressed: false,
-        }),
-        _ => None,
-    }
+fn raw_key(event: &Event, xtest_device: Option<u16>) -> Option<RawKey> {
+    let (keycode, pressed, source) = match event {
+        Event::XinputRawKeyPress(event) => (event.detail as Keycode, true, event.sourceid),
+        Event::XinputRawKeyRelease(event) => (event.detail as Keycode, false, event.sourceid),
+        _ => return None,
+    };
+    Some(RawKey {
+        keycode,
+        pressed,
+        // Without a known XTEST device every event is treated as synthetic.
+        synthetic: xtest_device.is_none_or(|id| source == id),
+    })
+}
+
+/// Device id of the XTEST virtual keyboard, when the server has one.
+///
+/// XTest-injected key events are attributed to it, while a physical
+/// keyboard has its own device id, so the synthetic guard can tell them
+/// apart.
+fn find_xtest_keyboard(conn: &RustConnection) -> Option<u16> {
+    let reply = conn
+        .xinput_xi_query_device(xinput::Device::ALL)
+        .ok()?
+        .reply()
+        .ok()?;
+    reply
+        .infos
+        .iter()
+        .find(|info| info.name == b"Virtual core XTEST keyboard")
+        .map(|info| info.deviceid)
 }
 
 fn normalize_modifiers(mask: xproto::KeyButMask) -> u16 {
@@ -2377,6 +2417,10 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let mut platform = X11Platform::connect().expect("X server");
+        assert!(
+            platform.xtest_device.is_some(),
+            "the XTEST virtual keyboard should be identifiable"
+        );
         platform.select_raw_keys().unwrap();
         platform.conn.flush().unwrap();
 
@@ -2391,6 +2435,7 @@ mod tests {
         while Instant::now() < deadline && pressed.len() < 2 {
             if let Some(raw) = platform.poll_raw_key().unwrap() {
                 if raw.pressed {
+                    assert!(raw.synthetic, "XTest injection should be marked synthetic");
                     pressed.push(raw.keycode);
                 }
             } else {

@@ -65,6 +65,10 @@
   hotplugged, so XTEST is the working physical path. A 300 s run was clean
   (1044/1044 spaces, stable RSS); earlier xdotool runs mismatched. The 24 h
   physical-typing run is still the gate.
+- 2026-12-20: X11 raw events are now classified by their XInput2 source:
+  events from the XTEST virtual keyboard are synthetic, so the guard can
+  never drop a key from the user's physical keyboard. Under Xvfb all simulated
+  input is XTEST, so the sequence guard still applies there (matrix 33/33).
 - 2026-12-20: no swallowed injected event was reproduced after the startup fix.
   The earlier `ghивет как дела` failure was the daemon missing the first four
   keys at startup, not a lost injected event. The xdotool-based soak remains

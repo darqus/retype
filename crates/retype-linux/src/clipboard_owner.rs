@@ -31,7 +31,7 @@ type ReadCount = Arc<Mutex<u64>>;
 /// it saw before the paste chord as the baseline, so reads from clipboard
 /// managers before the chord are ignored while a read during the chord
 /// counts.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ReadSignal {
     reads: ReadCount,
 }
@@ -51,10 +51,12 @@ impl ReadSignal {
 }
 
 /// Handle to the clipboard-owner thread.
+#[derive(Debug)]
 pub struct ClipboardService {
     commands: Sender<Command>,
 }
 
+#[derive(Debug)]
 enum Command {
     /// Offer text and count the reads.
     Offer {

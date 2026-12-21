@@ -1103,6 +1103,7 @@ impl WaylandInput {
             .map_err(|_| PlatformError::new(format!("invalid layout id `{id}`")))?;
         if self.current_group()? == target {
             self.group = target;
+            let _ = self.keymap.x11_mut().set_group(target);
             return Ok(());
         }
         // The input loop is blocked while waiting, so the budget stays short:
@@ -1203,10 +1204,10 @@ impl WaylandInput {
     }
 
     fn type_direct(&mut self, text: &str) -> Result<()> {
-        // Plan against the layout that will interpret the keys: the
-        // compositor owns it for Wayland clients, while XWayland's mirror can
-        // lag behind or stay on the group of an unrelated X11 window.
-        let group = self.current_group()?;
+        // Plan against the layout that will interpret the keys. Use the last
+        // confirmed group: re-reading the compositor source here can lag behind
+        // a switch we just performed and plan keys for the wrong layout.
+        let group = self.group;
         for key in self.keymap.plan_text_in(group, text)? {
             if key.shift {
                 self.key(KeyCode(KEY_LEFTSHIFT), 1)?;
@@ -1233,7 +1234,7 @@ impl TextInjector for WaylandInput {
         match self.injection {
             InjectionMode::Paste => self.stage_text(text),
             InjectionMode::LayoutSwitch => {
-                let group = self.current_group()?;
+                let group = self.group;
                 match self.keymap.plan_text_in(group, text) {
                     Ok(_) => Ok(()),
                     Err(_) if self.unreachable_paste => {

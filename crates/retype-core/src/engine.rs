@@ -289,11 +289,20 @@ impl Engine {
 
     /// Set the active layout without discarding the current token.
     pub fn update_active_layout(&mut self, layout: impl Into<String>) -> bool {
-        let layout = layout.into();
-        if self.pair.layout(&layout).is_none() {
+        let requested = layout.into();
+        // Callers pass either the layout id or its language tag (the daemon
+        // syncs from the OS layout's language). A user layout may have an id
+        // that differs from its language, so accept both and keep the id.
+        let resolved = if self.pair.layout(&requested).is_some() {
+            requested
+        } else if self.pair.a.language == requested {
+            self.pair.a.id.clone()
+        } else if self.pair.b.language == requested {
+            self.pair.b.id.clone()
+        } else {
             return false;
-        }
-        self.active_layout = layout;
+        };
+        self.active_layout = resolved;
         true
     }
 
@@ -418,7 +427,14 @@ impl Engine {
             // undo the conversion that just happened.
             return self.undo();
         };
-        if !token.is_usable() || !token.core.chars().all(char::is_alphabetic) {
+        // Punctuation between letters is a letter in the other layout
+        // (`hf,jnftn` is `работает`), so it must not block manual conversion.
+        // Addresses, identifiers and secrets still do.
+        if !token.is_usable()
+            || is_mixed_script(&token.core)
+            || is_technical(&token.core)
+            || looks_like_password(&token.core)
+        {
             return EngineAction::None;
         }
         let Some(target) = self.pair.other(&self.active_layout) else {
@@ -1001,6 +1017,31 @@ mod tests {
                 cursor_from_end: None,
             }
         );
+    }
+
+    #[test]
+    fn manual_conversion_handles_punctuation_keys() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("en");
+        type_text(&mut engine, "hf,jnftn");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "ru".into(),
+                typed: "hf,jnftn".into(),
+                converted: "работает".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn manual_conversion_still_refuses_technical_tokens() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("en");
+        type_text(&mut engine, "https://example.com");
+        assert_eq!(engine.convert_last(), EngineAction::None);
     }
 
     #[test]
@@ -1910,6 +1951,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_layout_language_resolves_to_a_custom_id() {
+        use crate::layout::{english_layout, russian_layout};
+
+        let mut a = english_layout();
+        a.id = "my-en".into();
+        let mut b = russian_layout();
+        b.id = "my-ru".into();
+        let mut engine = Engine::new(
+            LayoutPair::new(a, b),
+            RuleSet::default(),
+            Detector::default_ru_en(),
+            "my-en",
+        );
+        assert!(engine.set_active_layout("ru"));
+        assert_eq!(engine.active_layout(), "my-ru");
+        assert!(engine.set_active_layout("my-en"));
+        assert_eq!(engine.active_layout(), "my-en");
+        assert!(!engine.set_active_layout("de"));
     }
 
     #[test]

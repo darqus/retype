@@ -167,6 +167,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- The Wayland daemon no longer queries the focused application's
+  accessibility tree for field-text reconciliation. Those D-Bus calls run in
+  the application's own main loop, so a slow or hung object there stalled the
+  application and its keyboard until the daemon died.
 - A Backspace while a conversion was pending now discards that run instead
   of applying it afterwards. The replacement retyped the word and undid the
   deletion, so Backspace looked broken whenever auto-switching was about to

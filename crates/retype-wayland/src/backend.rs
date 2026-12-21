@@ -101,9 +101,6 @@ pub struct WaylandInput {
     grab_holds: usize,
     /// Keys held back until the token they ended is decided.
     held_forward: Vec<RawKey>,
-    /// Group last pushed to XWayland, so an X11 client never lags behind
-    /// what the daemon assumes.
-    mirrored_group: Option<usize>,
     grab_started: Option<Instant>,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
@@ -227,7 +224,6 @@ impl WaylandInput {
             grab_fds,
             grab_holds: 0,
             held_forward: Vec::new(),
-            mirrored_group: None,
             grab_started: None,
             virtual_keyboard,
             keymap,
@@ -296,7 +292,6 @@ impl WaylandInput {
             }
 
             self.refresh_group();
-            self.sync_xwayland_group();
 
             let pressed = raw.value == 1;
             if let Some(tracked) = self.tracked_key(raw.keycode) {
@@ -385,7 +380,6 @@ impl WaylandInput {
             // be refreshed here too: otherwise characters are translated
             // with the group from startup.
             self.refresh_group();
-            self.sync_xwayland_group();
             let pressed = raw.value == 1;
             if let Some(tracked) = self.tracked_key(raw.keycode) {
                 if !already_forwarded {
@@ -996,21 +990,6 @@ impl WaylandInput {
             self.group = group;
         } else if let Ok(group) = self.keymap.group() {
             self.group = group;
-        }
-    }
-
-    /// Keep XWayland on the group the daemon assumes.
-    ///
-    /// X11 clients (XWayland, Electron, ...) translate keys with the X
-    /// server's group, which can drift from the compositor's. Aligning it
-    /// before every key means the application and the daemon always agree,
-    /// whichever of the two sources is right.
-    fn sync_xwayland_group(&mut self) {
-        if self.mirrored_group == Some(self.group) {
-            return;
-        }
-        if self.keymap.x11_mut().set_group(self.group).is_ok() {
-            self.mirrored_group = Some(self.group);
         }
     }
 

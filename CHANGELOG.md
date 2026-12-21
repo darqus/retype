@@ -132,6 +132,10 @@ Current in-development version: 0.1.0.
 
 ### Changed
 
+- The Wayland backend no longer forces XWayland's keyboard group on every
+  key. It mirrors the group only when it switches the layout itself, so
+  Retype cannot change another application's keyboard state while merely
+  observing.
 - The daemon no longer grabs the keyboards at all: not for its lifetime and
   not during a replacement. It observes input and converts once the input
   went quiet, so a bug or slow replacement in Retype can no longer swallow

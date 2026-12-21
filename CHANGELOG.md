@@ -20,7 +20,9 @@ Current in-development version: 0.1.0.
   reported instead of ignored.
 - `scripts/soak.sh` can type through the testbed's XTEST physical typer
   (`xtype`) instead of `xdotool type`, which remaps keycodes while the layout
-  changes; a 300 s run was clean at 1044/1044 spaces.
+  changes. `RETYPE_SOAK_DELAY` selects the burst speed and
+  `RETYPE_SOAK_AUTO_SWITCH=false` checks the whole received text exactly; runs
+  from 0 to 50 ms per key were clean.
 - The floating indicator reports secure input: it tints the badge and adds
   the state to its window and AT-SPI name.
 - Tray submenu with the enabled snippets: choosing one inserts its expansion

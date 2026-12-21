@@ -69,6 +69,13 @@
   events from the XTEST virtual keyboard are synthetic, so the guard can
   never drop a key from the user's physical keyboard. Under Xvfb all simulated
   input is XTEST, so the sequence guard still applies there (matrix 33/33).
+- 2026-12-20: harsh physical bursts were clean after the fixes: 1 ms for
+  120 s (37477/37477 characters, 6844/6844 spaces) and 0 ms for 90 s
+  (55128/55128 characters, 10067/10067 spaces), plus exact text matches with
+  auto-switch off (26416 bytes at 1 ms, 30863 bytes at 0 ms). The soak now
+  checks the character count in auto-switch mode and the whole text when
+  auto-switch is off; `RETYPE_SOAK_DELAY` and `RETYPE_SOAK_AUTO_SWITCH` select
+  the mode. Two soaks must not run in parallel: they race for the X display.
 - 2026-12-20: no swallowed injected event was reproduced after the startup fix.
   The earlier `ghивет как дела` failure was the daemon missing the first four
   keys at startup, not a lost injected event. The xdotool-based soak remains

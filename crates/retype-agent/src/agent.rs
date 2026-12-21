@@ -159,6 +159,11 @@ impl Agent {
         self.secure || self.heuristic_secure
     }
 
+    /// Whether a password-shaped token marked the current field secure.
+    pub fn heuristic_secure(&self) -> bool {
+        self.heuristic_secure
+    }
+
     /// Whether the focused application is excluded.
     pub fn is_excluded(&self) -> bool {
         self.excluded

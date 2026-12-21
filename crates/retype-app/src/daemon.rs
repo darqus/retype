@@ -1167,6 +1167,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     let mut clicks = ClickTracker::default();
     let mut power = PowerState::new();
     let mut indicator_secure = false;
+    let mut auto_switch_last = agent.auto_switch();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
             return Ok(());
@@ -1573,6 +1574,32 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             offer_word(&mut agent, &config, &mut word_offer);
             action
         };
+        if debug_enabled() && auto_switch_last != agent.auto_switch() {
+            auto_switch_last = agent.auto_switch();
+            eprintln!(
+                "retype: automatic switching {}",
+                if auto_switch_last { "on" } else { "off" }
+            );
+        }
+        if debug_enabled() {
+            match &action {
+                AgentAction::None => {}
+                AgentAction::Switch {
+                    typed,
+                    converted,
+                    early,
+                    ..
+                } => eprintln!(
+                    "retype: agent switch {} -> {} chars (early: {early}), active layout {}",
+                    typed.chars().count(),
+                    converted.chars().count(),
+                    agent.active_layout()
+                ),
+                AgentAction::SwitchLayout { target_language } => {
+                    eprintln!("retype: agent layout switch to {target_language}")
+                }
+            }
+        }
         if secure.get() {
             // Never keep what was typed into a password field or the lock
             // screen, not even partially.
@@ -2471,6 +2498,8 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let mut deferred: Option<Deferred> = None;
     let mut word_offer: Option<WordOffer> = None;
     let mut last_reconcile = Instant::now() - Duration::from_secs(2);
+    let mut heuristic_secure_last = false;
+    let mut auto_switch_last = agent.auto_switch();
     let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
@@ -2650,11 +2679,26 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             continue;
         }
 
+        if debug_enabled() && heuristic_secure_last != agent.heuristic_secure() {
+            heuristic_secure_last = agent.heuristic_secure();
+            if heuristic_secure_last {
+                eprintln!(
+                    "retype: a password-shaped token marked this field secure; \
+                     automatic switching is off until the focus changes"
+                );
+            }
+        }
         let mut discard_deferred = false;
         if event.ctrl || event.alt || event.meta {
             // A modified key can edit more than the mirror shows
             // (Ctrl+Backspace deletes a word), so the mirror is unusable.
             discard_deferred = true;
+            if debug_enabled() && deferred.is_some() {
+                eprintln!(
+                    "retype: discarding the pending run on a modified key ({})",
+                    key_label(&event.key)
+                );
+            }
         } else if let Some(pending) = deferred.as_mut() {
             match &event.key {
                 Key::Char(c) => pending.push(*c),
@@ -2664,6 +2708,12 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 // pending run can still be converted before the key goes on.
                 Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
                     discard_deferred = true;
+                    if debug_enabled() {
+                        eprintln!(
+                            "retype: discarding the pending run on {}",
+                            key_label(&event.key)
+                        );
+                    }
                 }
                 _ => {}
             }
@@ -2835,6 +2885,32 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             };
         }
 
+        if debug_enabled() && auto_switch_last != agent.auto_switch() {
+            auto_switch_last = agent.auto_switch();
+            eprintln!(
+                "retype: automatic switching {}",
+                if auto_switch_last { "on" } else { "off" }
+            );
+        }
+        if debug_enabled() {
+            match &action {
+                AgentAction::None => {}
+                AgentAction::Switch {
+                    typed,
+                    converted,
+                    early,
+                    ..
+                } => eprintln!(
+                    "retype: agent switch {} -> {} chars (early: {early}), active layout {}",
+                    typed.chars().count(),
+                    converted.chars().count(),
+                    agent.active_layout()
+                ),
+                AgentAction::SwitchLayout { target_language } => {
+                    eprintln!("retype: agent layout switch to {target_language}")
+                }
+            }
+        }
         if secure.get() {
             // Never keep what was typed into a password field or the lock
             // screen, not even partially.
@@ -3356,11 +3432,17 @@ pub(crate) fn flush_deferred(
     // The previous paste may still be on its way into the field. Its
     // backspaces would land in front of the inserted text.
     if !input.paste_settled(PASTE_SETTLE) {
+        if debug_enabled() {
+            eprintln!("retype: deferred run waits for the previous paste to settle");
+        }
         *deferred = Some(pending);
         return;
     }
     if !input_is_quiet(input) {
         // New keys are waiting; keep the run and mirror them first.
+        if debug_enabled() {
+            eprintln!("retype: deferred run waits for quiet input");
+        }
         *deferred = Some(pending);
         return;
     }

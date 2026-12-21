@@ -83,7 +83,7 @@ Legend:
 | Windows backend | 🟡 | Hook, layout, injection, tray, hotkeys, autostart, elevation check |
 | macOS backend | 🟡 | Event tap, TIS, CGEvent, AX, secure input, hotkeys, menu bar |
 | Runtime tests on Windows/macOS | ❌ | Needs real machines |
-| 24-hour soak test | 🟠 | The first 24 h run lost input (X11 injection waited for the server after every key); fixed by batching the burst. The re-run lasted the full 24 h with stable RSS (9–22 MB, no growth) but still lost 6 of 334365 typed spaces. The run typed with `xdotool`, which remaps keycodes while the layout changes; with the testbed's XTEST physical typer, 300 s and 600 s soaks and 0–1 ms bursts (character and space counts, plus exact text with auto-switch off) were clean. A 24 h physical-typing run is the remaining gate |
+| 24-hour soak test | 🟠 | The first 24 h run lost input (X11 injection waited for the server after every key); fixed by batching the burst. The re-run lasted the full 24 h with stable RSS (9–22 MB, no growth) but still lost 6 of 334365 typed spaces. The run typed with `xdotool`, which remaps keycodes while the layout changes; with the testbed's XTEST physical typer, 300 s and 600 s soaks, a 30-minute 1 ms burst (597621/597621 characters, flat RSS), and 0–1 ms bursts (character and space counts, plus exact text with auto-switch off) were clean. A 24 h physical-typing run is the remaining gate |
 
 ## What is still required for a full Punto equivalent
 

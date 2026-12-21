@@ -158,6 +158,8 @@ Current in-development version: 0.1.0.
   device and never drops a key from the user's physical keyboard.
 - X11 selection paste restores the clipboard after the target has read it
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
+- The bounded X11 event mirror stops polling when full instead of dropping
+  the event it has just read.
 - Dropping a deferred replacement on an arrow, Escape, or a modified key now
   clears the engine's unapplied undo state and follows the layout that is
   really active, so `arrow-undo` cannot rewrite text that was never injected.

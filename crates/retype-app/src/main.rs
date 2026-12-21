@@ -433,12 +433,9 @@ CONFIG:
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-
     use super::*;
     use retype_agent::{Agent, AgentAction};
     use retype_config::Config;
-    use retype_linux::X11Event;
     use retype_platform::Key;
 
     #[test]
@@ -454,23 +451,6 @@ mod tests {
         .unwrap();
         assert!(matches!(cli.command, Command::Rules));
         assert_eq!(cli.positionals, vec!["add", "внж", "=>", "deny", "exact"]);
-    }
-
-    #[test]
-    fn deferred_event_queue_is_bounded() {
-        let mut queued = VecDeque::new();
-        for index in 0..DEFERRED_EVENT_QUEUE_LIMIT {
-            assert!(push_deferred_event(
-                &mut queued,
-                X11Event::Hotkey(format!("test-{index}"))
-            ));
-        }
-        assert_eq!(queued.len(), DEFERRED_EVENT_QUEUE_LIMIT);
-        assert!(!push_deferred_event(
-            &mut queued,
-            X11Event::Hotkey("overflow".into())
-        ));
-        assert_eq!(queued.len(), DEFERRED_EVENT_QUEUE_LIMIT);
     }
 
     #[test]

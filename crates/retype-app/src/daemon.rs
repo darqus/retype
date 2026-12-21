@@ -1843,11 +1843,17 @@ pub(crate) fn x11_wait_for_release(
 ) -> bool {
     let deadline = Instant::now() + Duration::from_millis(1000);
     loop {
-        while let Ok(Some(event)) = platform.poll_event() {
-            if !push_deferred_event(queued, event) {
-                eprintln!("retype: deferred X11 event queue overflow; replacement abandoned");
-                return false;
+        // Never take an event out of the connection without room for it:
+        // dropping it would lose the user's key.
+        while queued.len() < DEFERRED_EVENT_QUEUE_LIMIT {
+            match platform.poll_event() {
+                Ok(Some(event)) => queued.push_back(event),
+                Ok(None) | Err(_) => break,
             }
+        }
+        if queued.len() >= DEFERRED_EVENT_QUEUE_LIMIT {
+            eprintln!("retype: deferred X11 event queue overflow; replacement abandoned");
+            return false;
         }
         let mut released = false;
         for event in queued.iter() {
@@ -1888,10 +1894,15 @@ pub(crate) fn x11_input_is_quiet(
         return false;
     }
     thread::sleep(Duration::from_millis(12));
-    while let Ok(Some(event)) = platform.poll_event() {
-        if !push_deferred_event(queued, event) {
-            return false;
+    // Leave the remaining events in the connection when the queue is full.
+    while queued.len() < DEFERRED_EVENT_QUEUE_LIMIT {
+        match platform.poll_event() {
+            Ok(Some(event)) => queued.push_back(event),
+            Ok(None) | Err(_) => break,
         }
+    }
+    if queued.len() >= DEFERRED_EVENT_QUEUE_LIMIT {
+        return false;
     }
     !platform.key_held()
         && !queued.iter().any(|event| {
@@ -2962,15 +2973,6 @@ pub(crate) const REPLACEMENT_IDLE: Duration = Duration::from_millis(120);
 
 /// Maximum X11 events mirrored while a deferred replacement is pending.
 pub(crate) const DEFERRED_EVENT_QUEUE_LIMIT: usize = 256;
-
-pub(crate) fn push_deferred_event(queued: &mut VecDeque<X11Event>, event: X11Event) -> bool {
-    if queued.len() >= DEFERRED_EVENT_QUEUE_LIMIT {
-        false
-    } else {
-        queued.push_back(event);
-        true
-    }
-}
 
 /// How long a paste needs to reach the field before the next replacement.
 pub(crate) const PASTE_SETTLE: Duration = Duration::from_millis(200);

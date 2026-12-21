@@ -702,6 +702,11 @@ impl SettingsApp {
             ),
             ("shift-switch", "Switch with Shift", "Переключать по Shift"),
             (
+                "early-switch",
+                "Switch before the word ends (experimental)",
+                "Переключать до конца слова (экспериментально)",
+            ),
+            (
                 "alt-tap-undo",
                 "Alt tap undoes the last switch",
                 "Одиночный Alt отменяет переключение",

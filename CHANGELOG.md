@@ -162,6 +162,11 @@ Current in-development version: 0.1.0.
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - The bounded X11 event mirror stops polling when full instead of dropping
   the event it has just read.
+- Early switching before the word ends is now opt-in (`early-switch = true`,
+  off by default): it replaces text while the key that triggered it is still
+  held, which can lose a character.
+- The field scan only accepts editable focused objects, so a terminal
+  scrollback or a document view is not mistaken for the input field.
 - Manual conversion handles words typed with punctuation keys (`hf,jnftn`
   becomes `работает`); addresses, identifiers and secrets are still refused.
 - The active layout can be set by language tag as well as by id, so a user

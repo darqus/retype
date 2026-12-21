@@ -178,6 +178,11 @@ pub struct Config {
     pub alt_tap_undo: bool,
     /// Pressing an arrow key right after an automatic switch reverts it.
     pub arrow_undo: bool,
+    /// Switch the layout before the word ends when the prefix is hopeless.
+    ///
+    /// Opt-in: the replacement runs while the key that triggered it is still
+    /// held, and a backend can lose the injected key in that window.
+    pub early_switch: bool,
     /// Switch the layout to the converted selection's language.
     pub selection_layout: bool,
     /// Suppress hotkey actions while automatic switching is off.
@@ -290,6 +295,7 @@ impl Default for Config {
             // feature is opt-in until the platform can suppress or serialize
             // the original arrow event. It is safe on Wayland/evdev backends.
             arrow_undo: false,
+            early_switch: false,
             selection_layout: true,
             ignore_hotkeys_paused: false,
             update_check: false,
@@ -492,6 +498,7 @@ impl Config {
             "shift-switch" => self.shift_switch = parse_bool(line, value)?,
             "alt-tap-undo" => self.alt_tap_undo = parse_bool(line, value)?,
             "arrow-undo" => self.arrow_undo = parse_bool(line, value)?,
+            "early-switch" => self.early_switch = parse_bool(line, value)?,
             "selection-layout" => self.selection_layout = parse_bool(line, value)?,
             "ignore-hotkeys-paused" => self.ignore_hotkeys_paused = parse_bool(line, value)?,
             "update-check" => self.update_check = parse_bool(line, value)?,
@@ -658,6 +665,7 @@ impl Config {
             "shift-switch" => Some(self.shift_switch.to_string()),
             "alt-tap-undo" => Some(self.alt_tap_undo.to_string()),
             "arrow-undo" => Some(self.arrow_undo.to_string()),
+            "early-switch" => Some(self.early_switch.to_string()),
             "selection-layout" => Some(self.selection_layout.to_string()),
             "ignore-hotkeys-paused" => Some(self.ignore_hotkeys_paused.to_string()),
             "update-check" => Some(self.update_check.to_string()),
@@ -742,6 +750,7 @@ impl Config {
             self.ignore_hotkeys_paused
         ));
         out.push_str(&format!("arrow-undo = {}\n", self.arrow_undo));
+        out.push_str(&format!("early-switch = {}\n", self.early_switch));
         out.push_str(&format!("update-check = {}\n", self.update_check));
         out.push_str(&format!("update-url = {}\n", self.update_url));
         out.push_str(&format!("update-key = {}\n", self.update_key));
@@ -1472,6 +1481,14 @@ exclude-folder = /opt/games
             Config::parse("# only a comment\n\n").unwrap(),
             Config::default()
         );
+    }
+
+    #[test]
+    fn early_switch_is_opt_in_and_round_trips() {
+        let mut config = Config::default();
+        assert!(!config.early_switch);
+        config.set("early-switch", "true").unwrap();
+        assert!(Config::parse(&config.to_text()).unwrap().early_switch);
     }
 
     #[test]

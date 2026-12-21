@@ -2462,7 +2462,8 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     // Early decisions need the layout to change before the next key, and the
     // switch is only confirmed with the exact layout from the Shell extension.
     agent.set_early_switch(
-        config.injection == InjectionMode::LayoutSwitch
+        config.early_switch
+            && config.injection == InjectionMode::LayoutSwitch
             && retype_wayland::layout_group::exact_source_available(),
     );
     let mut last_context_check = Instant::now() - Duration::from_secs(1);

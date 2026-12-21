@@ -36,7 +36,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | Token buffering | ✅ |  |
 | Layout pair restriction | ✅ |  |
 | Plausibility-based detection | ✅ | `retype verify` sweeps bundled and installed system dictionaries; known dictionary words are scored without heuristic penalties |
-| Early and deferred decisions | ✅ | The engine switches early on a hopeless prefix only when the daemon can switch the layout immediately (layout-switch mode with the exact layout source); a prefix that can still become a matching rule or snippet waits for the boundary, weak evidence waits for a boundary, and a one-character prefix never switches early. A completed one-letter token follows the dictionary rule, so `f ` becomes `а` while `a ` stays |
+| Early and deferred decisions | 🟠 | Early switching on a hopeless prefix is opt-in (`early-switch = true`) and additionally needs layout-switch mode with the exact layout source; it is off by default because it replaces text while the triggering key is still held. A prefix that can still become a matching rule or snippet waits for the boundary, weak evidence waits for a boundary, and a one-character prefix never switches early. A completed one-letter token follows the dictionary rule, so `f ` becomes `а` while `a ` stays |
 | Conservative token shapes | ✅ |  |
 | Case and surrounding text preservation | ✅ |  |
 | Switch execution order | ✅ |  |

@@ -1101,8 +1101,10 @@ impl WaylandInput {
         let target: usize = id
             .parse()
             .map_err(|_| PlatformError::new(format!("invalid layout id `{id}`")))?;
-        if self.current_group()? == target {
-            self.group = target;
+        // Trust the daemon's confirmed group for the early return. The external
+        // compositor source can lag or be stale; a wrong "already there" would
+        // skip the toggle and leave the compositor on the opposite layout.
+        if self.group == target {
             let _ = self.keymap.x11_mut().set_group(target);
             return Ok(());
         }

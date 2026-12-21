@@ -167,6 +167,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- A Backspace while a conversion was pending now discards that run instead
+  of applying it afterwards. The replacement retyped the word and undid the
+  deletion, so Backspace looked broken whenever auto-switching was about to
+  convert.
 - A password-shaped token only arms the heuristic secure guard until a plain
   word shows the field is ordinary prose (or the focus changes). A false
   positive used to disable automatic switching for the whole application

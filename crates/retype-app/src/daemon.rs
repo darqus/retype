@@ -1526,8 +1526,10 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 match &event.key {
                     Key::Char(c) => pending.push(*c),
                     Key::Space => pending.push(' '),
-                    Key::Backspace => pending.backspace(),
-                    Key::Enter
+                    // The user is editing: applying the run afterwards would
+                    // retype the word and undo their deletion.
+                    Key::Backspace
+                    | Key::Enter
                     | Key::Tab
                     | Key::ArrowLeft
                     | Key::ArrowRight
@@ -2703,10 +2705,16 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             match &event.key {
                 Key::Char(c) => pending.push(*c),
                 Key::Space => pending.push(' '),
-                Key::Backspace => pending.backspace(),
+                // Backspace means the user is editing: applying the run
+                // afterwards would retype the word and undo the deletion.
                 // Enter/Tab are handled after the token is evaluated, so a
                 // pending run can still be converted before the key goes on.
-                Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
+                Key::Backspace
+                | Key::ArrowLeft
+                | Key::ArrowRight
+                | Key::ArrowUp
+                | Key::ArrowDown
+                | Key::Escape => {
                     discard_deferred = true;
                     if debug_enabled() {
                         eprintln!(
@@ -3295,6 +3303,7 @@ impl Deferred {
         self.tail.push(c);
     }
 
+    #[cfg(test)]
     pub(crate) fn backspace(&mut self) {
         self.raw.pop();
         self.converted.pop();

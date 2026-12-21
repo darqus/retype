@@ -162,6 +162,13 @@ Current in-development version: 0.1.0.
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - The bounded X11 event mirror stops polling when full instead of dropping
   the event it has just read.
+- Manual conversion handles words typed with punctuation keys (`hf,jnftn`
+  becomes `работает`); addresses, identifiers and secrets are still refused.
+- The active layout can be set by language tag as well as by id, so a user
+  layout whose id differs from its language stays in sync with the OS.
+- `scripts/dev-sync.sh` resolves the configured target directory, installs the
+  fresh binary to `~/.local/bin/retype`, and only restarts a daemon that is
+  already running.
 - The field check retries while the AT-SPI snapshot lags behind the typed
   text (up to 500 ms) instead of dropping the conversion under load; a caret
   that is genuinely elsewhere is still refused at once.

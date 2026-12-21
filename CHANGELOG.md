@@ -162,6 +162,9 @@ Current in-development version: 0.1.0.
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - The bounded X11 event mirror stops polling when full instead of dropping
   the event it has just read.
+- The field check retries while the AT-SPI snapshot lags behind the typed
+  text (up to 500 ms) instead of dropping the conversion under load; a caret
+  that is genuinely elsewhere is still refused at once.
 - Dropping a deferred replacement on an arrow, Escape, or a modified key now
   clears the engine's unapplied undo state and follows the layout that is
   really active, so `arrow-undo` cannot rewrite text that was never injected.

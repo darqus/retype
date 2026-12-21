@@ -793,6 +793,19 @@ mod tests {
     }
 
     #[test]
+    fn a_lagging_field_is_retried_but_a_moved_caret_is_not() {
+        // The accessibility client may still be behind the keys.
+        assert!(field_lags("ghbdtn ", "ghbdt"));
+        assert!(field_lags("ghbdtn ", "ghbdtn"));
+        assert!(field_lags("ghbdtn ", "xx ghbdt"));
+        // Anything else means the caret is somewhere else.
+        assert!(!field_lags("ghbdtn ", "ghbdtn x"));
+        assert!(!field_lags("ghbdtn ", "команда"));
+        assert!(!field_lags("ghbdtn ", "hello "));
+        assert!(!field_lags("ghbdtn ", ""));
+    }
+
+    #[test]
     fn syncs_layout_on_token_terminators() {
         assert!(needs_layout_sync(&Key::Space));
         assert!(needs_layout_sync(&Key::Enter));

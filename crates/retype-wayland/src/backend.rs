@@ -180,10 +180,11 @@ impl WaylandInput {
                 "Wayland input: no readable keyboard devices",
             ));
         }
-        let owns_input = take_input_ownership(&grab_fds);
-        if owns_input {
-            eprintln!("retype: owning the input path (keyboards grabbed)");
-        }
+        // The keyboards stay with the compositor. Owning the input path
+        // makes every keystroke depend on this process forwarding it, and a
+        // single lost event means a lost key. A replacement grabs the
+        // keyboard only for its own bounded duration.
+        let owns_input = false;
         watch_keyboards(
             sender.clone(),
             opened,
@@ -1450,39 +1451,6 @@ fn drain_device(fd: &OwnedFd) {
             break;
         }
     }
-}
-
-/// Grab every keyboard for the backend's lifetime.
-///
-/// The backend then forwards every event itself, so the focused application
-/// cannot consume a key between a decision and its replacement. Returns
-/// false, leaving the observe-only path in place, when any device cannot be
-/// grabbed.
-fn take_input_ownership(grab_fds: &Arc<Mutex<Vec<OwnedFd>>>) -> bool {
-    let Ok(fds) = grab_fds.lock() else {
-        return false;
-    };
-    if fds.is_empty() {
-        return false;
-    }
-    let mut grabbed = 0usize;
-    for fd in fds.iter() {
-        // SAFETY: `fd` is an open descriptor owned by the vector, and
-        // EVIOCGRAB takes an integer argument.
-        if unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) } == 0 {
-            drain_device(fd);
-            grabbed += 1;
-        }
-    }
-    if grabbed == fds.len() {
-        return true;
-    }
-    // Partial ownership would duplicate some keys, so keep observing instead.
-    for fd in fds.iter() {
-        // SAFETY: as above; releasing takes no pointer argument.
-        unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
-    }
-    false
 }
 
 /// Whether a synthetic press must cycle the key first.

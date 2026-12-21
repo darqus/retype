@@ -560,42 +560,6 @@ impl WaylandInput {
         busy
     }
 
-    /// Grab the physical keyboards so the focused app stops receiving keys
-    /// while a replacement is injected. Returns false when nothing was
-    /// grabbed.
-    pub fn grab(&mut self) -> bool {
-        if self.grab_holds > 0 {
-            self.grab_holds += 1;
-            return true;
-        }
-        if self.owns_input {
-            // The keyboards are already grabbed for the backend's lifetime;
-            // only the nested hold is tracked, so `ungrab` keeps the grab.
-            self.grab_holds = 1;
-            self.grab_started = Some(Instant::now());
-            return true;
-        }
-        let mut grabbed = false;
-        let fds = Arc::clone(&self.grab_fds);
-        let Ok(fds) = fds.lock() else {
-            return false;
-        };
-        for fd in fds.iter() {
-            // SAFETY: `fd` is an open descriptor owned by the vector, and
-            // EVIOCGRAB takes an integer argument rather than a pointer.
-            let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
-            if result == 0 {
-                grabbed = true;
-                drain_device(fd);
-            }
-        }
-        if grabbed {
-            self.grab_holds = 1;
-            self.grab_started = Some(Instant::now());
-        }
-        grabbed
-    }
-
     /// Release one keyboard grab; the keyboard is released at the last one.
     pub fn ungrab(&mut self) {
         if self.grab_holds == 0 {
@@ -639,30 +603,12 @@ impl WaylandInput {
 
     /// Take the keyboard for a whole replacement.
     ///
-    /// Returns the keys that were queued before the grab, so the caller can
-    /// hand them to [`Self::release_input`] afterwards. `None` when no
-    /// keyboard could be grabbed: input keeps flowing and the replacement
-    /// runs best-effort.
+    /// Never grabs it. While this process owns the keyboard every keystroke
+    /// depends on it forwarding the event, and one stuck replacement blocks
+    /// the whole keyboard. The replacement runs best-effort instead, and a
+    /// conversion only starts once the input went quiet.
     pub fn hold_input(&mut self) -> Option<Vec<RawKey>> {
-        if self.owns_input {
-            // Input is already serialized: keys typed during the replacement
-            // stay queued and are forwarded in order afterwards.
-            return None;
-        }
-        let mut before: Vec<RawKey> = self.agent_pending.drain(..).map(|(raw, _)| raw).collect();
-        before.extend(self.pending.drain(..));
-        before.extend(self.take_pending());
-        if before.len() > HELD_KEY_QUEUE_LIMIT {
-            eprintln!("retype: held-key queue overflow before replacement; input was not grabbed");
-            // Put them back: they were already taken out of the queue.
-            self.push_back(before);
-            return None;
-        }
-        if !self.grab() {
-            self.push_back(before);
-            return None;
-        }
-        Some(before)
+        None
     }
 
     /// Release the keyboard and replay everything typed meanwhile in order.
@@ -1298,7 +1244,6 @@ impl TextInjector for WaylandInput {
         // which is injected after this method returns. With ownership the
         // main loop forwards them after the whole transaction; without it
         // release_input replays everything captured under the grab.
-        let _ = self.grab();
         let mut result = Ok(());
         for _ in 0..count {
             if let Err(error) = self.tap(KeyCode::KEY_BACKSPACE) {
@@ -1306,7 +1251,6 @@ impl TextInjector for WaylandInput {
                 break;
             }
         }
-        self.ungrab();
         result
     }
 

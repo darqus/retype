@@ -77,9 +77,9 @@ pub struct Engine {
     /// terminator: space is always safe; Enter/Tab need input ownership,
     /// where the backend holds the key until the replacement is done.
     switch_terminators: HashSet<char>,
-    /// Whether the last completed token looked like a password. The agent uses
-    /// this to mark the current field as heuristically secure.
-    password_shape_seen: bool,
+    /// Shape of the last completed token. The agent uses it to decide
+    /// whether the current field looks like a password field.
+    token_shape: TokenShape,
     /// Offer repeated unknown words for the user's dictionary.
     learn_words: bool,
     word_learning: WordLearning,
@@ -87,6 +87,18 @@ pub struct Engine {
     pending_learn: Option<String>,
     /// The last token that ended, for the daemon's field check.
     last_token: Option<String>,
+}
+
+/// What the last completed token looked like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TokenShape {
+    /// Says nothing about the field.
+    #[default]
+    Neutral,
+    /// Letters with digits, or mixed case with symbols: likely a password.
+    PasswordLike,
+    /// A plain alphabetic word, which a password field rarely contains.
+    PlainWord,
 }
 
 impl Engine {
@@ -122,7 +134,7 @@ impl Engine {
             snippet_trigger: SnippetTrigger::Space,
             snippet_terminators: HashSet::from([' ']),
             switch_terminators: HashSet::from([' ']),
-            password_shape_seen: false,
+            token_shape: TokenShape::Neutral,
             learn_words: false,
             word_learning: WordLearning::default(),
             pending_learn: None,
@@ -266,10 +278,9 @@ impl Engine {
         &self.snippet_terminators
     }
 
-    /// Whether the last completed token looked like a password, and clear the
-    /// latch.
-    pub fn take_password_shape_seen(&mut self) -> bool {
-        std::mem::take(&mut self.password_shape_seen)
+    /// Shape of the last completed token, clearing the latch.
+    pub fn take_token_shape(&mut self) -> TokenShape {
+        std::mem::take(&mut self.token_shape)
     }
 
     /// Characters in the current token.
@@ -311,7 +322,7 @@ impl Engine {
         self.last_switch = None;
         match self.buffer.push(c) {
             Some(token) => {
-                self.password_shape_seen = looks_like_password(&token.core);
+                self.token_shape = token_shape(&token.core);
                 let core = token.core.clone();
                 self.last_token = Some(core.clone());
                 let action = self.evaluate(token, true);
@@ -332,7 +343,7 @@ impl Engine {
 
     /// Count a completed token when it may deserve a dictionary entry.
     fn record_learnable(&mut self, token: &str, action: &EngineAction) {
-        if !self.learn_words || self.password_shape_seen {
+        if !self.learn_words || self.token_shape == TokenShape::PasswordLike {
             return;
         }
         if !matches!(action, EngineAction::None) {
@@ -400,7 +411,9 @@ impl Engine {
     /// automatic switching is disabled.
     pub fn observe_char(&mut self, c: char) {
         self.last_switch = None;
-        let _ = self.buffer.push(c);
+        if let Some(token) = self.buffer.push(c) {
+            self.token_shape = token_shape(&token.core);
+        }
     }
 
     /// Feed a Backspace without letting the engine decide.
@@ -866,6 +879,17 @@ fn with_cursor(action: EngineAction, cursor_from_end: Option<usize>) -> EngineAc
 fn is_abbreviation(text: &str) -> bool {
     let count = text.chars().count();
     (2..=4).contains(&count) && text.chars().all(|c| c.is_uppercase())
+}
+
+/// Classify a completed token for the field heuristics.
+fn token_shape(core: &str) -> TokenShape {
+    if looks_like_password(core) {
+        TokenShape::PasswordLike
+    } else if core.chars().count() >= 2 && core.chars().all(char::is_alphabetic) {
+        TokenShape::PlainWord
+    } else {
+        TokenShape::Neutral
+    }
 }
 
 /// True when a token contains both Latin and Cyrillic letters.

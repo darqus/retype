@@ -156,6 +156,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- A password-shaped token only arms the heuristic secure guard until a plain
+  word shows the field is ordinary prose (or the focus changes). A false
+  positive used to disable automatic switching for the whole application
+  until the focus moved, which in a Wayland session could be never.
 - The agent follows the layout group that the backend actually used to
   translate each key, so a lagging external layout source cannot make it
   convert in the wrong direction or stop switching.

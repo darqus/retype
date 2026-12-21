@@ -383,7 +383,22 @@ impl Agent {
     pub fn on_key(&mut self, event: KeyEvent) -> AgentAction {
         if self.excluded || self.is_secure() {
             self.script = Script::Unknown;
-            self.engine.reset();
+            if self.heuristic_secure && !self.secure && !self.excluded {
+                // Keep observing token shapes: one plain word proves this is
+                // not a password field, and a guard that never lifts would
+                // disable switching for the whole application.
+                match &event.key {
+                    Key::Char(c) => self.engine.observe_char(*c),
+                    Key::Space => self.engine.observe_char(' '),
+                    Key::Backspace => self.engine.observe_backspace(),
+                    _ => {}
+                }
+                if self.engine.take_token_shape() == retype_core::engine::TokenShape::PlainWord {
+                    self.heuristic_secure = false;
+                }
+            } else {
+                self.engine.reset();
+            }
             return AgentAction::None;
         }
         match &event.key {
@@ -554,12 +569,22 @@ impl Agent {
             self.script = Script::Unknown;
         }
 
-        if self.engine.take_password_shape_seen() {
-            // A completed token looked like a password; treat the current
-            // field as secure until focus changes.
-            self.heuristic_secure = true;
-            self.engine.reset();
-            return AgentAction::None;
+        match self.engine.take_token_shape() {
+            retype_core::engine::TokenShape::PasswordLike => {
+                // A completed token looked like a password; treat the current
+                // field as secure until it shows ordinary prose again or the
+                // focus changes.
+                self.heuristic_secure = true;
+                self.engine.reset();
+                return AgentAction::None;
+            }
+            retype_core::engine::TokenShape::PlainWord => {
+                // A password field rarely contains plain words; keeping the
+                // guard would silently disable switching for the whole app
+                // after one false positive.
+                self.heuristic_secure = false;
+            }
+            retype_core::engine::TokenShape::Neutral => {}
         }
 
         match action {
@@ -1027,8 +1052,24 @@ mod tests {
         // A password-shaped token is not switched and arms heuristic secure.
         assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
         assert!(agent.is_secure());
-        // Subsequent normal-looking words in the same field are also blocked.
+        // Another password-shaped token keeps it armed.
+        assert_eq!(typed(&mut agent, "abc123 "), AgentAction::None);
+        assert!(agent.is_secure());
+    }
+
+    #[test]
+    fn a_plain_word_lifts_the_password_heuristic() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
+        assert!(agent.is_secure());
+        // A normal word proves the field is prose; the space that ends it is
+        // swallowed while the guard lifts.
         assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
+        assert!(!agent.is_secure());
+        assert!(matches!(
+            typed(&mut agent, "ghbdtn "),
+            AgentAction::Switch { .. }
+        ));
     }
 
     #[test]

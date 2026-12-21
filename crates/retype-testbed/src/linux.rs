@@ -166,6 +166,9 @@ fn type_x11(args: &[String]) -> Result<(), String> {
         typer.type_char(c)?;
         thread::sleep(Duration::from_millis(delay));
     }
+    // The process exits right after this: make sure the server processed
+    // every press and release, or a pending key can stay down and repeat.
+    typer.sync()?;
     Ok(())
 }
 
@@ -755,6 +758,12 @@ impl PhysicalTyper {
             keys,
             shift,
         })
+    }
+
+    fn sync(&self) -> Result<(), String> {
+        use x11rb::wrapper::ConnectionExt as _;
+
+        self.conn.sync().map_err(|error| error.to_string())
     }
 
     fn press(&self, keycode: u8, press: bool) -> Result<(), String> {

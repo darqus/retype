@@ -15,6 +15,11 @@ set -u
 seconds=${1:-60}
 daemon=${2:-target/release/retype}
 testbed=${3:-}
+# Delay between keys; a small value is a much harsher burst.
+delay=${RETYPE_SOAK_DELAY:-50}
+# With auto-switch off the window text must match the typed text exactly,
+# which checks every character, not only the space count.
+auto=${RETYPE_SOAK_AUTO_SWITCH:-true}
 work=${TMPDIR:-/tmp}/opencode/soak-$$
 
 # Re-run inside a private session bus: the daemon needs an accessibility bus
@@ -50,7 +55,7 @@ if [ -n "$a11y" ] && [ -n "$registryd" ]; then
 fi
 # Paste injection keeps the X keymap stable, so xdotool always types the
 # phrase it was given even while conversions happen.
-printf 'indicator = false\nsound = false\nauto-switch = true\ninjection = paste\n' \
+printf 'indicator = false\nsound = false\nauto-switch = %s\ninjection = paste\n' "$auto" \
     >"$work/config/retype/config.conf"
 
 display=:90
@@ -119,6 +124,7 @@ phrases=(
 rss_min=0
 rss_max=0
 typed_spaces=0
+: >"$work/expected.txt"
 start=$(date +%s)
 index=0
 last_sample=0
@@ -132,6 +138,7 @@ while :; do
     fi
     phrase=${phrases[$((index % ${#phrases[@]}))]}
     index=$((index + 1))
+    printf '%s\n' "$phrase" >>"$work/expected.txt"
     # Never type into a window that lost the focus. In a synthetic Xvfb
     # session focus can drift briefly, so try to restore it a few times
     # before giving up.
@@ -151,9 +158,9 @@ while :; do
     if [ -n "$testbed" ] && [ -x "$testbed" ]; then
         # XTEST with physical keycodes; the newline both ends the token and
         # flushes the pty line buffer.
-        "$testbed" xtype "${phrase}"$'\n' 50 >/dev/null 2>&1 || true
+        "$testbed" xtype "${phrase}"$'\n' "$delay" >/dev/null 2>&1 || true
     else
-        xdotool type --delay 50 "$phrase" >/dev/null 2>&1 || true
+        xdotool type --delay "$delay" "$phrase" >/dev/null 2>&1 || true
         # A newline flushes the pty's canonical line buffer to `cat`.
         xdotool key Return >/dev/null 2>&1 || true
     fi
@@ -171,16 +178,35 @@ while :; do
 done
 
 sleep 1
-received_spaces=$(tr -cd ' ' <"$work/typed.txt" | wc -c)
 echo "ran ${seconds}s: ${index} phrases, RSS ${rss_min}..${rss_max} kB"
-echo "spaces typed=${typed_spaces} received=${received_spaces}"
-if [ "$typed_spaces" -ne "$received_spaces" ]; then
-    if [ "$received_spaces" -lt "$typed_spaces" ]; then
-        echo "FAILED: input was lost"
-    else
-        echo "FAILED: input was duplicated"
+if [ "$auto" = "false" ]; then
+    if ! cmp -s "$work/expected.txt" "$work/typed.txt"; then
+        echo "FAILED: the received text differs from the typed text"
+        diff <(head -c 400 "$work/expected.txt") <(head -c 400 "$work/typed.txt") | head -10
+        exit 1
     fi
-    exit 1
+    echo "exact text match: $(wc -c <"$work/typed.txt") bytes"
+else
+    # Conversions replace one grapheme with one character, so the character
+    # count must match even when the layout changed: this catches a lost
+    # letter that the space count would miss.
+    expected_chars=$(wc -m <"$work/expected.txt")
+    received_chars=$(wc -m <"$work/typed.txt")
+    echo "characters typed=${expected_chars} received=${received_chars}"
+    if [ "$expected_chars" -ne "$received_chars" ]; then
+        echo "FAILED: character count differs"
+        exit 1
+    fi
+    received_spaces=$(tr -cd ' ' <"$work/typed.txt" | wc -c)
+    echo "spaces typed=${typed_spaces} received=${received_spaces}"
+    if [ "$typed_spaces" -ne "$received_spaces" ]; then
+        if [ "$received_spaces" -lt "$typed_spaces" ]; then
+            echo "FAILED: input was lost"
+        else
+            echo "FAILED: input was duplicated"
+        fi
+        exit 1
+    fi
 fi
 if ! kill -0 "$daemon_pid" 2>/dev/null; then
     echo "FAILED: the daemon is not running at the end"

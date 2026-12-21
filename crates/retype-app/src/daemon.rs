@@ -3442,6 +3442,47 @@ pub(crate) fn field_allows(typed: &str, before_caret: &str) -> bool {
     field_text::effective_typed(typed, before_caret) == Some(typed)
 }
 
+/// Whether the field snapshot is a prefix of the text just typed.
+///
+/// The accessibility client can lag behind keys the application has not
+/// processed yet, especially under load. That is different from a caret
+/// somewhere else, which must be refused at once.
+pub(crate) fn field_lags(typed: &str, before_caret: &str) -> bool {
+    let typed: Vec<char> = typed.chars().collect();
+    let before: Vec<char> = before_caret.trim_end().chars().collect();
+    let longest = typed.len().min(before.len());
+    // Two characters of overlap are enough to tell a lagging snapshot from a
+    // caret that is simply somewhere else.
+    (2..=longest)
+        .rev()
+        .any(|k| before[before.len() - k..] == typed[..k])
+}
+
+/// Check the field before deleting text, waiting briefly while it lags.
+///
+/// Returns false only when the replacement must not run. A missing snapshot
+/// keeps the historical blind behavior.
+pub(crate) fn field_ready(field: &field_text::FieldText, typed: &str, timeout: Duration) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        let Some(snapshot) = field.around_caret(verify_window(typed), timeout) else {
+            return true;
+        };
+        if snapshot.read_only {
+            eprintln!("retype: the field is read-only; skipping replacement");
+            return false;
+        }
+        if field_allows(typed, &snapshot.before_caret) {
+            return true;
+        }
+        if !field_lags(typed, &snapshot.before_caret) || Instant::now() >= deadline {
+            eprintln!("retype: field does not end with the typed text; skipping replacement");
+            return false;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Mirror one key and the resulting action into the diary. Returns whether a
 /// record was written.
 pub(crate) fn feed_diary(
@@ -3500,17 +3541,8 @@ pub(crate) fn apply_switch_wayland(
     // skipped replacement, never a wrong deletion. One check: the input loop
     // is blocked while it waits.
     if let Some(field) = field_text {
-        if let Some(snapshot) =
-            field.around_caret(verify_window(&typed), Duration::from_millis(100))
-        {
-            if snapshot.read_only {
-                eprintln!("retype: the field is read-only; skipping replacement");
-                return false;
-            }
-            if !field_allows(&typed, &snapshot.before_caret) {
-                eprintln!("retype: field does not end with the typed text; skipping replacement");
-                return false;
-            }
+        if !field_ready(field, &typed, Duration::from_millis(100)) {
+            return false;
         }
     }
     let Some(target_layout) = group_for_language(input, &target_language) else {
@@ -3607,17 +3639,8 @@ pub(crate) fn apply_switch(
         cursor_from_end,
     } = switch;
     if let Some(field) = field_text {
-        if let Some(snapshot) =
-            field.around_caret(verify_window(&typed), Duration::from_millis(200))
-        {
-            if snapshot.read_only {
-                eprintln!("retype: the field is read-only; skipping replacement");
-                return;
-            }
-            if !field_allows(&typed, &snapshot.before_caret) {
-                eprintln!("retype: field does not end with the typed text; skipping replacement");
-                return;
-            }
+        if !field_ready(field, &typed, Duration::from_millis(200)) {
+            return;
         }
     }
     if debug_text_enabled() {

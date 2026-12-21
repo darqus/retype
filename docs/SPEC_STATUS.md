@@ -190,7 +190,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Delete-and-retype replacement | ✅ |  |
-| Preflight editability check | 🟡 | Linux skips an AT-SPI object that reports read-only and checks the text before the caret; Windows uses UI Automation plus a Win32 fallback; macOS checks the focused AX text control's settable value. Live field coverage is platform-dependent |
+| Preflight editability check | 🟡 | Linux skips an AT-SPI object that reports read-only and checks the text before the caret; a snapshot that merely lags behind the typed text (the client is behind the keys) is retried for up to 500 ms instead of dropping the switch. Windows uses UI Automation plus a Win32 fallback; macOS checks the focused AX text control's settable value. Live field coverage is platform-dependent |
 | Injected-event guard | 🟡 | Linux: X11 marks raw events from the XTEST device as synthetic and the guard never drops events from a physical keyboard; Wayland excludes the virtual device. Windows uses its injected-event flag; the macOS tap drops events tagged with `kCGEventSourceUserData`, but macOS is not runtime-tested |
 | Input serialization during replacement | ✅ | The Wayland backend owns input, holds keys pressed during a replacement in a bounded queue, and replays them in order afterwards (overflow abandons the replay and lets the OS deliver); X11 events queue in the server, and the daemon's bounded mirror stops polling when full instead of dropping an event. Replacements also wait for the triggering key's release and a typing pause |
 | Transaction timeout and rollback | ✅ |  |

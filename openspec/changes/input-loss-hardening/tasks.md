@@ -78,6 +78,12 @@
   checks the character count in auto-switch mode and the whole text when
   auto-switch is off; `RETYPE_SOAK_DELAY` and `RETYPE_SOAK_AUTO_SWITCH` select
   the mode. Two soaks must not run in parallel: they race for the X display.
+- 2026-12-21: under a load of half the CPU cores the slow-typing suite failed
+  because the AT-SPI field snapshot lagged behind the typed keys and the
+  preflight check dropped every conversion. The check now retries while the
+  snapshot is a prefix of the typed text (bounded to 500 ms). The suite then
+  passed twice under the same load, and a 120 s soak at a 1 ms delay under
+  load was clean (57947/57947 characters, 10582/10582 spaces, flat RSS).
 - 2026-12-20: no swallowed injected event was reproduced after the startup fix.
   The earlier `ghивет как дела` failure was the daemon missing the first four
   keys at startup, not a lost injected event. The xdotool-based soak remains

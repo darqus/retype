@@ -3294,15 +3294,30 @@ pub(crate) fn drop_deferred(
     deferred: &mut Option<Deferred>,
     actual_layout: Option<String>,
 ) {
-    let unapplied = deferred
+    let needs_reset = deferred
         .as_ref()
-        .is_some_and(|pending| pending.valid && pending.raw != pending.converted);
+        .is_some_and(|pending| !pending.valid || pending.raw != pending.converted);
     *deferred = None;
-    if !unapplied {
+    if !needs_reset {
         return;
     }
     agent.reset();
     if let Some(language) = actual_layout {
+        agent.set_active_layout(&language);
+    }
+}
+
+/// Drop the engine mirror after a run did not reach the field.
+///
+/// The actual layout comes from the backend, not from the engine: the
+/// conversion may have assumed a layout switch that never happened.
+fn reset_agent_to_actual_layout(input: &mut WaylandInput, agent: &mut Agent) {
+    let actual = input
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    agent.reset();
+    if let Some(language) = actual {
         agent.set_active_layout(&language);
     }
 }
@@ -3322,6 +3337,7 @@ pub(crate) fn flush_deferred(
     };
     if !pending.valid {
         eprintln!("retype: deferred mirror drifted; dropping the pending run");
+        reset_agent_to_actual_layout(input, agent);
         return;
     }
     // The unconverted tail was pasted as it is and is already in the field.
@@ -3379,7 +3395,7 @@ pub(crate) fn flush_deferred(
         // The field still holds the raw text. Keeping the converted mirror
         // would make the next replacement delete the wrong count.
         eprintln!("retype: deferred replacement failed; dropping the pending run");
-        agent.cancel_last_action();
+        reset_agent_to_actual_layout(input, agent);
         *deferred = None;
     }
 }
@@ -3425,7 +3441,7 @@ fn flush_before_enter(
         .is_some_and(|pending| pending.valid && pending.raw != pending.converted)
     {
         // The text was never replaced; keep engine state aligned with the field.
-        agent.cancel_last_action();
+        reset_agent_to_actual_layout(input, agent);
     }
     *deferred = None;
 }
@@ -3949,6 +3965,23 @@ mod tests {
         assert!(agent.can_undo());
         assert_eq!(agent.active_layout(), "ru");
         let mut deferred = Some(Deferred::new("ru".into(), "ghbdtn ", "привет ", None));
+        drop_deferred(&mut agent, &mut deferred, Some("en".into()));
+        assert!(deferred.is_none());
+        assert!(!agent.can_undo());
+        assert_eq!(agent.active_layout(), "en");
+    }
+
+    #[test]
+    fn dropping_a_drifted_run_also_resets_the_engine() {
+        let mut agent = test_agent();
+        agent.set_active_layout("en");
+        for c in "ghbdtn ".chars() {
+            let _ = agent.on_key(plain_key(Key::Char(c)));
+        }
+        assert!(agent.can_undo());
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        pending.valid = false;
+        let mut deferred = Some(pending);
         drop_deferred(&mut agent, &mut deferred, Some("en".into()));
         assert!(deferred.is_none());
         assert!(!agent.can_undo());

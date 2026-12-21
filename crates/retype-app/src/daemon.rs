@@ -2438,7 +2438,13 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         }
     }
     let secure = secure_input::start_monitor();
-    let field_text = field_text::FieldText::start(secure.focused_slot());
+    // The AT-SPI field check queries the focused application's accessibility
+    // tree on every token. A slow or hung object there stalls that
+    // application's UI (its own main loop serves the call), which shows up as
+    // a keyboard that stops responding until the daemon dies. It stays off in
+    // the Wayland loop: the keys are translated from the compositor group
+    // already, and a blocked application is worse than a missed correction.
+    let field_text: Option<field_text::FieldText> = None;
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);

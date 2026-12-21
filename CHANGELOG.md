@@ -162,6 +162,9 @@ Current in-development version: 0.1.0.
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - The bounded X11 event mirror stops polling when full instead of dropping
   the event it has just read.
+- A deferred run that drifted or failed now resets the engine mirror and
+  follows the actual layout instead of keeping a partially reverted undo
+  state.
 - Keys typed during a Wayland replacement stay queued until the whole
   replacement finishes instead of being replayed between the backspaces and
   the converted text.

@@ -132,6 +132,10 @@ Current in-development version: 0.1.0.
 
 ### Changed
 
+- The daemon no longer grabs the keyboards for its whole lifetime. It
+  observes input and only grabs during an actual replacement (bounded by the
+  watchdog), so a bug in Retype can no longer swallow ordinary keys such as
+  Backspace.
 - No global hotkey is bound by default. A global chord takes the key away
   from every application, so each action stays unbound until the user
   chooses a chord in the settings.

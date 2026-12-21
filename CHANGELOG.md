@@ -162,6 +162,9 @@ Current in-development version: 0.1.0.
   (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - The bounded X11 event mirror stops polling when full instead of dropping
   the event it has just read.
+- Wayland replacements cycle a key that is still physically held instead of
+  emitting a second press that the kernel treats as a repeat and drops. Its
+  release is left to the physical event, so a key held by the user stays down.
 - A deferred run that drifted or failed now resets the engine mirror and
   follows the actual layout instead of keeping a partially reverted undo
   state.

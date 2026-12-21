@@ -154,6 +154,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- On X11 the synthetic guard now knows which events came from the XTEST
+  device and never drops a key from the user's physical keyboard.
+- X11 selection paste restores the clipboard after the target has read it
+  (bounded by a 2 s timeout) instead of after a fixed 1.5 s sleep.
 - Dropping a deferred replacement on an arrow, Escape, or a modified key now
   clears the engine's unapplied undo state and follows the layout that is
   really active, so `arrow-undo` cannot rewrite text that was never injected.

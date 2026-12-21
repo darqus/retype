@@ -1482,15 +1482,18 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         if debug_enabled() {
             // Key codes only: the character is never logged.
             eprintln!(
-                "retype: raw key {} {}",
+                "retype: raw key {} {} {}",
                 raw.keycode,
-                if raw.pressed { "down" } else { "up" }
+                if raw.pressed { "down" } else { "up" },
+                if raw.synthetic { "synthetic" } else { "user" }
             );
         }
-        if guard.should_drop(
-            KeySignature::new(raw.keycode as u32, raw.pressed),
-            Instant::now(),
-        ) {
+        let signature = if raw.synthetic {
+            KeySignature::new(raw.keycode as u32, raw.pressed)
+        } else {
+            KeySignature::user(raw.keycode as u32, raw.pressed)
+        };
+        if guard.should_drop(signature, Instant::now()) {
             if debug_enabled() {
                 eprintln!(
                     "retype: guard dropped key {} {} (still armed: {})",

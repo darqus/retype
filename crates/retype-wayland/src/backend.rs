@@ -648,7 +648,8 @@ impl WaylandInput {
             // stay queued and are forwarded in order afterwards.
             return None;
         }
-        let mut before: Vec<RawKey> = self.pending.drain(..).collect();
+        let mut before: Vec<RawKey> = self.agent_pending.drain(..).map(|(raw, _)| raw).collect();
+        before.extend(self.pending.drain(..));
         before.extend(self.take_pending());
         if before.len() > HELD_KEY_QUEUE_LIMIT {
             eprintln!("retype: held-key queue overflow before replacement; input was not grabbed");
@@ -665,7 +666,9 @@ impl WaylandInput {
 
     /// Release the keyboard and replay everything typed meanwhile in order.
     pub fn release_input(&mut self, before: Vec<RawKey>) {
-        let after = self.take_pending();
+        let mut after: Vec<RawKey> = self.agent_pending.drain(..).map(|(raw, _)| raw).collect();
+        after.extend(self.pending.drain(..));
+        after.extend(self.take_pending());
         self.ungrab();
         let (keys, over_limit) = merge_held_keys(before, after);
         if over_limit {

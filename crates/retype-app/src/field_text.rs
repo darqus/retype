@@ -22,6 +22,8 @@ pub struct Snapshot {
     pub count: i32,
     /// The focused object reports itself as read-only and not editable.
     pub read_only: bool,
+    /// The focused object is a password field.
+    pub password: bool,
 }
 
 enum Request {
@@ -231,12 +233,16 @@ async fn read(
         let accessible = current.as_accessible_proxy(conn).await.ok();
         // An unknown state keeps the conservative behaviour of verifying the
         // text instead.
-        let read_only = match &accessible {
-            Some(proxy) => match proxy.get_state().await {
-                Ok(state) => is_read_only(&state),
-                Err(_) => false,
-            },
-            None => false,
+        let (read_only, password) = match &accessible {
+            Some(proxy) => {
+                let read_only = match proxy.get_state().await {
+                    Ok(state) => is_read_only(&state),
+                    Err(_) => false,
+                };
+                let password = matches!(proxy.get_role().await, Ok(atspi::Role::PasswordText));
+                (read_only, password)
+            }
+            None => (false, false),
         };
         let built = match TextProxy::builder(conn)
             .destination(current.name.clone())
@@ -265,6 +271,7 @@ async fn read(
                                 caret,
                                 count,
                                 read_only,
+                                password,
                             });
                         }
                         Err(error) => {

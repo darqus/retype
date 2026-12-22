@@ -2438,13 +2438,12 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         }
     }
     let secure = secure_input::start();
-    // The AT-SPI field check queries the focused application's accessibility
-    // tree on every token. A slow or hung object there stalls that
-    // application's UI (its own main loop serves the call), which shows up as
-    // a keyboard that stops responding until the daemon dies. It stays off in
-    // the Wayland loop: the keys are translated from the compositor group
-    // already, and a blocked application is worse than a missed correction.
-    let field_text: Option<field_text::FieldText> = None;
+    // On-demand only: the field is scanned right before a replacement, with a
+    // timeout, and no AT-SPI event listener is registered (registering one
+    // stops Qt applications from accepting keyboard input). The scan still
+    // costs a D-Bus round trip in the application's own main loop, so it is
+    // kept bounded and its result is only used to refuse unsafe replacements.
+    let field_text = field_text::FieldText::start(secure.focused_slot());
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);
@@ -3593,6 +3592,13 @@ pub(crate) fn field_ready(field: &field_text::FieldText, typed: &str, timeout: D
         };
         if snapshot.read_only {
             eprintln!("retype: the field is read-only; skipping replacement");
+            return false;
+        }
+        if snapshot.password {
+            // Punto never switches in a password field. There is no secure
+            // input signal on Wayland, so the accessibility role is the only
+            // real field check left.
+            eprintln!("retype: the field is a password field; skipping replacement");
             return false;
         }
         if field_allows(typed, &snapshot.before_caret) {

@@ -167,6 +167,13 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Clipboard history (and the diary's clipboard auto-save) skips
+  password-shaped text. With no secure-input signal on Wayland, the shape of
+  the text is the remaining filter.
+- On Wayland the focused field is checked on demand before a replacement:
+  a password field reported by AT-SPI is refused and a read-only field is
+  skipped. The check is a bounded tree query, not an event listener, so it
+  does not take the keyboard away from Qt applications.
 - The daemon no longer registers AT-SPI event listeners. Registering any
   listener (even the legacy focus event) makes Qt applications stop
   accepting keyboard input; Double Commander lost Backspace, arrows, Enter

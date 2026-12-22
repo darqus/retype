@@ -1554,6 +1554,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         }
 
         let key = event.key.clone();
+        let layout_before = agent.active_layout().to_string();
         if debug_enabled() {
             // The character itself is text: only the explicit text switch
             // may put it in a log (the Wayland loop logs categories only).
@@ -1592,10 +1593,12 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     early,
                     ..
                 } => eprintln!(
-                    "retype: agent switch {} -> {} chars (early: {early}), active layout {}",
+                    "retype: agent switch {} -> {} chars (early: {early}), \
+                     layout {layout_before} -> {}, script {}",
                     typed.chars().count(),
                     converted.chars().count(),
-                    agent.active_layout()
+                    agent.active_layout(),
+                    text_shape(typed)
                 ),
                 AgentAction::SwitchLayout { target_language } => {
                     eprintln!("retype: agent layout switch to {target_language}")
@@ -2740,6 +2743,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         }
 
         let key = event.key.clone();
+        let layout_before = agent.active_layout().to_string();
         let action;
         let chord = config.hotkeys.iter().find_map(|(id, chord)| {
             let chord = (*chord)?;
@@ -2923,10 +2927,12 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     early,
                     ..
                 } => eprintln!(
-                    "retype: agent switch {} -> {} chars (early: {early}), active layout {}",
+                    "retype: agent switch {} -> {} chars (early: {early}), \
+                     layout {layout_before} -> {}, script {}",
                     typed.chars().count(),
                     converted.chars().count(),
-                    agent.active_layout()
+                    agent.active_layout(),
+                    text_shape(typed)
                 ),
                 AgentAction::SwitchLayout { target_language } => {
                     eprintln!("retype: agent layout switch to {target_language}")
@@ -3018,6 +3024,18 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             );
             input.flush_held_forward();
         }
+    }
+}
+
+/// Script mix of a text, for logs that must not contain the text itself.
+pub(crate) fn text_shape(text: &str) -> &'static str {
+    let latin = text.chars().any(|c| c.is_ascii_alphabetic());
+    let cyrillic = text.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c));
+    match (latin, cyrillic) {
+        (true, true) => "mixed",
+        (true, false) => "latin",
+        (false, true) => "cyrillic",
+        (false, false) => "other",
     }
 }
 
@@ -3892,6 +3910,14 @@ mod tests {
             ExclusionSet::default(),
             retype_core::detect::Detector::default_ru_en(),
         )
+    }
+
+    #[test]
+    fn text_shape_distinguishes_scripts() {
+        assert_eq!(text_shape("привет"), "cyrillic");
+        assert_eq!(text_shape("hello"), "latin");
+        assert_eq!(text_shape("ghbdtnпривет"), "mixed");
+        assert_eq!(text_shape("123!"), "other");
     }
 
     #[test]

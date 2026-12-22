@@ -33,6 +33,9 @@ pub enum SkipReason {
     NoChange,
     /// The token is longer than the configured bound.
     TooLong,
+    /// The user kept typing while the replacement was being prepared, so
+    /// deleting now would eat the new key.
+    InputPending,
 }
 
 /// Result of a replacement attempt.
@@ -121,6 +124,14 @@ impl<'a> ReplacementExecutor<'a> {
             return ReplacementOutcome::PrepareFailed(error);
         }
 
+        // The layout switch can wait for the compositor, and the user keeps
+        // typing meanwhile. Deleting now would remove their next key along
+        // with the token, so abandon the run before anything is deleted.
+        if self.target.input_pending() {
+            let _ = self.target.set_layout(&previous);
+            return ReplacementOutcome::Skipped(SkipReason::InputPending);
+        }
+
         if let Err(error) = self.target.send_backspaces(graphemes) {
             let layout_restored = self.target.set_layout(&previous).is_ok();
             return ReplacementOutcome::DeleteFailed {
@@ -184,6 +195,7 @@ mod tests {
         fail_backspaces: bool,
         fail_prepare: bool,
         fail_type_calls: usize,
+        pending: bool,
     }
 
     impl TextInjector for TestInjector {
@@ -215,6 +227,10 @@ mod tests {
         fn move_caret_left(&mut self, count: usize) -> Result<()> {
             self.caret += count;
             Ok(())
+        }
+
+        fn input_pending(&mut self) -> bool {
+            self.pending
         }
     }
 
@@ -271,6 +287,10 @@ mod tests {
 
         fn move_caret_left(&mut self, count: usize) -> Result<()> {
             self.injector.move_caret_left(count)
+        }
+
+        fn input_pending(&mut self) -> bool {
+            self.injector.input_pending()
         }
     }
 
@@ -337,6 +357,22 @@ mod tests {
             outcome,
             ReplacementOutcome::Skipped(SkipReason::SecureInput)
         );
+        assert_eq!(target.injector.backspaces, 0);
+        assert!(target.injector.text.is_empty());
+        assert_eq!(target.layout.active, "en");
+    }
+
+    #[test]
+    fn pending_input_aborts_before_deleting() {
+        let mut target = TestTarget::new();
+        target.injector.pending = true;
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        let outcome = executor.execute(&request("ru", "ghbdtn", "привет"));
+        assert_eq!(
+            outcome,
+            ReplacementOutcome::Skipped(SkipReason::InputPending)
+        );
+        // Nothing was deleted or typed, and the layout was put back.
         assert_eq!(target.injector.backspaces, 0);
         assert!(target.injector.text.is_empty());
         assert_eq!(target.layout.active, "en");

@@ -167,6 +167,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- A replacement aborts before deleting anything when a key from the user is
+  already waiting: the layout switch can take over a hundred milliseconds, and
+  the backspace burst used to delete the first letter of the next word. The
+  layout is put back and the new key stays in the field.
 - Clipboard history (and the diary's clipboard auto-save) skips
   password-shaped text. With no secure-input signal on Wayland, the shape of
   the text is the remaining filter.

@@ -167,6 +167,12 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- The daemon no longer registers AT-SPI event listeners. Registering any
+  listener (even the legacy focus event) makes Qt applications stop
+  accepting keyboard input; Double Commander lost Backspace, arrows, Enter
+  and the rest until the listener went away. Secure input stays best effort:
+  the lock screen comes from logind, and a password-shaped token arms the
+  agent's own heuristic.
 - The Wayland daemon no longer queries the focused application's
   accessibility tree for field-text reconciliation. Those D-Bus calls run in
   the application's own main loop, so a slow or hung object there stalled the

@@ -1,19 +1,16 @@
-//! Best-effort secure-input detection for Linux through AT-SPI2.
+//! Best-effort secure-input detection for Linux.
 //!
-//! The accessibility bus reports focus changes. When the focused object is a
-//! password field, the shared flag is set and the replacement executor refuses
-//! to touch the text. If AT-SPI is unavailable or a role query fails, state
-//! is unknown and the replacement executor fails closed.
+//! Nothing here subscribes to AT-SPI events: registering any accessibility
+//! event listener makes Qt applications (Double Commander among them) stop
+//! accepting keyboard input. The focused field is instead checked on demand
+//! right before a replacement (`field_text`), and password-shaped tokens arm
+//! the agent's own heuristic. The session lock state still comes from logind.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use atspi::connection::AccessibilityConnection;
-use atspi::events::focus::FocusEvents;
-use atspi::events::Event;
-use atspi::proxy::accessible::ObjectRefExt;
-use atspi::{ObjectRef, Role};
+use atspi::ObjectRef;
 use futures_lite::StreamExt;
 use retype_platform::{Result, SecureInputProvider};
 
@@ -73,25 +70,13 @@ impl SecureInputProvider for SharedSecureInput {
     }
 }
 
-/// Start the AT-SPI focus monitor in a background thread.
-pub fn start_monitor() -> SharedSecureInput {
+/// Start the secure-input state for this session.
+///
+/// No accessibility events are registered (see the module docs); the state is
+/// assumed not secure and the lock monitor keeps the lock screen covered.
+pub fn start() -> SharedSecureInput {
     let shared = SharedSecureInput::new();
-    let flag = Arc::clone(&shared.secure);
-    let known = Arc::clone(&shared.known);
-    let terminal = Arc::clone(&shared.terminal);
-    let focused = Arc::clone(&shared.focused);
-    let spawned = std::thread::Builder::new()
-        .name("retype-atspi".into())
-        .spawn(move || {
-            if let Err(error) =
-                futures_lite::future::block_on(monitor(flag, known, terminal, focused))
-            {
-                eprintln!("retype: secure-input monitor unavailable: {error}");
-            }
-        });
-    if let Err(error) = spawned {
-        eprintln!("retype: cannot start secure-input monitor: {error}");
-    }
+    shared.known.store(true, Ordering::Relaxed);
     start_lock_monitor(Arc::clone(&shared.locked));
     shared
 }
@@ -145,60 +130,6 @@ async fn follow_lock(session: &str, locked: &AtomicBool) {
             locked.store(state, Ordering::Relaxed);
         }
     }
-}
-
-async fn monitor(
-    flag: Arc<AtomicBool>,
-    known: Arc<AtomicBool>,
-    terminal: Arc<AtomicBool>,
-    focused: Arc<Mutex<Option<ObjectRef>>>,
-) -> std::result::Result<(), String> {
-    let connection = AccessibilityConnection::new()
-        .await
-        .map_err(|error| error.to_string())?;
-    connection
-        .register_event::<FocusEvents>()
-        .await
-        .map_err(|error| error.to_string())?;
-    // Best effort: the object focused right now was never reported, so its
-    // role is assumed harmless until a focus event says otherwise. Staying
-    // unknown would disable replacements in every application that does not
-    // publish AT-SPI focus events (xterm, many games), which is worse.
-    known.store(true, Ordering::Relaxed);
-    let mut events = connection.event_stream();
-
-    while let Some(event) = events.next().await {
-        let Ok(Event::Focus(FocusEvents::Focus(focus))) = event else {
-            continue;
-        };
-        if let Ok(mut slot) = focused.lock() {
-            *slot = Some(focus.item.clone());
-        }
-        let Ok(proxy) = focus
-            .item
-            .as_accessible_proxy(connection.connection())
-            .await
-        else {
-            known.store(false, Ordering::Relaxed);
-            continue;
-        };
-        match proxy.get_role().await {
-            Ok(role) => apply_role(role, &flag, &known, &terminal),
-            // A role-query failure is unknown, never an instruction to replace.
-            Err(_) => known.store(false, Ordering::Relaxed),
-        }
-    }
-    // The event stream ended (the accessibility bus went away): focus changes
-    // are no longer visible, so the last role must not stay "known".
-    known.store(false, Ordering::Relaxed);
-    Ok(())
-}
-
-/// Record what a focused object's role means for input handling.
-fn apply_role(role: Role, flag: &AtomicBool, known: &AtomicBool, terminal: &AtomicBool) {
-    known.store(true, Ordering::Relaxed);
-    flag.store(role == Role::PasswordText, Ordering::Relaxed);
-    terminal.store(role == Role::Terminal, Ordering::Relaxed);
 }
 
 #[cfg(test)]
@@ -258,24 +189,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(locked.load(Ordering::Relaxed));
-    }
-
-    #[test]
-    fn password_role_is_secure_and_terminal_is_not() {
-        let flag = AtomicBool::new(false);
-        let known = AtomicBool::new(false);
-        let terminal = AtomicBool::new(false);
-        apply_role(Role::PasswordText, &flag, &known, &terminal);
-        assert!(known.load(Ordering::Relaxed));
-        assert!(flag.load(Ordering::Relaxed));
-        assert!(!terminal.load(Ordering::Relaxed));
-        apply_role(Role::Terminal, &flag, &known, &terminal);
-        assert!(known.load(Ordering::Relaxed));
-        assert!(!flag.load(Ordering::Relaxed));
-        assert!(terminal.load(Ordering::Relaxed));
-        apply_role(Role::PushButton, &flag, &known, &terminal);
-        assert!(!flag.load(Ordering::Relaxed));
-        assert!(!terminal.load(Ordering::Relaxed));
     }
 
     #[test]

@@ -1120,7 +1120,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     if let Some(language) = language_for_group(&platform, platform.active_group()?) {
         agent.set_active_layout(&language);
     }
-    let secure = secure_input::start_monitor();
+    let secure = secure_input::start();
     let field_text = field_text::FieldText::start(secure.focused_slot());
 
     let mut diary = text_history::load_diary();
@@ -2437,7 +2437,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             eprintln!("retype: tray unavailable: {error}");
         }
     }
-    let secure = secure_input::start_monitor();
+    let secure = secure_input::start();
     // The AT-SPI field check queries the focused application's accessibility
     // tree on every token. A slow or hung object there stalls that
     // application's UI (its own main loop serves the call), which shows up as

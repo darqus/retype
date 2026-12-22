@@ -11,6 +11,7 @@ use crate::secure_input::SharedSecureInput;
 
 use retype_agent::clipboard::{transform, ClipboardTool};
 use retype_config::{Config, UiLanguage};
+use retype_core::detect::looks_like_password;
 use retype_core::diary::{Diary, DiaryRecord, SearchOptions};
 use retype_core::history::ClipboardHistory;
 use retype_linux::clipboard::SystemClipboard;
@@ -258,6 +259,12 @@ impl ClipboardCapture {
             return None;
         }
         self.last = Some(text.to_string());
+        // A copied password must not land in the clipboard history (or the
+        // diary): there is no secure-input signal on Wayland, so the shape of
+        // the text is the only filter left.
+        if looks_like_password(text) {
+            return None;
+        }
         if paused {
             None
         } else {
@@ -1113,6 +1120,22 @@ mod tests {
         fs::write(&path, "one\n").unwrap();
         assert!(remove_history_file(Some(path.clone())));
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn clipboard_capture_skips_password_shaped_text() {
+        let mut capture = ClipboardCapture::default();
+        assert_eq!(
+            capture.observe(Some("hello world"), false),
+            Some("hello world".into())
+        );
+        // The same text is not stored twice.
+        assert_eq!(capture.observe(Some("hello world"), false), None);
+        // A password-shaped text is tracked but never stored.
+        assert_eq!(capture.observe(Some("Passw0rd!"), false), None);
+        assert_eq!(capture.observe(Some("Passw0rd!"), false), None);
+        // Ordinary text after it is captured again.
+        assert_eq!(capture.observe(Some("text"), false), Some("text".into()));
     }
 
     #[test]

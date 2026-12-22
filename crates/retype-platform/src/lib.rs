@@ -455,6 +455,14 @@ pub trait TextInjector {
     fn move_caret_left(&mut self, _count: usize) -> Result<()> {
         Err(PlatformError::unsupported("moving the caret"))
     }
+
+    /// Whether the user pressed a key that has not been handled yet.
+    ///
+    /// Checked right before destructive injection: a key that arrived after
+    /// the switch decision would otherwise be deleted by the backspace burst.
+    fn input_pending(&mut self) -> bool {
+        false
+    }
 }
 
 /// Read and write the system clipboard.

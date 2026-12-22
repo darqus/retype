@@ -1239,6 +1239,12 @@ impl TextInjector for WaylandInput {
         }
         Ok(())
     }
+
+    fn input_pending(&mut self) -> bool {
+        // A press that arrived after the switch decision would be deleted by
+        // the backspace burst, so the executor checks this before deleting.
+        self.pending_text_input()
+    }
 }
 
 impl AppContextProvider for WaylandInput {

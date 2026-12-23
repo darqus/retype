@@ -167,6 +167,11 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- A completed conversion is no longer extended by text typed afterwards.
+  The pending run used to grow while the user kept typing, and its backspace
+  burst then deleted the new word too (a 3-character correction became a
+  13-character replacement). The run is dropped instead, so new text is
+  never touched.
 - The layout-switch chord holds its keys for the shortest time the
   compositor accepts. It blocks the input loop, and every millisecond is a
   window where the next key typed by the user lands in the wrong layout in

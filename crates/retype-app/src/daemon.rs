@@ -1523,20 +1523,26 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 // (Ctrl+Backspace deletes a word), so the mirror is unusable.
                 discard_deferred = true;
             } else if let Some(pending) = deferred.as_mut() {
-                match &event.key {
-                    Key::Char(c) => pending.push(*c),
-                    Key::Space => pending.push(' '),
-                    // The user is editing: applying the run afterwards would
-                    // retype the word and undo their deletion.
-                    Key::Backspace
-                    | Key::Enter
-                    | Key::Tab
-                    | Key::ArrowLeft
-                    | Key::ArrowRight
-                    | Key::ArrowUp
-                    | Key::ArrowDown
-                    | Key::Escape => discard_deferred = true,
-                    _ => {}
+                if pending.sealed {
+                    // The token is complete: later text belongs to another
+                    // token. Merging it would make the burst delete it.
+                    discard_deferred = true;
+                } else {
+                    match &event.key {
+                        Key::Char(c) => pending.push(*c),
+                        Key::Space => pending.push(' '),
+                        // The user is editing: applying the run afterwards would
+                        // retype the word and undo their deletion.
+                        Key::Backspace
+                        | Key::Enter
+                        | Key::Tab
+                        | Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::Escape => discard_deferred = true,
+                        _ => {}
+                    }
                 }
             }
         }
@@ -1634,12 +1640,14 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             typed,
             converted,
             cursor_from_end,
+            early,
             ..
         } = action
         {
             let at_boundary = match deferred.as_mut() {
                 Some(pending) => {
                     pending.apply(&target_language, &typed, &converted, cursor_from_end);
+                    pending.sealed |= !early;
                     pending.tail.is_empty()
                 }
                 None => {
@@ -1648,6 +1656,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                         &typed,
                         &converted,
                         cursor_from_end,
+                        !early,
                     ));
                     true
                 }
@@ -2710,28 +2719,40 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 );
             }
         } else if let Some(pending) = deferred.as_mut() {
-            match &event.key {
-                Key::Char(c) => pending.push(*c),
-                Key::Space => pending.push(' '),
-                // Backspace means the user is editing: applying the run
-                // afterwards would retype the word and undo the deletion.
-                // Enter/Tab are handled after the token is evaluated, so a
-                // pending run can still be converted before the key goes on.
-                Key::Backspace
-                | Key::ArrowLeft
-                | Key::ArrowRight
-                | Key::ArrowUp
-                | Key::ArrowDown
-                | Key::Escape => {
-                    discard_deferred = true;
-                    if debug_enabled() {
-                        eprintln!(
-                            "retype: discarding the pending run on {}",
-                            key_label(&event.key)
-                        );
-                    }
+            if pending.sealed {
+                // The token is complete: later text belongs to another token.
+                // Merging it would make the backspace burst delete it.
+                discard_deferred = true;
+                if debug_enabled() {
+                    eprintln!(
+                        "retype: discarding the sealed run on {}",
+                        key_label(&event.key)
+                    );
                 }
-                _ => {}
+            } else {
+                match &event.key {
+                    Key::Char(c) => pending.push(*c),
+                    Key::Space => pending.push(' '),
+                    // Backspace means the user is editing: applying the run
+                    // afterwards would retype the word and undo the deletion.
+                    // Enter/Tab are handled after the token is evaluated, so a
+                    // pending run can still be converted before the key goes on.
+                    Key::Backspace
+                    | Key::ArrowLeft
+                    | Key::ArrowRight
+                    | Key::ArrowUp
+                    | Key::ArrowDown
+                    | Key::Escape => {
+                        discard_deferred = true;
+                        if debug_enabled() {
+                            eprintln!(
+                                "retype: discarding the pending run on {}",
+                                key_label(&event.key)
+                            );
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         if discard_deferred {
@@ -2997,7 +3018,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 // One paste with a stable caret cannot race the next one.
                 match deferred.as_mut() {
                     Some(pending) => {
-                        pending.apply(&target_language, &typed, &converted, cursor_from_end)
+                        pending.apply(&target_language, &typed, &converted, cursor_from_end);
+                        // A conversion at the end of the token closes the
+                        // run: the next characters are another token.
+                        pending.sealed |= !early;
                     }
                     None => {
                         deferred = Some(Deferred::new(
@@ -3005,6 +3029,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                             &typed,
                             &converted,
                             cursor_from_end,
+                            !early,
                         ));
                     }
                 }
@@ -3289,6 +3314,9 @@ pub(crate) struct Deferred {
     pub(crate) valid: bool,
     /// Where the caret goes inside `converted`, counted from its end.
     cursor_from_end: Option<usize>,
+    /// The token is complete: later text belongs to another token and must
+    /// never be merged into this run.
+    sealed: bool,
 }
 
 impl Deferred {
@@ -3297,6 +3325,7 @@ impl Deferred {
         typed: &str,
         converted: &str,
         cursor_from_end: Option<usize>,
+        sealed: bool,
     ) -> Self {
         Self {
             target_language,
@@ -3305,6 +3334,7 @@ impl Deferred {
             tail: String::new(),
             valid: true,
             cursor_from_end,
+            sealed,
         }
     }
 
@@ -3317,6 +3347,7 @@ impl Deferred {
             tail,
             valid: true,
             cursor_from_end: None,
+            sealed: true,
         }
     }
 
@@ -4011,7 +4042,7 @@ mod tests {
             injection: InjectionMode::LayoutSwitch,
             ..Config::default()
         };
-        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, false);
         for c in "как дела?".chars() {
             pending.push(c);
         }
@@ -4025,7 +4056,7 @@ mod tests {
 
     #[test]
     fn deferred_tracks_typed_and_converted() {
-        let mut pending = Deferred::new("ru".into(), "ghbdtn", "привет", None);
+        let mut pending = Deferred::new("ru".into(), "ghbdtn", "привет", None, false);
         pending.push('x');
         assert_eq!(pending.raw, "ghbdtnx");
         assert_eq!(pending.converted, "приветx");
@@ -4043,7 +4074,7 @@ mod tests {
 
     #[test]
     fn deferred_folds_the_next_conversion() {
-        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, false);
         // The next token arrives character by character, space included.
         pending.push('x');
         pending.push(' ');
@@ -4070,7 +4101,7 @@ mod tests {
 
     #[test]
     fn deferred_is_invalidated_when_the_conversion_crosses_the_tail() {
-        let mut pending = Deferred::new("ru".into(), "gh", "пр", None);
+        let mut pending = Deferred::new("ru".into(), "gh", "пр", None, false);
         pending.push('x');
         // The matched token starts before the tail: the mirror is stale.
         pending.apply("ru", "рx", "кх", None);
@@ -4079,7 +4110,7 @@ mod tests {
 
     #[test]
     fn deferred_is_invalidated_when_the_mirror_drifted() {
-        let mut pending = Deferred::new("ru".into(), "ghbdtn", "привет", None);
+        let mut pending = Deferred::new("ru".into(), "ghbdtn", "привет", None, false);
         pending.apply("ru", "zzz", "яяя", None);
         assert!(!pending.valid);
     }
@@ -4102,7 +4133,13 @@ mod tests {
         }
         assert!(agent.can_undo());
         assert_eq!(agent.active_layout(), "ru");
-        let mut deferred = Some(Deferred::new("ru".into(), "ghbdtn ", "привет ", None));
+        let mut deferred = Some(Deferred::new(
+            "ru".into(),
+            "ghbdtn ",
+            "привет ",
+            None,
+            false,
+        ));
         drop_deferred(&mut agent, &mut deferred, Some("en".into()));
         assert!(deferred.is_none());
         assert!(!agent.can_undo());
@@ -4117,7 +4154,7 @@ mod tests {
             let _ = agent.on_key(plain_key(Key::Char(c)));
         }
         assert!(agent.can_undo());
-        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, false);
         pending.valid = false;
         let mut deferred = Some(pending);
         drop_deferred(&mut agent, &mut deferred, Some("en".into()));

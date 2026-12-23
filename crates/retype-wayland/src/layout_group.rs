@@ -28,6 +28,14 @@ pub fn exact_source_available() -> bool {
     runtime_file().is_some_and(|path| path.exists())
 }
 
+/// Group from the exact per-window source alone.
+///
+/// Unlike [`current_group`] this never falls back to `gsettings`, so it is
+/// cheap enough to read on every key.
+pub fn exact_group() -> Option<usize> {
+    runtime_group()
+}
+
 fn runtime_file() -> Option<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
     Some(Path::new(&dir).join("retype-layout"))

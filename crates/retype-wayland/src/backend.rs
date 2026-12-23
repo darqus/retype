@@ -978,6 +978,13 @@ impl LayoutController for WaylandInput {
 
 impl WaylandInput {
     fn refresh_group(&mut self) {
+        // The exact per-window source is a tiny file read and can change
+        // between any two keys, so it is checked every time. The gsettings
+        // fallback spawns processes and stays throttled.
+        if let Some(group) = layout_group::exact_group() {
+            self.group = group;
+            return;
+        }
         if self.last_group_check.elapsed() < Duration::from_millis(50) {
             return;
         }

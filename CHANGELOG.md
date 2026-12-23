@@ -167,6 +167,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- The GNOME layout extension publishes the focused window (application
+  id, pid, title) and the daemon uses it as foreground context on Wayland,
+  resetting the agent when focus moves. Exclusions and per-application
+  layout memory finally have an application to match.
 - When the field already contains the converted text, only the layout is
   aligned instead of injecting a replacement. The desktop's reported group
   and the application's layout can disagree; the run used to be skipped,

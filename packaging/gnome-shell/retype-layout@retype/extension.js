@@ -22,6 +22,12 @@ export default class RetypeLayoutExtension extends Extension {
             GLib.get_user_runtime_dir(),
             'retype-layout',
         ]);
+        this._focusPath = GLib.build_filenamev([
+            GLib.get_user_runtime_dir(),
+            'retype-focus',
+        ]);
+        this._titleWindow = null;
+        this._titleHandler = 0;
         this._currentHandler = this._manager.connect(
             'current-source-changed',
             () => this._write());
@@ -32,8 +38,12 @@ export default class RetypeLayoutExtension extends Extension {
         // per-window sources are off; rewrite so the file is never stale.
         this._focusHandler = global.display.connect(
             'notify::focus-window',
-            () => this._write());
+            () => {
+                this._write();
+                this._writeFocus();
+            });
         this._write();
+        this._writeFocus();
     }
 
     disable() {
@@ -46,13 +56,54 @@ export default class RetypeLayoutExtension extends Extension {
             global.display.disconnect(this._focusHandler);
             this._focusHandler = 0;
         }
-        if (this._path) {
+        if (this._titleWindow && this._titleHandler) {
+            this._titleWindow.disconnect(this._titleHandler);
+            this._titleWindow = null;
+            this._titleHandler = 0;
+        }
+        for (const path of [this._path, this._focusPath]) {
+            if (!path)
+                continue;
             try {
-                GLib.unlink(this._path);
+                GLib.unlink(path);
             } catch {
                 // Already gone.
             }
-            this._path = null;
+        }
+        this._path = null;
+        this._focusPath = null;
+    }
+
+    /// Publish the focused window's identity for the daemon.
+    ///
+    /// Wayland gives no foreground window to a normal client, so the layout
+    /// extension is the only exact source. The daemon resolves the executable
+    /// from the pid itself.
+    _writeFocus() {
+        if (!this._focusPath)
+            return;
+        const window = global.display.focus_window;
+        if (!window) {
+            GLib.file_set_contents(this._focusPath, 'app=\npid=0\ntitle=\n');
+            return;
+        }
+        if (this._titleWindow !== window) {
+            if (this._titleWindow && this._titleHandler)
+                this._titleWindow.disconnect(this._titleHandler);
+            this._titleWindow = window;
+            this._titleHandler = window.connect(
+                'notify::title',
+                () => this._writeFocus());
+        }
+        const app = window.get_wm_class() || '';
+        const pid = window.get_pid() || 0;
+        const title = (window.get_title() || '').replaceAll('\n', ' ');
+        try {
+            GLib.file_set_contents(
+                this._focusPath,
+                `app=${app}\npid=${pid}\ntitle=${title}\n`);
+        } catch (error) {
+            logError(error, 'retype-layout: cannot write the focus file');
         }
     }
 

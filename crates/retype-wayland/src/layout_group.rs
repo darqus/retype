@@ -37,8 +37,45 @@ pub fn exact_group() -> Option<usize> {
 }
 
 fn runtime_file() -> Option<PathBuf> {
+    runtime_path("retype-layout")
+}
+
+fn runtime_path(name: &str) -> Option<PathBuf> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
-    Some(Path::new(&dir).join("retype-layout"))
+    Some(Path::new(&dir).join(name))
+}
+
+/// Identity of the focused window, published by the GNOME extension.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FocusedApp {
+    /// Window class (application id) reported by the shell.
+    pub app: String,
+    /// Process id of the focused window, 0 when unknown.
+    pub pid: u32,
+    /// Window title.
+    pub title: String,
+}
+
+/// Focused window from the exact source, when the extension runs.
+pub fn current_focus() -> Option<FocusedApp> {
+    let path = runtime_path("retype-focus")?;
+    parse_focus(&std::fs::read_to_string(path).ok()?)
+}
+
+fn parse_focus(contents: &str) -> Option<FocusedApp> {
+    let mut focus = FocusedApp::default();
+    for line in contents.lines() {
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        match key {
+            "app" => focus.app = value.to_string(),
+            "pid" => focus.pid = value.parse().unwrap_or(0),
+            "title" => focus.title = value.to_string(),
+            _ => {}
+        }
+    }
+    (!focus.app.is_empty()).then_some(focus)
 }
 
 fn runtime_group() -> Option<usize> {
@@ -103,6 +140,21 @@ mod tests {
 
     fn source(provider: &str, name: &str) -> Source {
         (provider.to_string(), name.to_string())
+    }
+
+    #[test]
+    fn parses_the_focused_window() {
+        let focus = parse_focus("app=gnome-terminal-server\npid=1234\ntitle=Terminal\n").unwrap();
+        assert_eq!(focus.app, "gnome-terminal-server");
+        assert_eq!(focus.pid, 1234);
+        assert_eq!(focus.title, "Terminal");
+        // Unknown keys are ignored and a bad pid is just unknown.
+        let focus = parse_focus("app=code\npid=nope\nother=1\n").unwrap();
+        assert_eq!(focus.app, "code");
+        assert_eq!(focus.pid, 0);
+        assert_eq!(focus.title, "");
+        // Without an application id there is nothing to use.
+        assert_eq!(parse_focus("pid=1\n"), None);
     }
 
     #[test]

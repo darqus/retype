@@ -167,6 +167,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- When the field already contains the converted text, only the layout is
+  aligned instead of injecting a replacement. The desktop's reported group
+  and the application's layout can disagree; the run used to be skipped,
+  so nothing happened at all.
 - A replacement holds the keyboard only for its own transaction, with a
   200 ms watchdog on a separate thread that releases it even if the
   replacement hangs. Keys typed meanwhile are replayed in order instead of

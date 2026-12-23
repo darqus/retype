@@ -68,7 +68,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | Requirement | Status | Note |
 | --- | --- | --- |
 | Global hotkey registration | ✅ |  |
-| Default binding table | ✅ | Every primary action has a default (see `retype config list`); some chords differ from the spec's fallback table: Punto's Break/Shift+Break/Alt+Break/Alt+ScrollLock map to Pause, Shift+Pause, Alt+Super+X and Alt+Super+T, and undo is Ctrl+Alt+Super+Z (Pause also undoes when no word is pending) |
+| Default binding table | ✅ | Every primary action has a default (see `retype config list`); some chords differ from the spec's fallback table: Punto's Break/Shift+Break/Alt+Break/Alt+ScrollLock map to Pause, Shift+Pause, Alt+Super+X and Alt+Super+T, and undo is Ctrl+Alt+Super+Z (Pause also undoes when no word is pending). A Pause with no chord bound switches to the other layout |
 | Hotkey customization | ✅ | Every action (including the Pause defaults) is editable in the config and the settings window; chords support characters, `f1`–`f24`, `pause`, and `scrolllock`, and `none` disables an action. X11 regrabs on reload. The Windows and macOS shells register the configured chords for the actions they support; macOS uses its documented fallback when the key does not exist on a Mac keyboard. Runtime on those systems is still untested |
 | Short-press layout switching | ✅ | `short-press-switch` + `short-press-ms`; Caps Lock is delivered as a modifier in both backends, unit-tested |
 | Supplementary directional switching | ✅ | `shift-switch = true|false`; left Shift selects the second layout, right Shift the first, pair only |

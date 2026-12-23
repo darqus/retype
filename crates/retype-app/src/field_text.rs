@@ -190,10 +190,15 @@ async fn find_focused(connection: &AccessibilityConnection) -> Option<ObjectRef>
             if let Ok(state) = proxy.get_state().await {
                 // Several objects can report the focus (the shell's own
                 // objects do), and a terminal scrollback or a document view
-                // also has text. Only an editable object is the field; with
-                // none the check stays blind instead of verifying against a
-                // transcript and refusing every replacement.
-                if state.contains(atspi::State::Focused) && state.contains(atspi::State::Editable) {
+                // also has text. Terminals do not mark themselves editable,
+                // but they are text surfaces too.
+                let text_surface = state.contains(atspi::State::Focused)
+                    && (state.contains(atspi::State::Editable)
+                        || matches!(proxy.get_role().await, Ok(atspi::Role::Terminal)));
+                // Only an editable object is the field; with none the check
+                // stays blind instead of verifying against a transcript and
+                // refusing every replacement.
+                if text_surface {
                     let text = TextProxy::builder(conn)
                         .destination(object.name.clone())
                         .ok()

@@ -111,6 +111,11 @@ impl<'a> ReplacementExecutor<'a> {
         if graphemes > self.config.max_typed_len {
             return ReplacementOutcome::Skipped(SkipReason::TooLong);
         }
+        // Check before touching the layout too: a switch costs a compositor
+        // round trip, and the next key would be swallowed meanwhile.
+        if self.target.input_pending() {
+            return ReplacementOutcome::Skipped(SkipReason::InputPending);
+        }
 
         let previous = match self.target.active_layout() {
             Ok(layout) => layout.id,

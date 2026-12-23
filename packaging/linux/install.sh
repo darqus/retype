@@ -9,11 +9,15 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 install_files() {
     local binary
+    local target_dir
+    target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Cargo.toml" 2>/dev/null |
+        python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null ||
+        echo "${CARGO_TARGET_DIR:-$ROOT/target}")
     if [ -n "${RETYPE_BINARY:-}" ]; then
         binary="$RETYPE_BINARY"
     else
         cargo build --release -p retype-app --manifest-path "$ROOT/Cargo.toml"
-        binary="$ROOT/target/release/retype"
+        binary="$target_dir/release/retype"
     fi
 
     install -Dm755 "$binary" "$BIN_DIR/retype"

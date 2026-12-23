@@ -4,7 +4,11 @@
 # usage: scripts/snippet-e2e.sh [daemon binary]
 set -u
 
-daemon=${1:-target/release/retype}
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$repo_root/Cargo.toml" 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null ||
+    echo "${CARGO_TARGET_DIR:-$repo_root/target}")
+daemon=${1:-$target_dir/release/retype}
 
 work=${TMPDIR:-/tmp}/opencode/snippet-e2e
 if [ -z "${RETYPE_SNIPPET_SESSION:-}" ]; then

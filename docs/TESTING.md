@@ -84,8 +84,10 @@ Build `retype-mac`, then:
 ## Linux
 
 - X11: the daemon is the reference implementation.
-- Wayland: `retype --diagnose` must report limited input, and the daemon must
-  warn. XWayland covers X11 clients only.
+- Wayland: `retype --diagnose` reports the display server, input-access state,
+  and whether the privileged backend is available. Without input access it
+  reports limited global input and the daemon warns. XWayland covers X11
+  clients only.
 - `retype input-access status` explains whether input devices and uinput are
   accessible. `retype input-access request` asks for them through polkit; this
   is keylogger-level access and must be an explicit user choice.
@@ -93,12 +95,17 @@ Build `retype-mac`, then:
   `packaging/linux/retype-input-access.sh install|uninstall|status`, which also
   supports `--dry-run`.
 - After granting access (re-login only if it is still denied), run
-  `retype wayland`. This backend
-  reads keyboards through evdev and injects through uinput. Converted text is
-  pasted through the clipboard. It can observe every keystroke, so test it only
-  on a machine you control.
-- The native Wayland foreground application is not visible to the backend;
-  exclusions use the XWayland foreground window as a best effort.
+  `retype wayland` or start the agent without `x11`. This backend reads
+  keyboards through evdev and injects through uinput; converted text uses
+  layout-switch or clipboard paste. It can observe every keystroke, so test it
+  only on a machine you control.
+- The optional GNOME Shell extension in
+  `packaging/gnome-shell/retype-layout@retype` publishes the exact per-window
+  layout and focused application; without it the native Wayland foreground
+  application falls back to the XWayland window as a best effort.
+- If the build uses a custom cargo target directory, `scripts/target-dir.sh`
+  prints it; the test and packaging scripts resolve it through
+  `cargo metadata`.
 
 ## Linux performance
 

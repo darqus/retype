@@ -36,6 +36,8 @@ done
 
 log=${RETYPE_LOG:-/tmp/opencode/retype-live.log}
 rm -f "$log"
+# Debug logs contain raw keycodes, which are sensitive; keep them user-only.
+(umask 077; touch "$log")
 setsid nohup env RETYPE_DEBUG=1 "$installed" >>"$log" 2>&1 < /dev/null &
 sleep 2
 pid=$(pgrep -f "$installed" | head -1)

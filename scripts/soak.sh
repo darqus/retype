@@ -13,7 +13,11 @@
 # source of mismatched spaces.
 set -u
 seconds=${1:-60}
-daemon=${2:-target/release/retype}
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$repo_root/Cargo.toml" 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null ||
+    echo "${CARGO_TARGET_DIR:-$repo_root/target}")
+daemon=${2:-$target_dir/release/retype}
 testbed=${3:-}
 # Delay between keys; a small value is a much harsher burst.
 delay=${RETYPE_SOAK_DELAY:-50}

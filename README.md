@@ -4,12 +4,17 @@ A fast, privacy-first keyboard layout switcher for Windows, macOS, and Linux,
 inspired by Punto Switcher. It notices that a word was typed in the wrong
 layout and fixes it.
 
-**Status:** the shared MVP core is complete and all three platform backends
-type-check for their targets. Linux/X11 is the only runtime-verified backend.
+**Status:** the shared MVP core is complete; Linux/X11 and the privileged
+Linux/Wayland evdev/uinput backend are runtime-exercised, and Windows/macOS
+backends type-check and share the tested core.
 
 - **Linux/X11:** working daemon (capture → detect → safe replacement →
   injected-event suppression), exclusions, hotkeys, tray, floating indicator,
-  autostart, settings, AT-SPI secure input, Wayland detection.
+  autostart, settings, best-effort secure input, Wayland detection.
+- **Linux/Wayland:** opt-in evdev/uinput backend with bounded replacement
+  grabs, layout-switch or paste injection, on-demand field checks, terminal
+  detection from the foreground app, and an optional GNOME Shell bridge for
+  the exact per-window layout and focused application.
 - **Windows:** keyboard hook, layout control, foreground identity, Unicode
   injection, Backspace, password-style detection, and a shared-Agent shell.
   Checked with `x86_64-pc-windows-gnu`.
@@ -98,19 +103,23 @@ frequency and load; re-run the benchmark before comparing.
 
 - A native X11 session gets the full backend.
 - On Wayland, global key capture is restricted by design. Retype detects the
-  session and says so. With XWayland it can still see X11 clients, but not
-  native Wayland applications.
+  session and reports the limitation.
 - An experimental privileged `evdev`/`uinput` backend is available with
-  `retype wayland` after explicit access is granted. Explicit input access can
+  `retype wayland` (or the default agent when input access is granted). It
+  captures physical keyboards and injects through a virtual keyboard for
+  native Wayland and XWayland applications alike. Explicit input access can
   be inspected, requested, or revoked with
   `retype input-access status|rules|request|revoke`, or with
   `packaging/linux/retype-input-access.sh install|uninstall|status`.
-- Without input access, `retype wayland` binds hotkeys through the
-  compositor's `GlobalShortcuts` portal and reports automatic switching as
-  unavailable.
+- Replacements grab the keyboards only for their bounded transaction (200 ms
+  watchdog); the backend does not own the input path for its lifetime.
 - The optional GNOME Shell extension in
   `packaging/gnome-shell/retype-layout@retype` shares the exact per-window
-  layout with the daemon.
+  layout and the focused window identity with the daemon.
+- Without input access, `retype wayland` binds hotkeys through the
+  compositor's `GlobalShortcuts` portal and automatic switching for native
+  Wayland applications is unavailable; X11/XWayland clients can still use the
+  X11 backend.
 
 ## Platform plan
 

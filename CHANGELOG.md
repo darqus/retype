@@ -167,6 +167,9 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- A token ending with punctuation is reconciled too: the field comparison
+  trims the terminator from both sides, so `ltkf&` is recognized as `дела?`
+  instead of being skipped, and the layout follows the text.
 - The GNOME layout extension publishes the focused window (application
   id, pid, title) and the daemon uses it as foreground context on Wayland,
   resetting the agent when focus moves. Exclusions and per-application

@@ -170,6 +170,9 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Holding Shift until evdev starts autorepeating no longer looks like a
+  Shift release: modifier repeats are ignored by the agent, so Shift+7 in the
+  Russian layout produces `?` instead of switching to English and typing `&`.
 - Wayland terminals are detected from the foreground application again, so
   paste uses `Ctrl+Shift+V` instead of `Ctrl+V`; no AT-SPI event listener is
   registered.

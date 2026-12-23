@@ -811,15 +811,16 @@ pub(crate) fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
     println!("session: {}", session.summary());
     println!("display server: {:?}", session.display_server);
     println!("x11 display: {:?}", session.x11_display);
-    println!(
-        "global input: {}",
-        if session.supports_global_input() {
-            "available"
-        } else {
-            "limited"
-        }
-    );
-    print!("{}", input_access::InputAccessStatus::detect().summary());
+    let input_access = input_access::InputAccessStatus::detect();
+    let global_input = if session.supports_global_input() {
+        "available".to_string()
+    } else if session.display_server == DisplayServer::Wayland && input_access.is_ready() {
+        "available (Wayland evdev/uinput)".to_string()
+    } else {
+        "limited".to_string()
+    };
+    println!("global input: {global_input}");
+    print!("{}", input_access.summary());
     println!(
         "global shortcuts portal: {}",
         if retype_wayland::portal::available() {

@@ -16,8 +16,12 @@
 #
 # usage: scripts/e2e-matrix.sh [daemon binary] [testbed binary]
 set -u
-daemon=${1:-target/debug/retype}
-testbed=${2:-target/debug/retype-testbed}
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$repo_root/Cargo.toml" 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null ||
+    echo "${CARGO_TARGET_DIR:-$repo_root/target}")
+daemon=${1:-$target_dir/debug/retype}
+testbed=${2:-$target_dir/debug/retype-testbed}
 
 # Run inside a private session and accessibility bus: the daemon fails closed
 # without an AT-SPI bus, and the user's buses and layout must stay untouched.

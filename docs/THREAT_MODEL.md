@@ -18,7 +18,10 @@ Retype is designed to reduce the following risks:
 
 - Accidental logging of typed text. Diagnostics normally record event categories
   and timings, not text. Text logging requires the explicit
-  `RETYPE_DEBUG_TEXT` switch.
+  `RETYPE_DEBUG_TEXT` switch. Note that `RETYPE_DEBUG=1` still records raw
+  evdev keycodes; together with modifiers and layout changes these can
+  reconstruct typed input, so debug logs are treated as sensitive and the
+  development log file is created with user-only permissions.
 - Sensitive-input capture. Password fields and OS-reported secure input should
   suspend buffering and replacement.
 - World-readable local data. User configuration and sensitive diary files are

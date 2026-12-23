@@ -7,10 +7,9 @@
 //! the agent's own heuristic. The session lock state still comes from logind.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
-use atspi::ObjectRef;
 use futures_lite::StreamExt;
 use retype_platform::{Result, SecureInputProvider};
 
@@ -20,7 +19,6 @@ pub struct SharedSecureInput {
     secure: Arc<AtomicBool>,
     known: Arc<AtomicBool>,
     terminal: Arc<AtomicBool>,
-    focused: Arc<Mutex<Option<ObjectRef>>>,
     /// The session is locked (from logind's LockedHint).
     locked: Arc<AtomicBool>,
 }
@@ -31,7 +29,6 @@ impl SharedSecureInput {
             secure: Arc::new(AtomicBool::new(false)),
             known: Arc::new(AtomicBool::new(false)),
             terminal: Arc::new(AtomicBool::new(false)),
-            focused: Arc::new(Mutex::new(None)),
             locked: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -40,15 +37,17 @@ impl SharedSecureInput {
         self.secure.load(Ordering::Relaxed) || self.locked.load(Ordering::Relaxed)
     }
 
-    /// True when the focused accessible object is a terminal.
+    /// True when the focused application is a terminal.
     pub fn is_terminal(&self) -> bool {
         self.terminal.load(Ordering::Relaxed)
     }
 
-    /// The focused accessible object, if one has been seen.
-    /// Shared slot updated by the focus monitor.
-    pub fn focused_slot(&self) -> Arc<Mutex<Option<ObjectRef>>> {
-        Arc::clone(&self.focused)
+    /// Update whether the focused application is a terminal.
+    ///
+    /// Derived from the foreground application context instead of an AT-SPI
+    /// listener, because registering one breaks Qt keyboard input.
+    pub fn set_terminal(&self, terminal: bool) {
+        self.terminal.store(terminal, Ordering::Relaxed);
     }
 }
 
@@ -199,5 +198,15 @@ mod tests {
         assert!(!shared.is_secure().unwrap());
         shared.secure.store(true, Ordering::Relaxed);
         assert!(shared.is_secure().unwrap());
+    }
+
+    #[test]
+    fn terminal_state_is_shared() {
+        let shared = SharedSecureInput::new();
+        assert!(!shared.is_terminal());
+        shared.set_terminal(true);
+        assert!(shared.is_terminal());
+        shared.set_terminal(false);
+        assert!(!shared.is_terminal());
     }
 }

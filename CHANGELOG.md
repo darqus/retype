@@ -140,10 +140,9 @@ Current in-development version: 0.1.0.
   key. It mirrors the group only when it switches the layout itself, so
   Retype cannot change another application's keyboard state while merely
   observing.
-- The daemon no longer grabs the keyboards at all: not for its lifetime and
-  not during a replacement. It observes input and converts once the input
-  went quiet, so a bug or slow replacement in Retype can no longer swallow
-  or hold ordinary keys such as Backspace.
+- The daemon does not own the keyboard for its lifetime: the Wayland backend
+  observes keys and grabs only during a bounded replacement transaction, so a
+  bug or slow replacement in Retype cannot swallow ordinary keys.
 - No global hotkey is bound by default. A global chord takes the key away
   from every application, so each action stays unbound until the user
   chooses a chord in the settings.
@@ -171,6 +170,21 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Wayland terminals are detected from the foreground application again, so
+  paste uses `Ctrl+Shift+V` instead of `Ctrl+V`; no AT-SPI event listener is
+  registered.
+- The field-text cache is tied to a focus generation, so it cannot read the
+  previous application's field after a focus change.
+- Password and read-only fields are refused before their text is fetched, and
+  boundary reconciliation ignores sensitive snapshots.
+- A completed Wayland deferred conversion is extended with pass-through text
+  while the user keeps typing instead of being discarded; extended runs use
+  paste so mixed-script text survives, and the run length is bounded.
+- `retype --diagnose` reports privileged Wayland input as available when
+  evdev/uinput access is granted, and the stale X11-mode warning no longer
+  claims the evdev backend is unimplemented.
+- Test and packaging scripts resolve the cargo target directory through
+  `cargo metadata`; the development debug log is created with mode `0600`.
 - Checking the field text can no longer change the layout: it only
   returns a text conversion or nothing. An ambiguous boundary (a `?` after
   a word) used to flip the layout under the user's fingers.
@@ -189,11 +203,10 @@ Current in-development version: 0.1.0.
   200 ms watchdog on a separate thread that releases it even if the
   replacement hangs. Keys typed meanwhile are replayed in order instead of
   being deleted by the injection, and the keyboard cannot stay blocked.
-- A completed conversion is no longer extended by text typed afterwards.
-  The pending run used to grow while the user kept typing, and its backspace
-  burst then deleted the new word too (a 3-character correction became a
-  13-character replacement). The run is dropped instead, so new text is
-  never touched.
+- A completed conversion is no longer merged into the next token. On X11 the
+  pending run is dropped instead of growing across tokens; on Wayland it may
+  take pass-through text into a bounded paste-backed tail so fast typing keeps
+  the earlier conversion without touching the new text.
 - The layout-switch chord holds its keys for the shortest time the
   compositor accepts. It blocks the input loop, and every millisecond is a
   window where the next key typed by the user lands in the wrong layout in

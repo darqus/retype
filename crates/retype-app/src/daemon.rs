@@ -1067,7 +1067,8 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         let access = input_access::InputAccessStatus::detect();
         if access.is_ready() {
             eprintln!(
-                "note: input access is granted, but the experimental evdev backend is not implemented yet"
+                "note: input access is granted; run `retype wayland` (or omit `x11`) \
+                 to use the evdev/uinput backend for native Wayland applications"
             );
         } else {
             eprintln!(
@@ -1121,7 +1122,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         agent.set_active_layout(&language);
     }
     let secure = secure_input::start();
-    let field_text = field_text::FieldText::start(secure.focused_slot());
+    let field_text = field_text::FieldText::start();
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);
@@ -1153,6 +1154,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
     let mut pending_selection: Option<SelectionTool> = None;
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
+    let mut last_field_focus: Option<(Option<u32>, Option<PathBuf>, Option<String>)> = None;
     eprintln!(
         "ready; auto-switch: {}; exclusions: {}; press Ctrl+C to stop",
         if agent.auto_switch() { "on" } else { "off" },
@@ -1446,6 +1448,18 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         if last_context_check.elapsed() >= Duration::from_millis(250) {
             last_context_check = Instant::now();
             if let Ok(app) = platform.foreground() {
+                secure.set_terminal(is_terminal_app(&app));
+                let focus = (
+                    app.process_id,
+                    app.executable.clone(),
+                    app.process_name.clone(),
+                );
+                if last_field_focus.as_ref() != Some(&focus) {
+                    last_field_focus = Some(focus);
+                    if let Some(field) = &field_text {
+                        field.invalidate();
+                    }
+                }
                 if debug_enabled() {
                     eprintln!(
                         "retype: foreground exe={:?} title_present={}",
@@ -1459,6 +1473,8 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 );
                 agent.set_context(&app);
                 restore_app_layout(&config, &mut layout_memory, app.process_id, &mut platform);
+            } else {
+                secure.set_terminal(false);
             }
         }
 
@@ -2475,7 +2491,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     // stops Qt applications from accepting keyboard input). The scan still
     // costs a D-Bus round trip in the application's own main loop, so it is
     // kept bounded and its result is only used to refuse unsafe replacements.
-    let field_text = field_text::FieldText::start(secure.focused_slot());
+    let field_text = field_text::FieldText::start();
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);
@@ -2534,6 +2550,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     );
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut last_focus: Option<(String, u32)> = None;
+    let mut last_field_focus: Option<(Option<u32>, Option<PathBuf>, Option<String>)> = None;
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
     let mut word_offer: Option<WordOffer> = None;
@@ -2676,6 +2693,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         // Another window now owns the caret: the token and
                         // any pending run belong to the previous one.
                         deferred = None;
+                        if let Some(field) = &field_text {
+                            field.invalidate();
+                        }
                         reset_agent_to_actual_layout(&mut input, &mut agent);
                         if debug_enabled() {
                             eprintln!("retype: focus changed; the agent was reset");
@@ -2683,30 +2703,48 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     }
                 }
             }
-            match input.foreground() {
-                Ok(app) => {
-                    let app = with_focused_app(app, focus.as_ref());
-                    if debug_enabled() {
-                        eprintln!(
-                            "retype: foreground exe={:?} title_present={}",
-                            app.executable,
-                            app.window_title.is_some()
-                        );
-                    }
-                    excluded = context_exclusions.is_excluded(&app);
-                    if excluded {
-                        agent.reset();
-                        diary_capture.reset();
-                        layout_memory.clear();
-                    } else {
-                        diary_capture.set_context(
-                            app.executable.as_deref().and_then(|path| path.to_str()),
-                            app.window_title.as_deref(),
-                        );
-                        restore_app_layout(&config, &mut layout_memory, app.process_id, &mut input);
+            let app = match input.foreground() {
+                Ok(app) => with_focused_app(app, focus.as_ref()),
+                Err(_) => with_focused_app(AppContext::default(), focus.as_ref()),
+            };
+            let has_app = app.process_id.is_some()
+                || app.process_name.is_some()
+                || app.window_title.is_some();
+            if has_app {
+                secure.set_terminal(is_terminal_app(&app));
+                let field_focus = (
+                    app.process_id,
+                    app.executable.clone(),
+                    app.process_name.clone(),
+                );
+                if last_field_focus.as_ref() != Some(&field_focus) {
+                    last_field_focus = Some(field_focus);
+                    if let Some(field) = &field_text {
+                        field.invalidate();
                     }
                 }
-                Err(_) => excluded = false,
+                if debug_enabled() {
+                    eprintln!(
+                        "retype: foreground exe={:?} title_present={}",
+                        app.executable,
+                        app.window_title.is_some()
+                    );
+                }
+                excluded = context_exclusions.is_excluded(&app);
+                if excluded {
+                    agent.reset();
+                    diary_capture.reset();
+                    layout_memory.clear();
+                } else {
+                    diary_capture.set_context(
+                        app.executable.as_deref().and_then(|path| path.to_str()),
+                        app.window_title.as_deref(),
+                    );
+                    restore_app_layout(&config, &mut layout_memory, app.process_id, &mut input);
+                }
+            } else {
+                excluded = false;
+                secure.set_terminal(false);
             }
         }
         if excluded {
@@ -2758,10 +2796,25 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             }
         } else if let Some(pending) = deferred.as_mut() {
             if pending.sealed {
-                // The token is complete: later text belongs to another token.
-                // Merging it would make the backspace burst delete it.
-                discard_deferred = true;
-                if debug_enabled() {
+                // The token is complete: later text belongs to another token,
+                // so never fold a new conversion into it. Plain text can still
+                // extend its pass-through tail until the next idle pause;
+                // otherwise fast typing silently lost the completed conversion.
+                match &event.key {
+                    Key::Char(c) => {
+                        if !pending.extend_after_seal(*c) {
+                            discard_deferred = true;
+                        }
+                    }
+                    Key::Space => {
+                        if !pending.extend_after_seal(' ') {
+                            discard_deferred = true;
+                        }
+                    }
+                    Key::ShiftLeft | Key::ShiftRight | Key::Modifier(_) => {}
+                    _ => discard_deferred = true,
+                }
+                if discard_deferred && debug_enabled() {
                     eprintln!(
                         "retype: discarding the sealed run on {}",
                         key_label(&event.key)
@@ -3108,6 +3161,55 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     }
 }
 
+/// Terminal application names, matched case-insensitively against the
+/// foreground process name or executable file name.
+const TERMINAL_APPS: &[&str] = &[
+    "alacritty",
+    "blackbox",
+    "com.raggesilver.blackbox",
+    "deepin-terminal",
+    "foot",
+    "ghostty",
+    "gnome-terminal",
+    "gnome-terminal-server",
+    "kgx",
+    "kitty",
+    "konsole",
+    "lxterminal",
+    "mate-terminal",
+    "org.gnome.console",
+    "org.gnome.terminal",
+    "qterminal",
+    "rxvt",
+    "sakura",
+    "st",
+    "terminator",
+    "tilix",
+    "urxvt",
+    "uxterm",
+    "wezterm",
+    "wezterm-gui",
+    "xfce4-terminal",
+    "xterm",
+];
+
+/// Whether the foreground application is a terminal, where paste is
+/// `Ctrl+Shift+V` instead of `Ctrl+V`.
+pub(crate) fn is_terminal_app(app: &AppContext) -> bool {
+    let executable_name = app
+        .executable
+        .as_ref()
+        .and_then(|path| path.file_name())
+        .and_then(|name| name.to_str());
+    [app.process_name.as_deref(), executable_name]
+        .into_iter()
+        .flatten()
+        .any(|name| {
+            let lower = name.to_ascii_lowercase();
+            TERMINAL_APPS.iter().any(|terminal| lower == *terminal)
+        })
+}
+
 /// Script mix of a text, for logs that must not contain the text itself.
 pub(crate) fn text_shape(text: &str) -> &'static str {
     let latin = text.chars().any(|c| c.is_ascii_alphabetic());
@@ -3168,6 +3270,10 @@ pub(crate) fn input_is_quiet(input: &mut WaylandInput) -> bool {
 
 /// How long typing must pause before deferred replacements are applied.
 pub(crate) const REPLACEMENT_IDLE: Duration = Duration::from_millis(120);
+
+/// Short wait for the optional field check at a word boundary, so a slow
+/// accessibility bridge cannot stall the input loop.
+pub(crate) const BOUNDARY_FIELD_TIMEOUT: Duration = Duration::from_millis(50);
 
 /// Maximum X11 events mirrored while a deferred replacement is pending.
 pub(crate) const DEFERRED_EVENT_QUEUE_LIMIT: usize = 256;
@@ -3268,7 +3374,7 @@ fn reconcile_field(
         }
         return None;
     };
-    let Some(snapshot) = field.around_caret(64, Duration::from_millis(100)) else {
+    let Some(snapshot) = field.around_caret(64, BOUNDARY_FIELD_TIMEOUT) else {
         if debug_enabled() {
             eprintln!("retype: field check skipped: no text before the caret");
         }
@@ -3285,6 +3391,12 @@ fn reconcile_field(
         );
     }
     if snapshot.read_only {
+        return None;
+    }
+    if snapshot.password {
+        if debug_enabled() {
+            eprintln!("retype: field check skipped: the field is a password field");
+        }
         return None;
     }
     reconcile_token(agent, token, terminator, &snapshot.before_caret)
@@ -3383,8 +3495,12 @@ pub(crate) struct Deferred {
     /// Where the caret goes inside `converted`, counted from its end.
     cursor_from_end: Option<usize>,
     /// The token is complete: later text belongs to another token and must
-    /// never be merged into this run.
+    /// never be merged into this run's conversion, but pass-through text may
+    /// extend its tail while the input is still busy.
     sealed: bool,
+    /// The run spans a completed token boundary, so direct layout-switch
+    /// typing may not reproduce its mixed-script text; always paste it.
+    force_paste: bool,
 }
 
 impl Deferred {
@@ -3403,6 +3519,7 @@ impl Deferred {
             valid: true,
             cursor_from_end,
             sealed,
+            force_paste: false,
         }
     }
 
@@ -3416,6 +3533,7 @@ impl Deferred {
             valid: true,
             cursor_from_end: None,
             sealed: true,
+            force_paste: false,
         }
     }
 
@@ -3423,6 +3541,17 @@ impl Deferred {
         self.raw.push(c);
         self.converted.push(c);
         self.tail.push(c);
+    }
+
+    /// Append pass-through text after a completed conversion without merging
+    /// it into the conversion itself. Returns false once the run is too long.
+    pub(crate) fn extend_after_seal(&mut self, c: char) -> bool {
+        if self.raw.chars().count() >= MAX_SEALED_RUN_CHARS {
+            return false;
+        }
+        self.push(c);
+        self.force_paste = true;
+        true
     }
 
     #[cfg(test)]
@@ -3485,16 +3614,21 @@ impl ClickTracker {
     }
 }
 
+/// Maximum characters in a deferred run that keeps taking pass-through text
+/// after a completed conversion.
+const MAX_SEALED_RUN_CHARS: usize = 256;
+
 /// Config for one deferred replacement.
 ///
 /// Direct typing cannot reproduce an unconverted tail: it was typed in the
 /// previous layout and would change if retyped in the target one. A paste
 /// carries it unchanged, so use it even when the user prefers layout-switch
-/// injection. Without this, a run ending with unconverted text was postponed
-/// forever and its first conversion was lost.
-pub(crate) fn replacement_config(config: &Config, tail: &str) -> Config {
+/// injection. The same applies to a run that spans completed tokens and may
+/// contain text from both layouts. Without this, a run ending with unconverted
+/// text was postponed forever and its first conversion was lost.
+pub(crate) fn replacement_config(config: &Config, tail: &str, force_paste: bool) -> Config {
     let mut config = config.clone();
-    if config.injection == InjectionMode::LayoutSwitch && !tail.is_empty() {
+    if config.injection == InjectionMode::LayoutSwitch && (force_paste || !tail.is_empty()) {
         config.injection = InjectionMode::Paste;
     }
     config
@@ -3629,7 +3763,7 @@ pub(crate) fn flush_deferred(
     // A tail can only be carried unchanged by a paste. Do not keep the whole
     // run pending in layout-switch mode: that silently dropped its earlier
     // conversions when typing stopped.
-    let replacement = replacement_config(config, &pending.tail);
+    let replacement = replacement_config(config, &pending.tail, pending.force_paste);
     // The previous paste may still be on its way into the field. Its
     // backspaces would land in front of the inserted text.
     if !input.paste_settled(PASTE_SETTLE) {
@@ -4081,6 +4215,36 @@ mod tests {
     }
 
     #[test]
+    fn terminal_apps_are_detected_from_the_foreground_context() {
+        let terminal = AppContext {
+            executable: Some(PathBuf::from("/usr/libexec/gnome-terminal-server")),
+            process_name: Some("org.gnome.Terminal".into()),
+            ..AppContext::default()
+        };
+        assert!(is_terminal_app(&terminal));
+
+        let xterm = AppContext {
+            executable: Some(PathBuf::from("/usr/bin/xterm")),
+            ..AppContext::default()
+        };
+        assert!(is_terminal_app(&xterm));
+
+        let browser = AppContext {
+            executable: Some(PathBuf::from("/usr/bin/brave-browser")),
+            process_name: Some("brave-browser".into()),
+            ..AppContext::default()
+        };
+        assert!(!is_terminal_app(&browser));
+
+        // A substring match must not classify unrelated names.
+        let editor = AppContext {
+            process_name: Some("my-st-editor".into()),
+            ..AppContext::default()
+        };
+        assert!(!is_terminal_app(&editor));
+    }
+
+    #[test]
     fn focused_app_fills_the_foreground_context() {
         use retype_wayland::layout_group::FocusedApp;
 
@@ -4192,12 +4356,16 @@ mod tests {
             ..Config::default()
         };
         assert_eq!(
-            replacement_config(&config, "x ").injection,
+            replacement_config(&config, "x ", false).injection,
             InjectionMode::Paste
         );
         assert_eq!(
-            replacement_config(&config, "").injection,
+            replacement_config(&config, "", false).injection,
             InjectionMode::LayoutSwitch
+        );
+        assert_eq!(
+            replacement_config(&config, "", true).injection,
+            InjectionMode::Paste
         );
     }
 
@@ -4214,9 +4382,45 @@ mod tests {
         assert_eq!(pending.converted, "привет как дела?");
         assert_eq!(pending.tail, "как дела?");
         assert_eq!(
-            replacement_config(&config, &pending.tail).injection,
+            replacement_config(&config, &pending.tail, pending.force_paste).injection,
             InjectionMode::Paste
         );
+    }
+
+    #[test]
+    fn a_sealed_run_keeps_fast_followup_text_in_its_tail() {
+        let config = Config {
+            injection: InjectionMode::LayoutSwitch,
+            ..Config::default()
+        };
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true);
+        for c in "rfr ".chars() {
+            assert!(pending.extend_after_seal(c));
+        }
+        assert_eq!(pending.raw, "ghbdtn rfr ");
+        assert_eq!(pending.converted, "привет rfr ");
+        assert_eq!(pending.tail, "rfr ");
+        assert!(pending.force_paste);
+        // The next token still folds into the pending run.
+        pending.apply("ru", "rfr ", "как ", None);
+        assert_eq!(pending.converted, "привет как ");
+        assert_eq!(pending.tail, "");
+        // Even with an empty tail the extended run must use paste so mixed
+        // scripts cannot be corrupted by layout-switch typing.
+        assert_eq!(
+            replacement_config(&config, &pending.tail, pending.force_paste).injection,
+            InjectionMode::Paste
+        );
+    }
+
+    #[test]
+    fn a_sealed_run_is_bounded() {
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true);
+        while pending.raw.chars().count() < MAX_SEALED_RUN_CHARS {
+            assert!(pending.extend_after_seal('x'));
+        }
+        assert_eq!(pending.raw.chars().count(), MAX_SEALED_RUN_CHARS);
+        assert!(!pending.extend_after_seal('x'));
     }
 
     #[test]

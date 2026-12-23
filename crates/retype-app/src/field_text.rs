@@ -4,6 +4,7 @@
 //! before the caret turns blind backspaces into a checked operation. The text
 //! is queried on a dedicated thread with its own accessibility connection.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -41,12 +42,17 @@ pub struct FieldText {
     /// A slow or unreadable accessibility tree must not cost a timeout on
     /// every replacement, since the daemon's input loop waits for the reply.
     backoff: Mutex<(u32, Option<Instant>)>,
+    /// Incremented on focus changes so a cached object is never reused for
+    /// another application.
+    generation: Arc<AtomicU64>,
 }
 
 impl FieldText {
-    /// Start the query thread. `focused` is updated by the AT-SPI monitor.
-    pub fn start(focused: Arc<Mutex<Option<ObjectRef>>>) -> Option<Self> {
+    /// Start the query thread.
+    pub fn start() -> Option<Self> {
         let (requests, receiver) = mpsc::channel();
+        let generation = Arc::new(AtomicU64::new(0));
+        let thread_generation = Arc::clone(&generation);
         std::thread::Builder::new()
             .name("retype-field-text".into())
             .spawn(move || {
@@ -54,9 +60,9 @@ impl FieldText {
                 else {
                     return;
                 };
-                // The tree scan takes a while, so its result is reused.
-                let mut cached: Option<(ObjectRef, std::time::Instant)> = None;
-                const CACHE_TTL: Duration = Duration::from_secs(2);
+                // The tree scan takes a while, so its result is reused while
+                // focus stays on the same application.
+                let mut cached: Option<(ObjectRef, std::time::Instant, u64)> = None;
                 while let Ok(Request::Around { max, mut reply }) = receiver.recv() {
                     // Only the newest text matters: answer superseded requests
                     // with nothing instead of scanning for each of them.
@@ -64,16 +70,14 @@ impl FieldText {
                         let _ = reply.send(None);
                         reply = older;
                     }
-                    let mut object = focused.lock().ok().and_then(|slot| slot.clone());
+                    let current_generation = thread_generation.load(Ordering::Relaxed);
                     let mut from_cache = false;
-                    if object.is_none() {
-                        if let Some((cached_object, at)) = &cached {
-                            if at.elapsed() < CACHE_TTL {
-                                object = Some(cached_object.clone());
-                                from_cache = true;
-                            }
-                        }
-                    }
+                    let mut object = cached.as_ref().and_then(|(object, at, cached_gen)| {
+                        cache_usable(*cached_gen, current_generation, at.elapsed()).then(|| {
+                            from_cache = true;
+                            object.clone()
+                        })
+                    });
                     // The focus monitor sees nothing when the toolkit does not
                     // emit focus events; the tree still knows which object has
                     // the focus.
@@ -82,9 +86,9 @@ impl FieldText {
                         if debug() {
                             eprintln!("retype: field text: scanned object {object:?}");
                         }
-                        cached = object
-                            .clone()
-                            .map(|cached_object| (cached_object, std::time::Instant::now()));
+                        cached = object.clone().map(|cached_object| {
+                            (cached_object, std::time::Instant::now(), current_generation)
+                        });
                     }
                     let snapshot = match &object {
                         Some(object) => {
@@ -102,7 +106,13 @@ impl FieldText {
         Some(Self {
             requests,
             backoff: Mutex::new((0, None)),
+            generation,
         })
+    }
+
+    /// Forget the cached accessibility object after a focus change.
+    pub fn invalidate(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Read the text before the caret, waiting at most `timeout`.
@@ -142,6 +152,19 @@ fn debug() -> bool {
 
 /// Objects visited by one focused-object scan.
 const SCAN_LIMIT: usize = 2000;
+
+/// How long a cached accessibility object may be reused within one focus
+/// generation.
+const CACHE_TTL: Duration = Duration::from_secs(2);
+
+fn cache_usable(cached_generation: u64, current_generation: u64, age: Duration) -> bool {
+    cached_generation == current_generation && age < CACHE_TTL
+}
+
+/// Whether a field's text may be fetched.
+fn should_read_text(read_only: bool, password: bool) -> bool {
+    !read_only && !password
+}
 
 /// Read the text of the object that has the keyboard focus.
 ///
@@ -192,9 +215,20 @@ async fn find_focused(connection: &AccessibilityConnection) -> Option<ObjectRef>
                 // objects do), and a terminal scrollback or a document view
                 // also has text. Terminals do not mark themselves editable,
                 // but they are text surfaces too.
-                let text_surface = state.contains(atspi::State::Focused)
+                let focused = state.contains(atspi::State::Focused);
+                let role = if focused {
+                    proxy.get_role().await.ok()
+                } else {
+                    None
+                };
+                // A password object is returned without reading its text so
+                // the caller can refuse it.
+                if focused && matches!(role, Some(atspi::Role::PasswordText)) {
+                    return Some(object);
+                }
+                let text_surface = focused
                     && (state.contains(atspi::State::Editable)
-                        || matches!(proxy.get_role().await, Ok(atspi::Role::Terminal)));
+                        || matches!(role, Some(atspi::Role::Terminal)));
                 // Only an editable object is the field; with none the check
                 // stays blind instead of verifying against a transcript and
                 // refusing every replacement.
@@ -249,6 +283,18 @@ async fn read(
             }
             None => (false, false),
         };
+        // Never fetch text from a password or read-only field: the caller only
+        // needs the flags to refuse the operation, and the characters must not
+        // enter the daemon at all.
+        if !should_read_text(read_only, password) {
+            return Some(Snapshot {
+                before_caret: String::new(),
+                caret: 0,
+                count: 0,
+                read_only,
+                password,
+            });
+        }
         let built = match TextProxy::builder(conn)
             .destination(current.name.clone())
             .ok()
@@ -423,5 +469,20 @@ mod tests {
     fn effective_typed_keeps_short_tokens() {
         assert_eq!(effective_typed("я ", "я "), Some("я "));
         assert_eq!(effective_typed("я ", "я"), Some("я"));
+    }
+
+    #[test]
+    fn cache_is_bound_to_its_focus_generation_and_ttl() {
+        assert!(cache_usable(3, 3, Duration::from_millis(500)));
+        assert!(!cache_usable(3, 4, Duration::from_millis(500)));
+        assert!(!cache_usable(3, 3, Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn sensitive_fields_never_fetch_text() {
+        assert!(should_read_text(false, false));
+        assert!(!should_read_text(true, false));
+        assert!(!should_read_text(false, true));
+        assert!(!should_read_text(true, true));
     }
 }

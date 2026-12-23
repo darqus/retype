@@ -8,16 +8,19 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$ROOT/Cargo.toml" 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null ||
+    echo "${CARGO_TARGET_DIR:-$ROOT/target}")
 VERSION="${RETYPE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)}"
 ARCH="${RETYPE_ARCH:-$(dpkg --print-architecture)}"
-OUT="${RETYPE_OUT:-$ROOT/target/deb}"
+OUT="${RETYPE_OUT:-$target_dir/deb}"
 STAGE="$OUT/retype_${VERSION}_${ARCH}"
 
 if [ -n "${RETYPE_BINARY:-}" ]; then
     binary="$RETYPE_BINARY"
 else
     cargo build --release -p retype-app --manifest-path "$ROOT/Cargo.toml"
-    binary="$ROOT/target/release/retype"
+    binary="$target_dir/release/retype"
 fi
 
 rm -rf "$STAGE"

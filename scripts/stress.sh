@@ -42,8 +42,12 @@ fi
 trap '[ -n "$registry_pid" ] && kill "$registry_pid" 2>/dev/null' EXIT
 
 runs=${1:-10}
-daemon=${2:-target/release/retype}
-testbed=${3:-target/debug/retype-testbed}
+repo_root=$(cd "$(dirname "$0")/.." && pwd)
+target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$repo_root/Cargo.toml" 2>/dev/null |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null ||
+    echo "${CARGO_TARGET_DIR:-$repo_root/target}")
+daemon=${2:-$target_dir/release/retype}
+testbed=${3:-$target_dir/debug/retype-testbed}
 expected='привет как дела? '
 log=$work/stress-run.log
 

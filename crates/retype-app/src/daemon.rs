@@ -3290,6 +3290,15 @@ fn reconcile_field(
     reconcile_token(agent, token, terminator, &snapshot.before_caret)
 }
 
+/// Word core for comparing the field with a token.
+///
+/// Drops the terminator punctuation (it differs between layouts: `&` is
+/// `?`) and ignores case.
+fn comparable(text: &str) -> String {
+    text.trim_end_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+
 /// Decide from the text before the caret; see [`reconcile_field`].
 fn reconcile_token(
     agent: &mut Agent,
@@ -3312,10 +3321,6 @@ fn reconcile_token(
     }
     // The terminator may or may not be in the field yet, and its punctuation
     // differs between layouts (`&` is `?`), so compare word cores only.
-    fn comparable(text: &str) -> String {
-        text.trim_end_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase()
-    }
     let before = comparable(before_caret);
     if before.ends_with(&comparable(token)) {
         if debug_enabled() {
@@ -3342,10 +3347,10 @@ fn reconcile_token(
     let action = agent.on_key(plain_key(terminator.clone()));
     match action {
         AgentAction::Switch { .. } => Some(action),
-        // The field was already right: just bring the layout to it.
-        _ => Some(AgentAction::SwitchLayout {
-            target_language: other.language.clone(),
-        }),
+        // Never change the layout as a side effect of checking the field:
+        // an unwanted switch under the user's fingers is worse than a missed
+        // correction.
+        _ => None,
     }
 }
 
@@ -4076,6 +4081,37 @@ mod tests {
     }
 
     #[test]
+    fn focused_app_fills_the_foreground_context() {
+        use retype_wayland::layout_group::FocusedApp;
+
+        let focus = FocusedApp {
+            app: "code".into(),
+            pid: 0,
+            title: "main.rs".into(),
+        };
+        let app = with_focused_app(AppContext::default(), Some(&focus));
+        assert_eq!(app.process_name.as_deref(), Some("code"));
+        assert_eq!(app.window_title.as_deref(), Some("main.rs"));
+        assert_eq!(app.process_id, None);
+
+        // A real pid resolves the executable.
+        let focus = FocusedApp {
+            app: String::new(),
+            pid: std::process::id(),
+            title: String::new(),
+        };
+        let app = with_focused_app(AppContext::default(), Some(&focus));
+        assert_eq!(app.process_id, Some(std::process::id()));
+        assert!(app.executable.is_some());
+
+        // Without focus data nothing changes.
+        assert_eq!(
+            with_focused_app(AppContext::default(), None),
+            AppContext::default()
+        );
+    }
+
+    #[test]
     fn reconciles_the_field_layout() {
         let mut agent = test_agent();
         agent.set_active_layout("ru");
@@ -4095,14 +4131,10 @@ mod tests {
     }
 
     #[test]
-    fn a_punctuation_terminator_still_reconciles() {
-        let mut agent = test_agent();
-        agent.set_active_layout("ru");
-        // "дела?" is typed as "ltkf&" on the English layout. The field has no
-        // '?' (the '&' key), so both sides must be compared without the
-        // terminator punctuation; before, punctuation made the check bail out
-        // with None.
-        assert!(reconcile_token(&mut agent, "дела?", &Key::Char('?'), "ltkf& ").is_some());
+    fn comparison_ignores_terminator_punctuation() {
+        assert_eq!(comparable("ltkf& "), "ltkf");
+        assert_eq!(comparable("дела?"), "дела");
+        assert_eq!(comparable("Ghbdtn!"), "ghbdtn");
     }
 
     #[test]
@@ -4116,17 +4148,15 @@ mod tests {
     }
 
     #[test]
-    fn a_field_in_the_other_layout_is_followed() {
+    fn a_field_in_the_other_layout_is_not_forced() {
         let mut agent = test_agent();
         agent.set_active_layout("en");
-        // The field already holds the Russian text: nothing to convert, but
-        // the layout should follow the field.
-        match reconcile_token(&mut agent, "ghbdtn", &Key::Space, "привет ") {
-            Some(AgentAction::SwitchLayout { target_language }) => {
-                assert_eq!(target_language, "ru");
-            }
-            other => panic!("unexpected: {other:?}"),
-        }
+        // The field already holds the Russian text: checking it must not
+        // change the layout under the user's fingers.
+        assert_eq!(
+            reconcile_token(&mut agent, "ghbdtn", &Key::Space, "привет "),
+            None
+        );
     }
 
     #[test]

@@ -171,6 +171,9 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Checking the field text can no longer change the layout: it only
+  returns a text conversion or nothing. An ambiguous boundary (a `?` after
+  a word) used to flip the layout under the user's fingers.
 - A token ending with punctuation is reconciled too: the field comparison
   trims the terminator from both sides, so `ltkf&` is recognized as `дела?`
   instead of being skipped, and the layout follows the text.

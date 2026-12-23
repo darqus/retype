@@ -11,6 +11,7 @@ mod dialogs;
 mod dictionaries;
 mod field_text;
 mod i18n;
+mod ibus;
 mod input_access;
 mod secure_input;
 mod secure_text;
@@ -37,6 +38,7 @@ enum Command {
     Run,
     RunX11,
     RunWayland,
+    IbusEngine,
     Diagnose,
     Convert,
     Detect,
@@ -145,6 +147,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::IbusEngine => match ibus::run(&cli.positionals) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("retype: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Diagnose => diagnose(cli.config_path.as_deref()),
         Command::Convert => run_text_command(true, &cli.positionals, cli.config_path.as_deref()),
         Command::Detect => run_text_command(false, &cli.positionals, cli.config_path.as_deref()),
@@ -248,6 +257,13 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
             "run" => cli.command = Command::Run,
             "x11" | "--x11" => cli.command = Command::RunX11,
             "wayland" | "--wayland-input" => cli.command = Command::RunWayland,
+            // Internal: the IBus engine process. Everything after the command
+            // belongs to it (--ibus is passed by ibus-daemon).
+            "ibus-engine" => {
+                cli.command = Command::IbusEngine;
+                cli.positionals.extend(args[index + 1..].iter().cloned());
+                break;
+            }
             "convert" => cli.command = Command::Convert,
             "detect" => cli.command = Command::Detect,
             "translit" => cli.command = Command::Translit,
@@ -696,7 +712,7 @@ mod tests {
 
     #[test]
     fn deferred_coalesces_conversions() {
-        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, false);
         for c in "rfr ".chars() {
             deferred.push(c);
         }
@@ -708,7 +724,7 @@ mod tests {
 
     #[test]
     fn deferred_mirrors_plain_text_and_backspace() {
-        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        let mut deferred = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, false);
         for c in "тут".chars() {
             deferred.push(c);
         }
@@ -720,7 +736,7 @@ mod tests {
 
     #[test]
     fn deferred_invalidates_on_mismatch() {
-        let mut deferred = Deferred::new("ru".into(), "abc ", "абв ", None);
+        let mut deferred = Deferred::new("ru".into(), "abc ", "абв ", None, false);
         deferred.apply("ru", "xyz ", "?", None);
         assert!(!deferred.valid);
     }
@@ -728,7 +744,7 @@ mod tests {
     #[test]
     fn deferred_resumes_from_the_pasted_tail() {
         // The first run converts "ghbdtn " and the user starts the next word.
-        let mut first = Deferred::new("ru".into(), "ghbdtn ", "привет ", None);
+        let mut first = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, false);
         first.push('r');
         assert_eq!(first.tail, "r");
         // The r was pasted unconverted, so the next run starts from it.

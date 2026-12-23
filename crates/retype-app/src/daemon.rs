@@ -3488,6 +3488,40 @@ pub(crate) fn flush_deferred(
         reset_agent_to_actual_layout(input, agent);
         return;
     }
+    // The field may already hold the converted text: the engine then assumed
+    // the opposite layout (the desktop reports one group while the
+    // application uses the other). Aligning the layout is enough - injecting
+    // anything would delete text that is already correct.
+    if pending.sealed {
+        if let Some(field) = field_text {
+            if let Some(snapshot) = field.around_caret(64, Duration::from_millis(100)) {
+                let before: String = snapshot
+                    .before_caret
+                    .trim_end_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase();
+                let wanted: String = pending
+                    .converted
+                    .trim_end_matches(|c: char| !c.is_alphanumeric())
+                    .to_lowercase();
+                if !wanted.is_empty() && before.ends_with(&wanted) {
+                    if let Some(layout) = group_for_language(input, &pending.target_language) {
+                        if input.switch_layout(&layout).is_ok() {
+                            agent.set_active_layout(&pending.target_language);
+                            if debug_enabled() {
+                                eprintln!(
+                                    "retype: the field already has the converted text; \
+                                     aligning the layout to {}",
+                                    pending.target_language
+                                );
+                            }
+                            *deferred = None;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
     // The unconverted tail was pasted as it is and is already in the field.
     // The next run has to start from it, otherwise its backspace count no
     // longer matches what is before the caret.

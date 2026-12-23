@@ -1087,7 +1087,9 @@ impl WaylandInput {
     /// Slower chord for compositor shortcuts, which expect a human-like hold.
     ///
     /// Releases every key it pressed even when a step fails: a key left down
-    /// repeats forever in the focused application.
+    /// repeats forever in the focused application. Kept as short as the
+    /// compositor accepts: it blocks the input loop, and every millisecond is
+    /// a window where the user's next key lands in the wrong layout.
     fn layout_chord(&mut self, modifiers: &[KeyCode], key: KeyCode) -> Result<()> {
         let mut result = Ok(());
         let mut pressed = Vec::new();
@@ -1097,13 +1099,13 @@ impl WaylandInput {
                 result = Err(error);
                 break;
             }
-            thread::sleep(Duration::from_millis(30));
+            thread::sleep(Duration::from_millis(10));
         }
         if result.is_ok() {
             if let Err(error) = self.key(key, 1) {
                 result = Err(error);
             } else {
-                thread::sleep(Duration::from_millis(60));
+                thread::sleep(Duration::from_millis(20));
                 if let Err(error) = self.key(key, 0) {
                     result = Err(error);
                 }
@@ -1115,7 +1117,7 @@ impl WaylandInput {
                     result = Err(error);
                 }
             }
-            thread::sleep(Duration::from_millis(30));
+            thread::sleep(Duration::from_millis(10));
         }
         result
     }

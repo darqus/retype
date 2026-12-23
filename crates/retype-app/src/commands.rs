@@ -863,6 +863,20 @@ pub(crate) fn diagnose(config_path: Option<&std::path::Path>) -> ExitCode {
                     }
                     Err(error) => println!("layouts: error: {error}"),
                 }
+                // The focused window comes from the GNOME layout extension;
+                // it is what exclusions and per-app memory match against.
+                if let Some(focus) = retype_wayland::layout_group::current_focus() {
+                    println!(
+                        "focused app: {} (pid {}){}",
+                        focus.app,
+                        focus.pid,
+                        if focus.title.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" [{}]", focus.title)
+                        }
+                    );
+                }
                 // On Wayland the XWayland group lags behind the compositor,
                 // so report the compositor's own choice when it is known.
                 let compositor_group = if session.display_server == DisplayServer::Wayland {

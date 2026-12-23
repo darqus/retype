@@ -5,6 +5,19 @@ event listeners.
 
 ## ADDED Requirements
 
+### Requirement: Modifier autorepeat is not a tap
+
+The Wayland input backend SHALL NOT treat an evdev modifier autorepeat
+(`value = 2`) as a release or as a Shift tap, so holding Shift while typing
+punctuation cannot trigger Shift-switch layout switching.
+
+#### Scenario: Holding Right Shift in Russian
+- **GIVEN** the Russian layout is active
+- **WHEN** the user holds Right Shift long enough to autorepeat and then
+  presses `7` to type `?`
+- **THEN** no layout switch occurs
+- **AND** the field receives `?`, not `&`
+
 ### Requirement: Terminal paste shortcuts work without AT-SPI listeners
 
 Retype SHALL identify terminal applications from the foreground application

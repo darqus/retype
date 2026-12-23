@@ -298,7 +298,6 @@ impl WaylandInput {
 
             self.refresh_group();
 
-            let pressed = raw.value == 1;
             if let Some(tracked) = self.tracked_key(raw.keycode) {
                 // Autorepeat (value 2) keeps the state; only 1 and 0 change it.
                 if let Some(down) = modifier_change(raw.value) {
@@ -307,6 +306,11 @@ impl WaylandInput {
                 if matches!(tracked, TrackedKey::CapsLock | TrackedKey::AltGr) {
                     continue;
                 }
+                // A held modifier repeats in evdev; a repeat is neither a
+                // release nor a fresh tap and must not trigger Shift-switch.
+                let Some(pressed) = tracked_press(&raw) else {
+                    continue;
+                };
                 let key = match tracked {
                     TrackedKey::Shift if raw.keycode == KEY_LEFTSHIFT => Key::ShiftLeft,
                     TrackedKey::Shift if raw.keycode == KEY_RIGHTSHIFT => Key::ShiftRight,
@@ -401,6 +405,11 @@ impl WaylandInput {
                     }
                     return Ok(Some(self.event(Key::Modifier(Modifier::CapsLock), pressed)));
                 }
+                // A held modifier repeats in evdev; a repeat is neither a
+                // release nor a fresh tap and must not trigger Shift-switch.
+                let Some(pressed) = tracked_press(&raw) else {
+                    continue;
+                };
                 let key = match tracked {
                     TrackedKey::Shift if raw.keycode == KEY_LEFTSHIFT => Key::ShiftLeft,
                     TrackedKey::Shift if raw.keycode == KEY_RIGHTSHIFT => Key::ShiftRight,
@@ -1465,6 +1474,16 @@ fn modifier_change(value: i32) -> Option<bool> {
     }
 }
 
+/// Whether a tracked modifier event should reach the agent, and whether it is
+/// a press. Autorepeat (2) is not a release and must not look like a tap.
+fn tracked_press(raw: &RawKey) -> Option<bool> {
+    match raw.value {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    }
+}
+
 /// A device is treated as a keyboard when it can produce ordinary text.
 pub fn is_keyboard(keys: &AttributeSetRef<KeyCode>) -> bool {
     keys.contains(KeyCode::KEY_A)
@@ -1831,6 +1850,17 @@ mod tests {
         assert!(state.shift, "autorepeat must not release Shift");
         state.update(KEY_LEFTSHIFT, modifier_change(0).unwrap());
         assert!(!state.shift);
+    }
+
+    #[test]
+    fn modifier_autorepeat_is_not_a_release_or_tap() {
+        let key = |value| RawKey {
+            keycode: KEY_RIGHTSHIFT,
+            value,
+        };
+        assert_eq!(tracked_press(&key(1)), Some(true));
+        assert_eq!(tracked_press(&key(0)), Some(false));
+        assert_eq!(tracked_press(&key(2)), None);
     }
 
     #[test]

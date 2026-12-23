@@ -2516,7 +2516,6 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
     let mut word_offer: Option<WordOffer> = None;
-    let mut last_reconcile = Instant::now() - Duration::from_secs(2);
     let mut heuristic_secure_last = false;
     let mut auto_switch_last = agent.auto_switch();
     let mut power = PowerState::new();
@@ -2912,14 +2911,14 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 let terminator = event.key.clone();
                 let mut result = agent.on_key(event);
                 offer_word(&mut agent, &config, &mut word_offer);
-                // Once a second, check the field text against the assumed
-                // layout; a mismatch means the application is on another
-                // layout than the compositor reported.
+                // Check the field text against the assumed layout at every
+                // boundary: a mismatch means the application is on another
+                // layout than the compositor reported. Once a second was too
+                // late - by the time the text was read, the token was no
+                // longer at the caret.
                 if matches!(result, AgentAction::None)
                     && !matches!(terminator, Key::Enter | Key::Tab)
-                    && last_reconcile.elapsed() >= Duration::from_secs(1)
                 {
-                    last_reconcile = Instant::now();
                     if let Some(token) = agent.take_last_token() {
                         if let Some(fixed) =
                             reconcile_field(&mut agent, &token, &terminator, field_text.as_ref())

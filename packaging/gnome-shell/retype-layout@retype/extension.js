@@ -28,6 +28,11 @@ export default class RetypeLayoutExtension extends Extension {
         this._sourcesHandler = this._manager.connect(
             'sources-changed',
             () => this._write());
+        // The focused window can change without a source change when
+        // per-window sources are off; rewrite so the file is never stale.
+        this._focusHandler = global.display.connect(
+            'notify::focus-window',
+            () => this._write());
         this._write();
     }
 
@@ -36,6 +41,10 @@ export default class RetypeLayoutExtension extends Extension {
             this._manager.disconnect(this._currentHandler);
             this._manager.disconnect(this._sourcesHandler);
             this._manager = null;
+        }
+        if (this._focusHandler) {
+            global.display.disconnect(this._focusHandler);
+            this._focusHandler = 0;
         }
         if (this._path) {
             try {

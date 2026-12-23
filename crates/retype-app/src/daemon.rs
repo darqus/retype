@@ -1508,6 +1508,26 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         platform.track_key(raw);
 
         let event = platform.translate(raw);
+        // An unbound Pause switches to the other layout, like the original's
+        // layout key. Pause chords are grabbed by the X server and arrive as
+        // hotkey events instead.
+        if event.pressed
+            && event.key == Key::Pause
+            && !event.ctrl
+            && !event.alt
+            && !event.shift
+            && !event.meta
+        {
+            if let Some(id) = resolve_layout_request(&platform, "next") {
+                match platform.set_layout(&id) {
+                    Ok(()) => {}
+                    Err(error) => eprintln!("retype: could not switch layout: {error}"),
+                }
+                let _ = platform.update_indicator(agent.auto_switch());
+                refresh_tray_layout(&layout_state, &platform);
+            }
+            continue;
+        }
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
@@ -2790,6 +2810,24 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 .matches(&event.key, event.ctrl, event.alt, event.shift, event.meta)
                 .then(|| id.clone())
         });
+        // An unbound Pause switches to the other layout, like the original's
+        // layout key. A configured chord for Pause wins over this.
+        if chord.is_none()
+            && key == Key::Pause
+            && !event.ctrl
+            && !event.alt
+            && !event.shift
+            && !event.meta
+        {
+            if let Some(id) = resolve_layout_request(&input, "next") {
+                match input.switch_layout(&id) {
+                    Ok(()) => {}
+                    Err(error) => eprintln!("retype: could not switch layout: {error}"),
+                }
+                refresh_tray_layout(&layout_state, &input);
+            }
+            continue;
+        }
         if let Some(id) = chord {
             if debug_enabled() {
                 eprintln!("retype: hotkey {id}");

@@ -21,6 +21,7 @@ pub fn main() -> ExitCode {
     let rest: Vec<String> = args.collect();
     let result = match command.as_str() {
         "type" => type_text(&rest),
+        "key" => send_keys(&rest),
         "xtype" => type_x11(&rest),
         "click" => click(&rest),
         "vkbd" => dump_vkbd(&rest),
@@ -75,6 +76,60 @@ fn key_code(c: char) -> Option<KeyCode> {
         '\n' => KeyCode::KEY_ENTER,
         _ => return None,
     })
+}
+
+/// Send raw evdev key codes through a virtual keyboard.
+///
+/// Unlike `type`, this takes numeric codes, so every key the kernel knows
+/// (Pause, arrows, modifiers) can be exercised.
+fn send_keys(args: &[String]) -> Result<(), String> {
+    let codes: Vec<KeyCode> = args
+        .iter()
+        .map(|arg| {
+            arg.parse::<u16>()
+                .map(KeyCode::new)
+                .map_err(|_| format!("not a key code: {arg}"))
+        })
+        .collect::<Result<_, _>>()?;
+    if codes.is_empty() {
+        return Err("key needs at least one evdev code".into());
+    }
+    let mut keys = AttributeSet::<KeyCode>::new();
+    // Look like a real keyboard so input daemons treat it as one.
+    for code in [
+        KeyCode::KEY_A,
+        KeyCode::KEY_Z,
+        KeyCode::KEY_SPACE,
+        KeyCode::KEY_ENTER,
+    ] {
+        keys.insert(code);
+    }
+    for code in &codes {
+        keys.insert(*code);
+    }
+    let mut keyboard = VirtualDevice::builder()
+        .map_err(|error| error.to_string())?
+        .name("Retype test keyboard")
+        .with_keys(&keys)
+        .map_err(|error| error.to_string())?
+        .build()
+        .map_err(|error| error.to_string())?;
+    // Let the compositor and the daemon hotplug the device (the daemon
+    // rescans every two seconds) before the first event.
+    thread::sleep(Duration::from_millis(2500));
+    for code in &codes {
+        keyboard
+            .emit(&[InputEvent::new(EventType::KEY.0, code.code(), 1)])
+            .map_err(|error| error.to_string())?;
+        thread::sleep(Duration::from_millis(15));
+    }
+    for code in codes.iter().rev() {
+        keyboard
+            .emit(&[InputEvent::new(EventType::KEY.0, code.code(), 0)])
+            .map_err(|error| error.to_string())?;
+        thread::sleep(Duration::from_millis(15));
+    }
+    Ok(())
 }
 
 fn type_text(args: &[String]) -> Result<(), String> {

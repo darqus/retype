@@ -10,6 +10,10 @@ Current in-development version: 0.1.0.
 
 ### Added
 
+- An unbound Pause key switches to the other layout, like the original's
+  layout key; a configured chord for Pause still wins.
+- `retype-testbed key <evdev-code>...` sends raw keys through a virtual
+  keyboard, so Pause and other special keys can be exercised in tests.
 - Scroll Lock is a supported hotkey key (`scrolllock`, also as
   `alt-scroll-lock`), translated on X11, the Wayland backend, and Windows.
 - The Windows and macOS shells take the single-instance guard (named mutex or

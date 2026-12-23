@@ -102,6 +102,8 @@ pub struct WaylandInput {
     /// Keys held back until the token they ended is decided.
     held_forward: Vec<RawKey>,
     grab_started: Option<Instant>,
+    /// Watchdog deadline of the current grab, shared with its thread.
+    grab_deadline: Arc<Mutex<Option<Instant>>>,
     virtual_keyboard: VirtualDevice,
     keymap: WaylandKeymap,
     modifiers: ModifierState,
@@ -153,6 +155,8 @@ impl WaylandInput {
 
         let mut keyboards = 0usize;
         let grab_fds = Arc::new(Mutex::new(Vec::new()));
+        let grab_deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
+        start_grab_watchdog(Arc::clone(&grab_fds), Arc::clone(&grab_deadline));
         let opened = Arc::new(Mutex::new(HashSet::new()));
         let readers_exhausted = Arc::new(AtomicBool::new(false));
         for (path, device) in evdev::enumerate() {
@@ -225,6 +229,7 @@ impl WaylandInput {
             grab_holds: 0,
             held_forward: Vec::new(),
             grab_started: None,
+            grab_deadline,
             virtual_keyboard,
             keymap,
             modifiers: ModifierState::default(),
@@ -564,6 +569,9 @@ impl WaylandInput {
             return;
         }
         self.grab_started = None;
+        if let Ok(mut deadline) = self.grab_deadline.lock() {
+            *deadline = None;
+        }
         if self.owns_input {
             // The lifetime grab must never be released here.
             return;
@@ -576,6 +584,48 @@ impl WaylandInput {
             // SAFETY: as above; releasing takes no pointer argument either.
             unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
         }
+    }
+
+    /// Grab the physical keyboards so the focused app stops receiving keys
+    /// while a replacement is injected. Returns false when nothing was
+    /// grabbed.
+    pub fn grab(&mut self) -> bool {
+        if self.grab_holds > 0 {
+            self.grab_holds += 1;
+            return true;
+        }
+        if self.owns_input {
+            // The keyboards are already grabbed for the backend's lifetime;
+            // only the nested hold is tracked, so `ungrab` keeps the grab.
+            self.grab_holds = 1;
+            self.grab_started = Some(Instant::now());
+            return true;
+        }
+        let mut grabbed = false;
+        let fds = Arc::clone(&self.grab_fds);
+        let Ok(fds) = fds.lock() else {
+            return false;
+        };
+        for fd in fds.iter() {
+            // SAFETY: `fd` is an open descriptor owned by the vector, and
+            // EVIOCGRAB takes an integer argument rather than a pointer.
+            let result = unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) };
+            if result == 0 {
+                grabbed = true;
+                drain_device(fd);
+            }
+        }
+        drop(fds);
+        if grabbed {
+            self.grab_holds = 1;
+            self.grab_started = Some(Instant::now());
+            // A separate thread releases the grab even if the replacement
+            // thread hangs: the user's keyboard must never stay blocked.
+            if let Ok(mut deadline) = self.grab_deadline.lock() {
+                *deadline = Some(Instant::now() + GRAB_DEADLINE);
+            }
+        }
+        grabbed
     }
 
     /// Release a grab that remained held longer than a bounded transaction.
@@ -597,12 +647,33 @@ impl WaylandInput {
 
     /// Take the keyboard for a whole replacement.
     ///
-    /// Never grabs it. While this process owns the keyboard every keystroke
-    /// depends on it forwarding the event, and one stuck replacement blocks
-    /// the whole keyboard. The replacement runs best-effort instead, and a
-    /// conversion only starts once the input went quiet.
+    /// Returns the keys that were queued before the grab, so the caller can
+    /// hand them to [`Self::release_input`] afterwards. `None` when no
+    /// keyboard could be grabbed: input keeps flowing and the replacement
+    /// runs best-effort instead.
+    ///
+    /// The grab is bounded: [`start_grab_watchdog`] releases it at
+    /// [`GRAB_DEADLINE`] even if this thread stops.
     pub fn hold_input(&mut self) -> Option<Vec<RawKey>> {
-        None
+        if self.owns_input {
+            // Input is already serialized: keys typed during the replacement
+            // stay queued and are forwarded in order afterwards.
+            return None;
+        }
+        let mut before: Vec<RawKey> = self.agent_pending.drain(..).map(|(raw, _)| raw).collect();
+        before.extend(self.pending.drain(..));
+        before.extend(self.take_pending());
+        if before.len() > HELD_KEY_QUEUE_LIMIT {
+            eprintln!("retype: held-key queue overflow before replacement; input was not grabbed");
+            // Put them back: they were already taken out of the queue.
+            self.push_back(before);
+            return None;
+        }
+        if !self.grab() {
+            self.push_back(before);
+            return None;
+        }
+        Some(before)
     }
 
     /// Release the keyboard and replay everything typed meanwhile in order.
@@ -1286,6 +1357,42 @@ impl Drop for WaylandInput {
 
 /// `EVIOCGRAB` from `linux/input.h`: `_IOW('E', 0x90, int)`.
 const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
+
+/// Hard limit for holding the keyboard during one replacement.
+///
+/// The watchdog thread releases the grab at this point even if the
+/// replacement is stuck, so the keyboard is never blocked for long.
+const GRAB_DEADLINE: Duration = Duration::from_millis(200);
+
+/// Release a keyboard grab that outlived its deadline.
+///
+/// Runs on its own thread: the replacement runs on the input thread, and a
+/// bug or blocked target there must not keep the user's keyboard grabbed.
+fn start_grab_watchdog(fds: Arc<Mutex<Vec<OwnedFd>>>, deadline: Arc<Mutex<Option<Instant>>>) {
+    let _ = thread::Builder::new()
+        .name("retype-grab-watchdog".into())
+        .spawn(move || loop {
+            thread::sleep(Duration::from_millis(5));
+            let expired = deadline
+                .lock()
+                .map(|deadline| deadline.is_some_and(|at| Instant::now() >= at))
+                .unwrap_or(false);
+            if !expired {
+                continue;
+            }
+            if let Ok(fds) = fds.lock() {
+                for fd in fds.iter() {
+                    // SAFETY: `fd` is owned by the vector and open for the
+                    // whole loop; releasing takes an integer argument.
+                    unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 0usize) };
+                }
+            }
+            if let Ok(mut deadline) = deadline.lock() {
+                *deadline = None;
+            }
+            eprintln!("retype: grab watchdog released the keyboard");
+        });
+}
 
 /// Key codes that only change modifier state.
 fn is_modifier(keycode: u16) -> bool {

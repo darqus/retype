@@ -167,6 +167,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- A replacement holds the keyboard only for its own transaction, with a
+  200 ms watchdog on a separate thread that releases it even if the
+  replacement hangs. Keys typed meanwhile are replayed in order instead of
+  being deleted by the injection, and the keyboard cannot stay blocked.
 - A completed conversion is no longer extended by text typed afterwards.
   The pending run used to grow while the user kept typing, and its backspace
   burst then deleted the new word too (a 3-character correction became a

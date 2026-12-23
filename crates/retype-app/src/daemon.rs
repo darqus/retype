@@ -3238,11 +3238,12 @@ fn reconcile_field(
     };
     if debug_enabled() {
         eprintln!(
-            "retype: field check: caret={} count={} read_only={} before={}",
+            "retype: field check: caret={} count={} read_only={} before={} script={}",
             snapshot.caret,
             snapshot.count,
             snapshot.read_only,
-            snapshot.before_caret.chars().count()
+            snapshot.before_caret.chars().count(),
+            text_shape(&snapshot.before_caret)
         );
     }
     if snapshot.read_only {
@@ -3258,6 +3259,9 @@ fn reconcile_token(
     terminator: &Key,
     before_caret: &str,
 ) -> Option<AgentAction> {
+    // The terminator's punctuation differs between layouts and is replayed
+    // as the key itself, so only the word core takes part in the comparison.
+    let token = token.trim_end_matches(|c: char| !c.is_alphanumeric());
     if token.chars().count() < 2 || !token.chars().all(char::is_alphabetic) {
         return None;
     }
@@ -3268,17 +3272,20 @@ fn reconcile_token(
     if inverted == token || !inverted.chars().all(char::is_alphabetic) {
         return None;
     }
-    // The terminator may or may not be in the field yet.
-    let before: String = before_caret
-        .trim_end_matches(|c: char| !c.is_alphanumeric())
-        .to_lowercase();
-    if before.ends_with(&token.to_lowercase()) {
+    // The terminator may or may not be in the field yet, and its punctuation
+    // differs between layouts (`&` is `?`), so compare word cores only.
+    fn comparable(text: &str) -> String {
+        text.trim_end_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    }
+    let before = comparable(before_caret);
+    if before.ends_with(&comparable(token)) {
         if debug_enabled() {
             eprintln!("retype: field check: the field matches the assumed layout");
         }
         return None;
     }
-    if !before.ends_with(&inverted.to_lowercase()) {
+    if !before.ends_with(&comparable(&inverted)) {
         if debug_enabled() {
             eprintln!("retype: field check: the field matches neither layout");
         }
@@ -4047,6 +4054,17 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_punctuation_terminator_still_reconciles() {
+        let mut agent = test_agent();
+        agent.set_active_layout("ru");
+        // "дела?" is typed as "ltkf&" on the English layout. The field has no
+        // '?' (the '&' key), so both sides must be compared without the
+        // terminator punctuation; before, punctuation made the check bail out
+        // with None.
+        assert!(reconcile_token(&mut agent, "дела?", &Key::Char('?'), "ltkf& ").is_some());
     }
 
     #[test]

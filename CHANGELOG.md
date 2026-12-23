@@ -170,6 +170,13 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Disabled the on-demand AT-SPI field-text worker in the daemon by default.
+  Its D-Bus queries run in the focused application's own main loop; a slow
+  terminal accessibility tree stalled typing (including ordinary letters)
+  until the daemon was killed. `RETYPE_FIELD_TEXT=1` opts in for development.
+  Password protection keeps logind's lock state and the password-shape
+  heuristic; the default path registers no AT-SPI listener and makes no
+  accessibility queries.
 - Holding Shift until evdev starts autorepeating no longer looks like a
   Shift release: modifier repeats are ignored by the agent, so Shift+7 in the
   Russian layout produces `?` instead of switching to English and typing `&`.

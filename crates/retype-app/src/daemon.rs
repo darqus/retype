@@ -1122,7 +1122,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         agent.set_active_layout(&language);
     }
     let secure = secure_input::start();
-    let field_text = field_text::FieldText::start();
+    let field_text = start_field_text();
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);
@@ -2486,12 +2486,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         }
     }
     let secure = secure_input::start();
-    // On-demand only: the field is scanned right before a replacement, with a
-    // timeout, and no AT-SPI event listener is registered (registering one
-    // stops Qt applications from accepting keyboard input). The scan still
-    // costs a D-Bus round trip in the application's own main loop, so it is
-    // kept bounded and its result is only used to refuse unsafe replacements.
-    let field_text = field_text::FieldText::start();
+    // Opt-in development worker only: AT-SPI queries run in the focused
+    // application's main loop, and a slow terminal tree stalled typing until
+    // the daemon died. The default path makes no accessibility queries and
+    // registers no event listener.
+    let field_text = start_field_text();
 
     let mut diary = text_history::load_diary();
     diary.set_enabled(config.diary);
@@ -3210,6 +3209,19 @@ pub(crate) fn is_terminal_app(app: &AppContext) -> bool {
         })
 }
 
+/// Start the optional AT-SPI field-text worker.
+///
+/// Disabled by default: the D-Bus calls are served in the target application's
+/// own main loop, and a slow or stuck accessibility tree stalls that
+/// application's keyboard until the daemon dies. `RETYPE_FIELD_TEXT=1` opts in
+/// for development and experiments; the default path never queries AT-SPI.
+fn start_field_text() -> Option<field_text::FieldText> {
+    std::env::var_os("RETYPE_FIELD_TEXT")
+        .is_some()
+        .then(field_text::FieldText::start)
+        .flatten()
+}
+
 /// Script mix of a text, for logs that must not contain the text itself.
 pub(crate) fn text_shape(text: &str) -> &'static str {
     let latin = text.chars().any(|c| c.is_ascii_alphabetic());
@@ -3368,12 +3380,7 @@ fn reconcile_field(
     terminator: &Key,
     field_text: Option<&field_text::FieldText>,
 ) -> Option<AgentAction> {
-    let Some(field) = field_text else {
-        if debug_enabled() {
-            eprintln!("retype: field check skipped: no field text interface");
-        }
-        return None;
-    };
+    let field = field_text?;
     let Some(snapshot) = field.around_caret(64, BOUNDARY_FIELD_TIMEOUT) else {
         if debug_enabled() {
             eprintln!("retype: field check skipped: no text before the caret");

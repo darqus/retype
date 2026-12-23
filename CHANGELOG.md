@@ -167,6 +167,10 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- The layout-switch chord holds its keys for the shortest time the
+  compositor accepts. It blocks the input loop, and every millisecond is a
+  window where the next key typed by the user lands in the wrong layout in
+  the middle of a replacement.
 - A replacement aborts before deleting anything when a key from the user is
   already waiting: the layout switch can take over a hundred milliseconds, and
   the backspace burst used to delete the first letter of the next word. The

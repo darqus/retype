@@ -29,6 +29,8 @@ zbus = "4"
 argon2 = "0.5"
 ring = "0.17"
 libc.workspace = true
+unicode-segmentation = "1"
+xkbcommon-dl = "0.4"
 
 [package.metadata.scripts]
 # Cargo Scripts panel: cargo run-script <name>

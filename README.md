@@ -12,9 +12,10 @@ backends type-check and share the tested core.
   injected-event suppression), exclusions, hotkeys, tray, floating indicator,
   autostart, settings, best-effort secure input, Wayland detection.
 - **Linux/Wayland:** opt-in evdev/uinput backend with bounded replacement
-  grabs, layout-switch or paste injection, on-demand field checks, terminal
-  detection from the foreground app, and an optional GNOME Shell bridge for
-  the exact per-window layout and focused application.
+  grabs, layout-switch or paste injection, terminal detection from the
+  foreground app, no AT-SPI listeners or field queries by default, and an
+  optional GNOME Shell bridge for the exact per-window layout and focused
+  application.
 - **Windows:** keyboard hook, layout control, foreground identity, Unicode
   injection, Backspace, password-style detection, and a shared-Agent shell.
   Checked with `x86_64-pc-windows-gnu`.

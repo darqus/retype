@@ -2681,7 +2681,9 @@ dependencies = [
  "retype-startup",
  "retype-wayland",
  "ring",
+ "unicode-segmentation",
  "winit",
+ "xkbcommon-dl",
  "zbus 4.4.0",
 ]
 

@@ -22,8 +22,8 @@ use retype_core::snippets::SnippetTrigger;
 use retype_linux::session::SessionInfo;
 use retype_linux::{X11Event, X11Platform};
 use retype_platform::{
-    AppContextProvider, Clipboard as _, InjectionMode, Key, KeyEvent, LayoutController, LayoutInfo,
-    PasteShortcut, Result as PlatformResult, SecureInputProvider, TextInjector,
+    AppContext, AppContextProvider, Clipboard as _, InjectionMode, Key, KeyEvent, LayoutController,
+    LayoutInfo, PasteShortcut, Result as PlatformResult, SecureInputProvider, TextInjector,
 };
 use retype_wayland::WaylandInput;
 use std::collections::{HashSet, VecDeque};
@@ -2513,6 +2513,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             && retype_wayland::layout_group::exact_source_available(),
     );
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
+    let mut last_focus: Option<(String, u32)> = None;
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
     let mut word_offer: Option<WordOffer> = None;
@@ -2645,8 +2646,26 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
 
         if last_context_check.elapsed() >= Duration::from_millis(250) {
             last_context_check = Instant::now();
+            let focus = retype_wayland::layout_group::current_focus();
+            if let Some(focus) = &focus {
+                let key = (focus.app.clone(), focus.pid);
+                if last_focus.as_ref() != Some(&key) {
+                    let changed = last_focus.is_some();
+                    last_focus = Some(key);
+                    if changed {
+                        // Another window now owns the caret: the token and
+                        // any pending run belong to the previous one.
+                        deferred = None;
+                        reset_agent_to_actual_layout(&mut input, &mut agent);
+                        if debug_enabled() {
+                            eprintln!("retype: focus changed; the agent was reset");
+                        }
+                    }
+                }
+            }
             match input.foreground() {
                 Ok(app) => {
+                    let app = with_focused_app(app, focus.as_ref());
                     if debug_enabled() {
                         eprintln!(
                             "retype: foreground exe={:?} title_present={}",
@@ -3467,6 +3486,33 @@ fn reset_agent_to_actual_layout(input: &mut WaylandInput, agent: &mut Agent) {
     if let Some(language) = actual {
         agent.set_active_layout(&language);
     }
+}
+
+/// Fill an X11-less foreground context from the GNOME layout extension.
+///
+/// Wayland gives a normal client no foreground window, so the daemon only
+/// saw `None` and exclusions never matched. The extension publishes the
+/// focused window; the executable is resolved from its pid.
+fn with_focused_app(
+    mut app: AppContext,
+    focus: Option<&retype_wayland::layout_group::FocusedApp>,
+) -> AppContext {
+    let Some(focus) = focus else {
+        return app;
+    };
+    app.process_id = (focus.pid != 0).then_some(focus.pid);
+    if !focus.title.is_empty() {
+        app.window_title = Some(focus.title.clone());
+    }
+    if app.process_name.is_none() && !focus.app.is_empty() {
+        app.process_name = Some(focus.app.clone());
+    }
+    if let Some(pid) = app.process_id {
+        if let Ok(path) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+            app.executable = Some(path);
+        }
+    }
+    app
 }
 
 /// Apply a deferred replacement once the input is idle.

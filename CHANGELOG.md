@@ -198,6 +198,16 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Post-suspend freeze/non-switching on Wayland: keyboard reader threads no
+  longer block forever in `evdev_read` on stale USB/Bluetooth fds — they use
+  nonblocking `poll` (500 ms) plus a generation counter, and suspend/resume
+  (wall clock advancing >10 s ahead of `CLOCK_MONOTONIC`, which pauses in S3)
+  triggers `reopen_keyboards()` immediately before handling more keys. A
+  background thread now caches X11 `foreground()` snapshots for Wayland so the
+  input thread never blocks on XWayland socket round-trips after resume, and
+  `/proc/<pid>/exe` paths are cached. State transitions (auto-switch on/off,
+  password-heuristic arming, resume recovery) are logged without `RETYPE_DEBUG`
+  and without typed text so future stalls are diagnosable in the journal.
 ### Fixed
 
 - `translit en` no longer panics on characters whose lowercase expands to

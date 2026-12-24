@@ -33,7 +33,7 @@ use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Take the single-instance lock, or stop quietly when another agent runs.
 pub(crate) fn claim_instance(
@@ -1796,7 +1796,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             offer_word(&mut agent, &config, &mut word_offer);
             action
         };
-        if debug_enabled() && auto_switch_last != agent.auto_switch() {
+        if auto_switch_last != agent.auto_switch() {
             auto_switch_last = agent.auto_switch();
             eprintln!(
                 "retype: automatic switching {}",
@@ -2834,6 +2834,8 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let mut word_offer: Option<WordOffer> = None;
     let mut heuristic_secure_last = false;
     let mut auto_switch_last = agent.auto_switch();
+    let mut last_wall = SystemTime::now();
+    let mut last_mono = Instant::now();
     let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
@@ -2917,6 +2919,16 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             match input.next_key_timeout(REPLACEMENT_IDLE) {
                 Ok(Some(event)) => event,
                 Ok(None) => {
+                    if check_resume_and_recover(
+                        &mut input,
+                        &mut agent,
+                        &mut deferred,
+                        &mut last_wall,
+                        &mut last_mono,
+                    ) {
+                        poll_layout_group(&mut input, &mut agent, &layout_state);
+                        continue;
+                    }
                     // Before applying a deferred run on idle, verify the
                     // window still owns focus (focus can change by mouse
                     // without a key event reaching this loop).
@@ -2968,12 +2980,26 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             match input.next_key_timeout(power.poll_interval()) {
                 Ok(Some(event)) => event,
                 Ok(None) => {
+                    check_resume_and_recover(
+                        &mut input,
+                        &mut agent,
+                        &mut deferred,
+                        &mut last_wall,
+                        &mut last_mono,
+                    );
                     poll_layout_group(&mut input, &mut agent, &layout_state);
                     continue;
                 }
                 Err(error) => return input_connection_lost(error),
             }
         };
+        check_resume_and_recover(
+            &mut input,
+            &mut agent,
+            &mut deferred,
+            &mut last_wall,
+            &mut last_mono,
+        );
         if sound::enabled_for(sound::SoundEvent::KeyPress) {
             sound::play(sound::SoundEvent::KeyPress);
         }
@@ -3081,7 +3107,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             continue;
         }
 
-        if debug_enabled() && heuristic_secure_last != agent.heuristic_secure() {
+        if heuristic_secure_last != agent.heuristic_secure() {
             heuristic_secure_last = agent.heuristic_secure();
             if heuristic_secure_last {
                 eprintln!(
@@ -3365,7 +3391,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             };
         }
 
-        if debug_enabled() && auto_switch_last != agent.auto_switch() {
+        if auto_switch_last != agent.auto_switch() {
             auto_switch_last = agent.auto_switch();
             eprintln!(
                 "retype: automatic switching {}",
@@ -4038,7 +4064,7 @@ fn with_focused_app(
         app.process_name = Some(focus.app.clone());
     }
     if let Some(pid) = app.process_id {
-        if let Ok(path) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+        if let Some(path) = cached_exe_path(pid) {
             app.executable = Some(path);
         }
     }
@@ -4310,6 +4336,63 @@ pub(crate) struct PendingSwitch {
     cursor_from_end: Option<usize>,
     /// Window expected to own the caret right before injection.
     expected_window: Option<u64>,
+}
+
+fn cached_exe_path(pid: u32) -> Option<std::path::PathBuf> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static EXE_CACHE: RefCell<HashMap<u32, Option<std::path::PathBuf>>> =
+            RefCell::new(HashMap::new());
+    }
+    EXE_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some(found) = cache.get(&pid) {
+            return found.clone();
+        }
+        let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok();
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(pid, path.clone());
+        path
+    })
+}
+
+/// Whether wall-clock time advanced much further than monotonic time, which
+/// means S3 suspend/resume (CLOCK_MONOTONIC pauses during suspend). Ordinary
+/// long idle without suspend advances both clocks equally and returns false.
+fn clock_jump_detected(wall_dt: Option<Duration>, mono_dt: Duration) -> bool {
+    let Some(wall_dt) = wall_dt else {
+        return true; // wall clock stepped backwards
+    };
+    wall_dt.saturating_sub(mono_dt) > Duration::from_secs(10)
+}
+
+/// Detect resume and reopen keyboard readers before handling more input.
+fn check_resume_and_recover(
+    input: &mut WaylandInput,
+    agent: &mut Agent,
+    deferred: &mut Option<Deferred>,
+    last_wall: &mut SystemTime,
+    last_mono: &mut Instant,
+) -> bool {
+    let now_wall = SystemTime::now();
+    let wall_dt = now_wall.duration_since(*last_wall).ok();
+    let mono_dt = last_mono.elapsed();
+    *last_wall = now_wall;
+    *last_mono = Instant::now();
+    if !clock_jump_detected(wall_dt, mono_dt) {
+        return false;
+    }
+    let opened = input.reopen_keyboards();
+    *deferred = None;
+    reset_agent_to_actual_layout(input, agent);
+    retype_wayland::layout_group::request_gnome_refresh();
+    eprintln!(
+        "retype: suspend/resume or clock jump detected; reopened {opened} keyboard device(s) and resynced layout"
+    );
+    true
 }
 
 fn wayland_window_id() -> Option<u64> {
@@ -5024,5 +5107,33 @@ mod tests {
             let _ = sleeper.wait();
         }
         assert_eq!(zombies, 0, "reaper left zombie children behind");
+    }
+
+    #[test]
+    fn clock_jump_detects_suspend_not_normal_idle() {
+        // 4-hour S3 suspend: wall clock moved 4h, monotonic barely moved.
+        assert!(clock_jump_detected(
+            Some(Duration::from_secs(4 * 3600)),
+            Duration::from_secs(2)
+        ));
+        // Normal 10-minute idle without suspend: both clocks moved 10 min.
+        assert!(!clock_jump_detected(
+            Some(Duration::from_secs(600)),
+            Duration::from_secs(600)
+        ));
+        assert!(!clock_jump_detected(
+            Some(Duration::from_millis(150)),
+            Duration::from_millis(150)
+        ));
+        // Clock stepped backwards or NTP correction anomaly.
+        assert!(clock_jump_detected(None, Duration::from_millis(10)));
+    }
+
+    #[test]
+    fn exe_path_cache_resolves_current_process() {
+        let expected = std::fs::read_link(format!("/proc/{}/exe", std::process::id())).ok();
+        assert_eq!(cached_exe_path(std::process::id()), expected);
+        // Cached second call agrees.
+        assert_eq!(cached_exe_path(std::process::id()), expected);
     }
 }

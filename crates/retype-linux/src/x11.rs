@@ -2270,6 +2270,82 @@ fn indicator_name(text: &str, auto_switch: bool, secure: bool, russian: bool) ->
     format!("Retype: {text} ({state}{secure})")
 }
 
+/// Spawn a background thread that keeps an `AppContext` snapshot of the
+/// X11 foreground window fresh without ever touching a caller's input thread.
+///
+/// The thread owns its own X11 connection; if XWayland or the server stalls
+/// (e.g. waking from suspend), only this background thread blocks on replies.
+pub fn spawn_foreground_cache() -> std::sync::Arc<std::sync::Mutex<AppContext>> {
+    let cache = std::sync::Arc::new(std::sync::Mutex::new(AppContext::default()));
+    let writer = std::sync::Arc::clone(&cache);
+    let _ = std::thread::Builder::new()
+        .name("retype-x11-fg-cache".into())
+        .spawn(move || loop {
+            if let Ok((conn, screen)) = x11rb::connect(None) {
+                let root = conn.setup().roots[screen].root;
+                let intern = |name: &[u8]| -> Option<Atom> {
+                    conn.intern_atom(false, name)
+                        .ok()?
+                        .reply()
+                        .ok()
+                        .map(|reply| reply.atom)
+                };
+                let (Some(active_atom), Some(pid_atom), Some(title_atom)) = (
+                    intern(b"_NET_ACTIVE_WINDOW"),
+                    intern(b"_NET_WM_PID"),
+                    intern(b"_NET_WM_NAME"),
+                ) else {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    continue;
+                };
+                'conn: loop {
+                    let active_prop = match get_window_property(&conn, root, active_atom) {
+                        Ok(prop) => prop,
+                        Err(_) => break 'conn,
+                    };
+                    let window = active_prop
+                        .and_then(|value| first_window(&value))
+                        .unwrap_or(root);
+                    let pid = get_window_property(&conn, window, pid_atom)
+                        .ok()
+                        .flatten()
+                        .and_then(|value| first_cardinal(&value));
+                    let window_title = get_window_property(&conn, window, title_atom)
+                        .ok()
+                        .flatten()
+                        .map(|value| String::from_utf8_lossy(&value).into_owned())
+                        .or_else(|| {
+                            get_window_property(&conn, window, AtomEnum::WM_NAME.into())
+                                .ok()
+                                .flatten()
+                                .map(|value| String::from_utf8_lossy(&value).into_owned())
+                        });
+                    let (executable, process_name) = match pid {
+                        Some(pid) => (
+                            std::fs::read_link(format!("/proc/{pid}/exe")).ok(),
+                            std::fs::read_to_string(format!("/proc/{pid}/comm"))
+                                .ok()
+                                .map(|name| name.trim().to_string()),
+                        ),
+                        None => (None, None),
+                    };
+                    if let Ok(mut slot) = writer.lock() {
+                        *slot = AppContext {
+                            executable,
+                            process_name,
+                            process_id: pid,
+                            window_id: Some(u64::from(window)),
+                            window_title,
+                        };
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        });
+    cache
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -11,11 +11,12 @@ backends type-check and share the tested core.
 - **Linux/X11:** working daemon (capture → detect → safe replacement →
   injected-event suppression), exclusions, hotkeys, tray, floating indicator,
   autostart, settings, best-effort secure input, Wayland detection.
-- **Linux/Wayland:** opt-in evdev/uinput backend with bounded replacement
-  grabs, layout-switch or paste injection, terminal detection from the
-  foreground app, no AT-SPI listeners or field queries by default, and an
-  optional GNOME Shell bridge for the exact per-window layout and focused
-  application.
+- **Linux/Wayland:** opt-in evdev/uinput backend with observation-mode
+  replacement (no keyboard grab during replacement: quiet-window preflight,
+  abort-before-delete on pending input, batched uinput backspaces), layout-switch
+  or paste injection, terminal detection from the foreground app, no AT-SPI
+  listeners or field queries by default, and an optional GNOME Shell bridge for
+  the exact per-window layout, window id, and focused application.
 - **Windows:** keyboard hook, layout control, foreground identity, Unicode
   injection, Backspace, password-style detection, and a shared-Agent shell.
   Checked with `x86_64-pc-windows-gnu`.
@@ -60,7 +61,8 @@ The workspace is configured for the VS Code **Cargo Scripts** panel through
 - `build`, `check`, `test`, `fmt`, `fmt-check`, `lint`, `lint-strict`
 - `run`, `run-x11`, `settings`, `diagnose`
 - `ui`, `ui-manual`, `sandbox`, `live-x11`
-- `stress`, `soak`, `atspi-check`, `portal-check`
+- `stress`, `soak`, `e2e-matrix`, `focus-e2e`, `wayland-e2e`, `snippet-e2e`
+- `lock-check`, `atspi-check`, `portal-check`
 
 Run the same commands from a terminal with `cargo run-script <name>`. Install
 the runner once with:
@@ -121,6 +123,15 @@ frequency and load; re-run the benchmark before comparing.
   compositor's `GlobalShortcuts` portal and automatic switching for native
   Wayland applications is unavailable; X11/XWayland clients can still use the
   X11 backend.
+- `packaging/linux/install.sh` installs `~/.local/share/applications/retype.desktop`
+  and the user unit `~/.config/systemd/user/retype.service` (not enabled for
+  boot). Start it for the session with `systemctl --user start retype.service`
+  or run `scripts/dev-sync.sh --systemd` to rebuild, restart under the unit, and
+  verify the running binary hash. `scripts/dev-sync.sh` reuses an active unit
+  automatically and never enables `RETYPE_DEBUG` by itself.
+- Optional `RETYPE_EVDEV_DEVICES=/dev/input/event3,/dev/input/event5` restricts
+  Wayland capture (and hotplug) to the listed devices — useful for dedicated
+  macro keyboards and isolated tests.
 
 ## Platform plan
 

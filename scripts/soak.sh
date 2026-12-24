@@ -24,18 +24,28 @@ delay=${RETYPE_SOAK_DELAY:-50}
 # With auto-switch off the window text must match the typed text exactly,
 # which checks every character, not only the space count.
 auto=${RETYPE_SOAK_AUTO_SWITCH:-true}
-work=${TMPDIR:-/tmp}/opencode/soak-$$
+case "$seconds" in
+    ""|*[!0-9]*) echo "seconds must be a positive integer" >&2; exit 2 ;;
+esac
+if [ "$seconds" -lt 1 ]; then
+    echo "seconds must be >= 1" >&2
+    exit 2
+fi
+export LC_ALL=C.UTF-8
 
 # Re-run inside a private session bus: the daemon needs an accessibility bus
 # (secure-input state), and the user's buses must stay untouched.
 if [ -z "${RETYPE_SOAK_SESSION:-}" ]; then
-    rm -rf "$work"
+    work=$(mktemp -d "${TMPDIR:-/tmp}/retype-soak.XXXXXX")
     mkdir -p "$work/run"
     chmod 700 "$work" "$work/run"
     unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
     export RETYPE_SOAK_SESSION=1
-    exec env XDG_RUNTIME_DIR="$work/run" dbus-run-session -- "$0" "$@"
+    exec env XDG_RUNTIME_DIR="$work/run" RETYPE_SOAK_WORK="$work" dbus-run-session -- "$0" "$@"
 fi
+work=${RETYPE_SOAK_WORK:?}
+mkdir -p "$work/run"
+chmod 700 "$work" "$work/run"
 
 mkdir -p "$work/config/retype" "$work/data"
 # The registry daemon must run by hand: the private bus has no systemd to
@@ -59,7 +69,8 @@ if [ -n "$a11y" ] && [ -n "$registryd" ]; then
 fi
 # Paste injection keeps the X keymap stable, so xdotool always types the
 # phrase it was given even while conversions happen.
-printf 'indicator = false\nsound = false\nauto-switch = %s\ninjection = paste\n' "$auto" \
+injection_mode=${RETYPE_SOAK_INJECTION:-paste}
+printf 'indicator = false\nsound = false\nauto-switch = %s\ninjection = %s\n' "$auto" "$injection_mode" \
     >"$work/config/retype/config.conf"
 
 display=:90
@@ -81,15 +92,21 @@ if ! xdotool getdisplaygeometry >/dev/null 2>&1; then
 fi
 
 cleanup() {
-    kill "$daemon_pid" "$xterm_pid" "$xvfb" ${registry_pid:-} 2>/dev/null
-    wait 2>/dev/null
+    rc=$?
+    kill "$daemon_pid" "$xterm_pid" "$xvfb" ${registry_pid:-} 2>/dev/null || true
+    wait 2>/dev/null || true
+    if [ "$rc" -eq 0 ]; then
+        rm -rf "$work"
+    else
+        echo "soak artifacts: $work" >&2
+    fi
 }
 daemon_pid=""
 xterm_pid=""
 trap cleanup EXIT INT TERM
 
 setxkbmap -layout us,ru
-env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u XDG_SESSION_ID \
     XDG_SESSION_TYPE=x11 \
     XDG_CONFIG_HOME="$work/config" \
     XDG_DATA_HOME="$work/data" \
@@ -102,6 +119,11 @@ for _ in $(seq 1 100); do
     grep -q '^ready' "$work/daemon.log" 2>/dev/null && break
     sleep 0.1
 done
+if ! grep -q '^ready' "$work/daemon.log"; then
+    echo "FAILED: daemon never became ready" >&2
+    cat "$work/daemon.log" >&2
+    exit 1
+fi
 : >"$work/typed.txt"
 xterm -title "soak target" \
     -xrm "XTerm*VT100*translations: #override Ctrl Shift <Key>V: insert-selection(CLIPBOARD)" \
@@ -162,11 +184,11 @@ while :; do
     if [ -n "$testbed" ] && [ -x "$testbed" ]; then
         # XTEST with physical keycodes; the newline both ends the token and
         # flushes the pty line buffer.
-        "$testbed" xtype "${phrase}"$'\n' "$delay" >/dev/null 2>&1 || true
+        timeout 60 "$testbed" xtype "${phrase}"$'\n' "$delay" >/dev/null 2>&1 || true
     else
-        xdotool type --delay "$delay" "$phrase" >/dev/null 2>&1 || true
+        timeout 60 xdotool type --delay "$delay" "$phrase" >/dev/null 2>&1 || true
         # A newline flushes the pty's canonical line buffer to `cat`.
-        xdotool key Return >/dev/null 2>&1 || true
+        timeout 10 xdotool key Return >/dev/null 2>&1 || true
     fi
     typed_spaces=$((typed_spaces + $(printf '%s' "$phrase" | tr -cd ' ' | wc -c)))
     rss=$(ps -o rss= -p "$daemon_pid" | tr -d ' ')
@@ -216,9 +238,17 @@ if ! kill -0 "$daemon_pid" 2>/dev/null; then
     echo "FAILED: the daemon is not running at the end"
     exit 1
 fi
-if grep -q "panicked" "$work/daemon.log"; then
+if grep -Eq "panicked|internal error at" "$work/daemon.log"; then
     echo "FAILED: the daemon panicked"
-    grep "panicked" "$work/daemon.log" | head -3
+    grep -E "panicked|internal error at" "$work/daemon.log" | head -3
+    exit 1
+fi
+if ps -o stat= --ppid "$daemon_pid" 2>/dev/null | grep -q '^Z'; then
+    echo "FAILED: daemon has zombie child processes"
+    exit 1
+fi
+if [ "$rss_max" -gt $((rss_min + 131072)) ] || [ "$rss_max" -gt 524288 ]; then
+    echo "FAILED: RSS grew out of bounds (${rss_min}..${rss_max} kB)"
     exit 1
 fi
 echo "ok"

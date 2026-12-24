@@ -62,8 +62,8 @@ enum Command {
     Offer {
         text: String,
         reads: ReadCount,
-        /// Signalled once the selection is owned (or offering failed).
-        ready: Sender<()>,
+        /// Signalled once the selection is owned (or with false on failure).
+        ready: Sender<bool>,
     },
     /// Put text back once the offered text was read, or after a timeout.
     ///
@@ -109,10 +109,15 @@ impl ClipboardService {
                 ready,
             })
             .map_err(|_| PlatformError::new("clipboard owner is gone"))?;
-        // The owner thread answers in microseconds; the timeout only
-        // protects against a stuck owner.
-        let _ = wait.recv_timeout(Duration::from_millis(100));
-        Ok(ReadSignal::new(reads))
+        // The owner thread answers in milliseconds; never send a paste
+        // chord when ownership was not confirmed.
+        match wait.recv_timeout(Duration::from_millis(300)) {
+            Ok(true) => Ok(ReadSignal::new(reads)),
+            Ok(false) => Err(PlatformError::new("clipboard ownership was not acquired")),
+            Err(_) => Err(PlatformError::new(
+                "clipboard owner did not confirm in time",
+            )),
+        }
     }
 
     /// Put the previous text back once the offered text was read.
@@ -228,27 +233,28 @@ impl ClipboardOwner {
         let mut pending_restore: Option<PendingRestore> = None;
 
         loop {
-            while let Ok(command) = commands.try_recv() {
-                match command {
-                    Command::Offer { text, reads, ready } => {
+            loop {
+                match commands.try_recv() {
+                    Ok(Command::Offer { text, reads, ready }) => {
                         // A new paste is in flight: an older restore must not
                         // overwrite the text it is about to read.
                         pending_restore = None;
-                        if self.offer(&text).is_ok() {
+                        let offered = self.offer(&text).is_ok();
+                        if offered {
                             owns = true;
                             current = Some(text);
                             readers.clear();
                             readers.push(reads);
                         }
-                        let _ = ready.send(());
+                        let _ = ready.send(offered);
                     }
-                    Command::RestoreWhenRead {
+                    Ok(Command::RestoreWhenRead {
                         signal,
                         baseline,
                         text,
                         grace,
                         timeout,
-                    } => {
+                    }) => {
                         pending_restore = Some(PendingRestore {
                             signal,
                             baseline,
@@ -258,14 +264,21 @@ impl ClipboardOwner {
                             deadline: Instant::now() + timeout,
                         });
                     }
-                    Command::Restore { text } => {
+                    Ok(Command::Restore { text }) => {
                         pending_restore = None;
                         self.restore(text, &mut owns, &mut current);
                     }
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => return,
                 }
             }
 
-            while let Ok(Some(event)) = self.conn.poll_for_event() {
+            loop {
+                let event = match self.conn.poll_for_event() {
+                    Ok(Some(event)) => event,
+                    Ok(None) => break,
+                    Err(_) => return,
+                };
                 match event {
                     Event::SelectionRequest(request) => {
                         let served_text = self.handle(request, current.as_deref()).unwrap_or(false);
@@ -322,6 +335,16 @@ impl ClipboardOwner {
             .set_selection_owner(self.window, self.clipboard, CURRENT_TIME)
             .map_err(xerr)?;
         self.conn.flush().map_err(xerr)?;
+        let owner = self
+            .conn
+            .get_selection_owner(self.clipboard)
+            .map_err(xerr)?
+            .reply()
+            .map_err(xerr)?
+            .owner;
+        if owner != self.window {
+            return Err(PlatformError::new("X11 CLIPBOARD owner is not Retype"));
+        }
         Ok(())
     }
 

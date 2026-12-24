@@ -240,6 +240,55 @@ fn parsers_never_panic_on_random_text() {
         let _ = LanguageModel::from_text("en", &text);
         let _ = retype_core::text_tools::number_to_words(&text);
         let _ = retype_core::text_tools::transliterate("ru", &text);
+        let _ = retype_core::text_tools::transliterate("en", &text);
         let _ = retype_core::text_tools::invert_case(&text);
+        let _ = LanguageModel::from_text("x", &format!("[alphabet]\na\n[words]\n{text}\n"));
+    }
+}
+
+#[test]
+fn transliteration_terminates_on_unicode_and_hostile_user_patterns() {
+    use retype_core::text_tools::transliterate_with;
+
+    let alphabet = "shchji=> İiﬀFfΣσςЖжЩщ\0\u{301}\u{feff}🦀😀_ \n";
+    let pattern_pool = [
+        "", " ", "s", "sh", "shch", " => ", "=", "=>", "İ", "i", "İi", "ﬀ", "ff", "Σ", "σ", "ς",
+        "\0", "\u{301}", "i\u{301}", "ж", "жш",
+    ];
+    let mut state = 0xbad_c0de;
+    for round in 0..2_000 {
+        let text = random_text(&mut state, alphabet, 32);
+        let ru_to_en: Vec<(String, String)> = (0..8)
+            .map(|_| {
+                let p = pattern_pool[(next(&mut state) as usize) % pattern_pool.len()];
+                (p.to_string(), "X".to_string())
+            })
+            .collect();
+        let en_to_ru: Vec<(String, String)> = (0..8)
+            .map(|_| {
+                let p = pattern_pool[(next(&mut state) as usize) % pattern_pool.len()];
+                let target = if round % 2 == 0 { "Ю" } else { "" };
+                (p.to_string(), target.to_string())
+            })
+            .collect();
+        // Bounded input length: reaching the next iteration proves termination.
+        let en = transliterate_with("en", &text, &ru_to_en, &en_to_ru).unwrap();
+        let ru = transliterate_with("ru", &text, &ru_to_en, &en_to_ru).unwrap();
+        assert!(en.chars().count() <= text.chars().count() * 2 + 2);
+        assert!(ru.chars().count() <= text.chars().count() * 8 + 8);
+    }
+}
+
+#[test]
+fn hunspell_affix_parsing_never_panics_on_random_flag_modes() {
+    let alphabet = "FLAGlongnumUTF-8SPFX0123456789ABZЖЯ/[]^-\n \t.,#";
+    let mut state = 77;
+    for _ in 0..2_000 {
+        let aff = random_text(&mut state, alphabet, 120);
+        let dic = random_text(&mut state, alphabet, 120);
+        let mut model = LanguageModel::from_text("en", "[alphabet]\nabc\n[words]\ncat\n").unwrap();
+        model.extend_hunspell(&dic, &aff);
+        let _ = model.has_word("cats");
+        let _ = model.score("cat");
     }
 }

@@ -23,13 +23,18 @@ install_files() {
     install -Dm755 "$binary" "$BIN_DIR/retype"
     install -Dm644 "$ROOT/packaging/linux/retype.desktop" \
         "$DATA_DIR/applications/retype.desktop"
+    # Absolute paths avoid launching a different system `retype` from PATH.
+    sed -i "s|^Exec=.*|Exec=$BIN_DIR/retype|" "$DATA_DIR/applications/retype.desktop"
     install -Dm644 "$ROOT/packaging/linux/retype.svg" \
         "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
     install -Dm644 "$ROOT/packaging/linux/retype.1" \
         "$DATA_DIR/man/man1/retype.1"
     # A supervisor unit is installed but never enabled or started here.
-    install -Dm644 "$ROOT/packaging/linux/retype.service" \
-        "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/retype.service"
+    local unit_dst="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/retype.service"
+    install -Dm644 "$ROOT/packaging/linux/retype.service" "$unit_dst"
+    if [ "$BIN_DIR" != "$HOME/.local/bin" ]; then
+        sed -i "s|^ExecStart=.*|ExecStart=$BIN_DIR/retype|" "$unit_dst"
+    fi
 
     case ":$PATH:" in
         *":$BIN_DIR:"*)
@@ -64,12 +69,17 @@ install_files() {
 }
 
 uninstall_files() {
+    local unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    systemctl --user disable --now retype.service >/dev/null 2>&1 || true
+    rm -f "$unit_dir/graphical-session.target.wants/retype.service"
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/retype.desktop"
     rm -f "$BIN_DIR/retype"
     rm -f "$DATA_DIR/applications/retype.desktop"
     rm -f "$DATA_DIR/icons/hicolor/scalable/apps/retype.svg"
     rm -f "$DATA_DIR/man/man1/retype.1"
-    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/retype.service"
-    echo "Removed the binary, desktop entry, and icon."
+    rm -f "$unit_dir/retype.service"
+    systemctl --user daemon-reload >/dev/null 2>&1 || true
+    echo "Removed the binary, desktop entry, icon, unit, and XDG autostart entry."
     echo "Kept configuration and input-access rules."
     echo "To revoke input access: retype input-access revoke --yes"
     echo "To remove configuration: rm -rf \"${XDG_CONFIG_HOME:-$HOME/.config}/retype\""

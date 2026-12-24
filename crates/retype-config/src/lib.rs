@@ -66,6 +66,12 @@ impl SoundSettings {
         if !Self::EVENTS.contains(&event) {
             return Err(ConfigError::at(0, format!("unknown sound event `{event}`")));
         }
+        if value.contains(['\n', '\r']) {
+            return Err(ConfigError::at(
+                0,
+                format!("sound for `{event}` cannot contain a line break"),
+            ));
+        }
         let value = value.trim();
         if value.is_empty() {
             return Err(ConfigError::at(0, format!("empty sound for `{event}`")));
@@ -349,28 +355,30 @@ impl Default for Config {
 ///
 /// Nothing is bound globally by default. A global chord is taken away from
 /// every application, so the user opts in to each action explicitly.
+const HOTKEY_ACTIONS: &[&str] = &[
+    "toggle-auto-switch",
+    "undo-conversion",
+    "transliterate-selection",
+    "case-selection",
+    "number-selection",
+    "save-selection",
+    "expand-snippet",
+    "paste-plain",
+    "open-settings",
+    "convert-clipboard",
+    "clipboard-history",
+    "open-diary",
+    "search-selection",
+    "open-search",
+    "convert-selection",
+    "convert-last-word",
+];
+
 pub fn default_hotkeys() -> Vec<(String, Option<HotkeyChord>)> {
-    [
-        "toggle-auto-switch",
-        "undo-conversion",
-        "transliterate-selection",
-        "case-selection",
-        "number-selection",
-        "save-selection",
-        "expand-snippet",
-        "paste-plain",
-        "open-settings",
-        "convert-clipboard",
-        "clipboard-history",
-        "open-diary",
-        "search-selection",
-        "open-search",
-        "convert-selection",
-        "convert-last-word",
-    ]
-    .into_iter()
-    .map(|action| (action.to_string(), None))
-    .collect()
+    HOTKEY_ACTIONS
+        .iter()
+        .map(|action| (action.to_string(), None))
+        .collect()
 }
 
 impl Config {
@@ -509,7 +517,9 @@ impl Config {
             "update-key" => self.update_key = value.trim().to_string(),
             "search-url" => self.search_url = value.trim().to_string(),
             key if key.starts_with("sound-") => {
-                self.sounds.set(&key["sound-".len()..], value)?;
+                self.sounds
+                    .set(&key["sound-".len()..], value)
+                    .map_err(|error| ConfigError::at(line, error.message))?;
             }
             "indicator" => self.indicator = parse_bool(line, value)?,
             "indicator-bright" => self.indicator_bright = parse_bool(line, value)?,
@@ -590,6 +600,12 @@ impl Config {
                 if action.is_empty() {
                     return Err(ConfigError::at(line, "empty hotkey action"));
                 }
+                if !HOTKEY_ACTIONS.contains(&action) {
+                    return Err(ConfigError::at(
+                        line,
+                        format!("unknown hotkey action `{action}`"),
+                    ));
+                }
                 let chord = if value.is_empty() || value.eq_ignore_ascii_case("none") {
                     None
                 } else {
@@ -642,15 +658,24 @@ impl Config {
                     enabled: key == "snippet",
                 });
             }
-            "exclude-exe" => self
-                .exclusions
-                .push(entry(line, value, ExclusionKind::Executable)?),
-            "exclude-title" => self
-                .exclusions
-                .push(entry(line, value, ExclusionKind::Title)?),
-            "exclude-folder" => self
-                .exclusions
-                .push(entry(line, value, ExclusionKind::Folder)?),
+            "exclude-exe" | "exclude-exe-off" => self.exclusions.push(entry(
+                line,
+                value,
+                ExclusionKind::Executable,
+                key == "exclude-exe",
+            )?),
+            "exclude-title" | "exclude-title-off" => self.exclusions.push(entry(
+                line,
+                value,
+                ExclusionKind::Title,
+                key == "exclude-title",
+            )?),
+            "exclude-folder" | "exclude-folder-off" => self.exclusions.push(entry(
+                line,
+                value,
+                ExclusionKind::Folder,
+                key == "exclude-folder",
+            )?),
             other => {
                 return Err(ConfigError::at(line, format!("unknown key `{other}`")));
             }
@@ -850,6 +875,9 @@ impl Config {
             ));
         }
         for (action, chord) in &self.hotkeys {
+            if !HOTKEY_ACTIONS.contains(&action.as_str()) {
+                continue;
+            }
             let value = chord.map_or_else(|| "none".to_string(), |chord| chord.to_string());
             out.push_str(&format!("hotkey-{action} = {value}\n"));
         }
@@ -885,14 +913,94 @@ impl Config {
             ));
         }
         for exclusion in &self.exclusions {
-            let key = match exclusion.kind {
-                ExclusionKind::Executable => "exclude-exe",
-                ExclusionKind::Title => "exclude-title",
-                ExclusionKind::Folder => "exclude-folder",
+            let key = match (exclusion.kind, exclusion.enabled) {
+                (ExclusionKind::Executable, true) => "exclude-exe",
+                (ExclusionKind::Executable, false) => "exclude-exe-off",
+                (ExclusionKind::Title, true) => "exclude-title",
+                (ExclusionKind::Title, false) => "exclude-title-off",
+                (ExclusionKind::Folder, true) => "exclude-folder",
+                (ExclusionKind::Folder, false) => "exclude-folder-off",
             };
             out.push_str(&format!("{key} = {}\n", exclusion.pattern));
         }
         out
+    }
+
+    /// Check that serializing `text` never writes a file that fails `load` or
+    /// silently changes public fields on the next load.
+    fn validate_text(&self, text: &str) -> Result<(), ConfigError> {
+        let strings = self
+            .no_switch
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(self.update_url.as_str()))
+            .chain(std::iter::once(self.update_key.as_str()))
+            .chain(std::iter::once(self.search_url.as_str()))
+            .chain(std::iter::once(self.layout_a.as_str()))
+            .chain(std::iter::once(self.layout_b.as_str()))
+            .chain(
+                self.snippets
+                    .iter()
+                    .flat_map(|s| [s.trigger.as_str(), s.replacement.as_str()]),
+            )
+            .chain(self.rules.iter().map(|r| r.pattern.as_str()))
+            .chain(self.exclusions.iter().map(|e| e.pattern.as_str()))
+            .chain(self.dictionary_en.iter().map(String::as_str))
+            .chain(self.dictionary_ru.iter().map(String::as_str))
+            .chain(self.translit_en.iter().map(String::as_str))
+            .chain(self.translit_ru.iter().map(String::as_str))
+            .chain(
+                self.dictionary_extra
+                    .iter()
+                    .flat_map(|(lang, path)| [lang.as_str(), path.as_str()]),
+            )
+            .chain(self.sounds.entries().map(|(_, value)| value));
+        if strings.into_iter().any(|s| s.contains(['\n', '\r'])) {
+            return Err(ConfigError::at(
+                0,
+                "a serialized setting cannot contain a line break",
+            ));
+        }
+        for snippet in &self.snippets {
+            if snippet.trigger.contains("=>")
+                || snippet.trigger.trim() != snippet.trigger
+                || snippet.replacement.trim() != snippet.replacement
+            {
+                return Err(ConfigError::at(
+                    0,
+                    "snippet trigger or replacement is ambiguous in `key = trigger => value`",
+                ));
+            }
+        }
+        for rule in &self.rules {
+            if rule.pattern.contains("=>") || rule.pattern.trim() != rule.pattern {
+                return Err(ConfigError::at(
+                    0,
+                    "rule pattern is ambiguous in `rule = pattern => options`",
+                ));
+            }
+        }
+        for (action, _) in &self.hotkeys {
+            if !HOTKEY_ACTIONS.contains(&action.as_str()) {
+                return Err(ConfigError::at(
+                    0,
+                    format!("unknown hotkey action `{action}`"),
+                ));
+            }
+        }
+        let parsed = Self::parse(text).map_err(|error| {
+            ConfigError::at(
+                0,
+                format!("settings do not serialize cleanly: {}", error.message),
+            )
+        })?;
+        if &parsed != self {
+            return Err(ConfigError::at(
+                0,
+                "settings contain values that change on a text round-trip",
+            ));
+        }
+        Ok(())
     }
 
     /// Save to `path` or to the platform default. The write is atomic.
@@ -901,41 +1009,72 @@ impl Config {
             Some(path) => path.to_path_buf(),
             None => default_path().ok_or_else(|| ConfigError::io("no configuration directory"))?,
         };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
+        // Validate before touching the filesystem so invalid public fields
+        // can never produce a partial or unparseable settings file.
+        let text = self.to_text();
+        self.validate_text(&text)?;
+
+        // Write through a symlink to its target instead of replacing the
+        // symlink inode itself.
+        let target = match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.file_type().is_symlink() => fs::canonicalize(&path)
+                .map_err(|error| ConfigError::io(format!("{}: {error}", path.display())))?,
+            _ => path.clone(),
+        };
+        if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+            ensure_private_dir_all(parent)
                 .map_err(|error| ConfigError::io(format!("{}: {error}", parent.display())))?;
+        }
+
+        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+        let mut opened = None;
+        for _ in 0..100 {
+            let temporary = target.with_extension(format!(
+                "conf.tmp.{}.{}",
+                std::process::id(),
+                TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            match options.open(&temporary) {
+                Ok(file) => {
+                    opened = Some((file, temporary));
+                    break;
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(ConfigError::io(format!("{}: {error}", temporary.display())));
+                }
+            }
+        }
+        let (mut file, temporary) =
+            opened.ok_or_else(|| ConfigError::io("could not create a temporary config file"))?;
+        use std::io::Write as _;
+        let write_result: io::Result<()> = (|| {
+            file.write_all(text.as_bytes())?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
             }
-        }
-        static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
-        let temporary = path.with_extension(format!(
-            "conf.tmp.{}.{}",
-            std::process::id(),
-            TEMP_SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        let mut file = fs::File::create(&temporary)
-            .map_err(|error| ConfigError::io(format!("{}: {error}", temporary.display())))?;
-        use std::io::Write as _;
-        if let Err(error) = file.write_all(self.to_text().as_bytes()) {
+            file.sync_all()?;
+            drop(file);
+            fs::rename(&temporary, &target)
+        })();
+        if let Err(error) = write_result {
             let _ = fs::remove_file(&temporary);
-            return Err(ConfigError::io(format!("{}: {error}", temporary.display())));
+            return Err(ConfigError::io(format!("{}: {error}", target.display())));
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600));
-        }
-        file.sync_all().map_err(|error| {
-            let _ = fs::remove_file(&temporary);
-            ConfigError::io(format!("{}: {error}", temporary.display()))
-        })?;
-        drop(file);
-        if let Err(error) = fs::rename(&temporary, &path) {
-            let _ = fs::remove_file(&temporary);
-            return Err(ConfigError::io(format!("{}: {error}", path.display())));
+        if let Some(parent) = target.parent().filter(|p| !p.as_os_str().is_empty()) {
+            // Best effort directory fsync so the rename survives a crash.
+            if let Ok(dir) = fs::File::open(parent) {
+                let _ = dir.sync_all();
+            }
         }
         Ok(path)
     }
@@ -957,60 +1096,134 @@ impl Config {
         }
     }
 
-    /// Load, keeping an unparsable file instead of silently ignoring it.
+    /// Load, moving aside only confirmed content errors.
     ///
-    /// Returns the defaults, the error, and - when the file was moved aside -
-    /// the backup path, so the caller can tell the user where their bytes
-    /// went. A file from a newer release is never moved: it is left for that
-    /// release to read.
+    /// Returns a fail-closed fallback (`auto_switch = false` so a corrupt file
+    /// never silently enables rewriting or drops exclusions), the error, and -
+    /// when the file was moved aside - the backup path. I/O errors (including
+    /// directories and permission failures) never move the file. A file
+    /// declaring a newer schema version is also left untouched.
     pub fn load_recovering(path: Option<&Path>) -> (Self, Option<ConfigError>, Option<PathBuf>) {
         match Self::load(path) {
             Ok(config) => (config, None, None),
             Err(error) => {
+                let fallback = Self {
+                    auto_switch: false,
+                    ..Self::default()
+                };
                 let target = path.map(Path::to_path_buf).or_else(default_path);
                 let newer = target
                     .as_deref()
                     .and_then(|path| fs::read_to_string(path).ok())
                     .and_then(|text| declared_version(&text))
-                    .is_some_and(|version| version > SCHEMA_VERSION);
-                let backup = if newer {
-                    None
-                } else {
+                    .is_some_and(|version| version > u64::from(SCHEMA_VERSION));
+                let quarantine =
+                    error.line.is_some() && !newer && target.as_deref().is_some_and(Path::is_file);
+                let backup = if quarantine {
                     target.as_deref().and_then(backup_corrupt)
+                } else {
+                    None
                 };
-                (Self::default(), Some(error), backup)
+                (fallback, Some(error), backup)
             }
         }
     }
 }
 
-/// Schema version a settings text declares, if any.
-fn declared_version(text: &str) -> Option<u32> {
-    text.lines().find_map(|line| {
-        let (key, value) = line.split_once('=')?;
-        if key.trim() != "version" {
-            return None;
-        }
-        value.trim().parse().ok()
-    })
+/// Highest schema version declared on a `version = N` line, if any.
+///
+/// Any newer declaration protects the file from quarantine, even alongside
+/// duplicate version lines.
+fn declared_version(text: &str) -> Option<u64> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.starts_with('#') {
+                return None;
+            }
+            let (key, value) = line.split_once('=')?;
+            if key.trim() != "version" {
+                return None;
+            }
+            value.trim().parse::<u64>().ok()
+        })
+        .max()
 }
 
-/// Move an unreadable settings file to a timestamped sibling.
+/// Move a corrupt settings file to a unique timestamped sibling.
 fn backup_corrupt(path: &Path) -> Option<PathBuf> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
-        .as_secs();
-    let backup = path.with_extension(format!("conf.corrupt-{stamp}"));
-    fs::rename(path, &backup).ok()?;
-    Some(backup)
+        .as_nanos();
+    for attempt in 0..100u32 {
+        let backup = path.with_extension(format!(
+            "conf.corrupt-{stamp}-{}-{}-{attempt}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        // Reserve the candidate name atomically so an existing backup is
+        // never overwritten by rename.
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&backup)
+        {
+            Ok(reservation) => {
+                drop(reservation);
+                if fs::rename(path, &backup).is_ok() {
+                    return Some(backup);
+                }
+                let _ = fs::remove_file(&backup);
+                return None;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return None,
+        }
+    }
+    None
 }
 
-fn entry(line: usize, value: &str, kind: ExclusionKind) -> Result<ExclusionEntry, ConfigError> {
+/// Create missing directories as private (0700) without changing the
+/// permissions of directories that already exist.
+pub(crate) fn ensure_private_dir_all(dir: &Path) -> io::Result<()> {
+    if dir.as_os_str().is_empty() {
+        return Ok(());
+    }
+    match fs::symlink_metadata(dir) {
+        Ok(metadata) if metadata.is_dir() => return Ok(()),
+        Ok(_) => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{} is not a directory", dir.display()),
+            ));
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    fs::create_dir_all(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+fn entry(
+    line: usize,
+    value: &str,
+    kind: ExclusionKind,
+    enabled: bool,
+) -> Result<ExclusionEntry, ConfigError> {
     if value.is_empty() {
         return Err(ConfigError::at(line, "empty exclusion pattern"));
     }
-    Ok(ExclusionEntry::new(kind, value))
+    let mut entry = ExclusionEntry::new(kind, value);
+    entry.enabled = enabled;
+    Ok(entry)
 }
 
 fn parse_optional_path(value: &str) -> Option<String> {
@@ -1365,10 +1578,14 @@ mod tests {
             std::env::temp_dir().join(format!("retype-newer-schema-{}.conf", std::process::id()));
         fs::write(&path, "version = 99\nauto-switch = true\n").unwrap();
         let (config, error, backup) = Config::load_recovering(Some(&path));
-        assert_eq!(config, Config::default());
+        assert!(!config.auto_switch, "recovery fallback must fail closed");
         assert!(error.is_some());
         assert!(backup.is_none());
         assert!(path.exists());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "version = 99\nauto-switch = true\n"
+        );
         let _ = fs::remove_file(&path);
     }
 
@@ -1893,5 +2110,252 @@ rule-off = пример => deny, contains
             .count();
         let _ = fs::remove_file(&path);
         assert_eq!(leftovers, 0);
+    }
+
+    fn test_dir(name: &str) -> PathBuf {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "retype-config-test-{}-{}-{name}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    #[test]
+    fn bom_and_duplicate_newer_versions_are_never_quarantined() {
+        let dir = test_dir("newer-versions");
+        fs::create_dir_all(&dir).unwrap();
+        let texts = [
+            "\u{feff}version = 99\nnot a setting\n",
+            "version = 1\nversion = 99\nnot a setting\n",
+            "version = 99\nversion = 1\nnot a setting\n",
+        ];
+        for (index, text) in texts.iter().enumerate() {
+            let path = dir.join(format!("config-{index}.conf"));
+            fs::write(&path, text).unwrap();
+            let (config, error, backup) = Config::load_recovering(Some(&path));
+            assert!(!config.auto_switch);
+            assert!(error.is_some());
+            assert!(backup.is_none(), "newer schema file must not be moved");
+            assert_eq!(fs::read_to_string(&path).unwrap(), *text);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn directory_path_is_not_quarantined() {
+        let dir = test_dir("is-a-directory");
+        fs::create_dir_all(&dir).unwrap();
+        let (config, error, backup) = Config::load_recovering(Some(&dir));
+        assert!(!config.auto_switch);
+        assert!(error.is_some());
+        assert_eq!(error.as_ref().and_then(|e| e.line), None);
+        assert!(backup.is_none());
+        assert!(dir.is_dir());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn content_errors_are_quarantined_with_fail_closed_fallback() {
+        let dir = test_dir("quarantine");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.conf");
+        let original = "auto-switch = true\nsound-typo = \n";
+        fs::write(&path, original).unwrap();
+
+        let (config, error, backup) = Config::load_recovering(Some(&path));
+        assert!(!config.auto_switch);
+        assert_eq!(error.as_ref().and_then(|e| e.line), Some(2));
+        let first_backup = backup.expect("content error must be quarantined");
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&first_backup).unwrap(), original);
+
+        // Recreate at the same path within the same second: backups must be
+        // distinct and the first backup must not be overwritten.
+        let second_original = "auto-switch = true\nunknown-key = 1\n";
+        fs::write(&path, second_original).unwrap();
+        let (_, _, second) = Config::load_recovering(Some(&path));
+        let second_backup = second.expect("second corrupt file quarantined");
+        assert_ne!(first_backup, second_backup);
+        assert_eq!(
+            fs::read_to_string(&first_backup).unwrap(),
+            original,
+            "first backup must not be overwritten"
+        );
+        assert_eq!(fs::read_to_string(&second_backup).unwrap(), second_original);
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_existing_parent_mode_and_uses_0700_for_new_dirs() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let base = test_dir("parent-mode");
+        fs::create_dir_all(&base).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let path = base.join("config.conf");
+        Config::default().save(Some(&path)).unwrap();
+        assert_eq!(
+            fs::metadata(&base).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+
+        let nested = base.join("nested");
+        Config::default()
+            .save(Some(&nested.join("config.conf")))
+            .unwrap();
+        assert_eq!(
+            fs::metadata(&nested).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_through_symlink_updates_target_and_keeps_symlink() {
+        let dir = test_dir("symlink-save");
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("real.conf");
+        let link = dir.join("link.conf");
+        Config::default().save(Some(&target)).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        let mut config = Config::default();
+        config.set("auto-switch", "false").unwrap();
+        assert_eq!(config.save(Some(&link)).unwrap(), link);
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(Config::load(Some(&target)).unwrap(), config);
+        assert_eq!(Config::load(Some(&link)).unwrap(), config);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exclusions_snippets_and_rules_round_trip_enabled_state() {
+        let config = Config {
+            exclusions: vec![
+                ExclusionEntry::new(ExclusionKind::Executable, "keeper"),
+                ExclusionEntry::new(ExclusionKind::Title, "Bank").disabled(),
+                ExclusionEntry::new(ExclusionKind::Folder, "/opt/games"),
+                ExclusionEntry::new(ExclusionKind::Folder, "/opt/disabled").disabled(),
+            ],
+            snippets: vec![
+                SnippetEntry {
+                    trigger: "sn".into(),
+                    replacement: "snippet text".into(),
+                    enabled: true,
+                },
+                SnippetEntry {
+                    trigger: "off".into(),
+                    replacement: "disabled snippet".into(),
+                    enabled: false,
+                },
+            ],
+            rules: vec![
+                RuleEntry {
+                    pattern: "ghbdtn".into(),
+                    mode: MatchMode::Exact,
+                    action: RuleAction::Convert,
+                    case_sensitive: false,
+                    priority: 5,
+                    enabled: true,
+                },
+                RuleEntry {
+                    pattern: "rfr".into(),
+                    mode: MatchMode::Prefix,
+                    action: RuleAction::DoNotConvert,
+                    case_sensitive: true,
+                    priority: 10,
+                    enabled: false,
+                },
+            ],
+            ..Config::default()
+        };
+        let text = config.to_text();
+        assert!(text.contains("exclude-title-off = Bank\n"), "{text}");
+        assert!(text.contains("exclude-exe = keeper\n"), "{text}");
+        assert_eq!(Config::parse(&text).unwrap(), config);
+
+        // Existing plain exclusion lines still parse as enabled.
+        let legacy = Config::parse("exclude-exe = foo\nexclude-title = bar\n").unwrap();
+        assert!(legacy.exclusions.iter().all(|e| e.enabled));
+        assert_eq!(Config::parse(&legacy.to_text()).unwrap(), legacy);
+
+        let dir = test_dir("roundtrip-save");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.conf");
+        config.save(Some(&path)).unwrap();
+        assert_eq!(Config::load(Some(&path)).unwrap(), config);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newline_and_ambiguous_fields_fail_save_without_touching_file() {
+        let dir = test_dir("invalid-save");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.conf");
+        Config::default().save(Some(&path)).unwrap();
+        let original = fs::read_to_string(&path).unwrap();
+
+        let with_newline = Config {
+            update_url: "https://example\nauto-switch = true".to_string(),
+            ..Config::default()
+        };
+        assert!(with_newline.save(Some(&path)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        let with_cr = Config {
+            search_url: "https://a\rb".to_string(),
+            ..Config::default()
+        };
+        assert!(with_cr.save(Some(&path)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        let mut sound = SoundSettings::default();
+        assert!(sound.set("switch", "a\nb").is_err());
+
+        let bad_snippet = Config {
+            snippets: vec![SnippetEntry {
+                trigger: "a => b".to_string(),
+                replacement: "value".to_string(),
+                enabled: true,
+            }],
+            ..Config::default()
+        };
+        assert!(bad_snippet.save(Some(&path)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        // A field that injects a valid-looking key line is still rejected.
+        let inject_key = Config {
+            no_switch: vec!["word\nlearn-words = false".to_string()],
+            ..Config::default()
+        };
+        assert!(inject_key.save(Some(&path)).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_hotkeys_are_rejected_by_parse_and_set() {
+        assert!(Config::parse("hotkey-typo = ctrl-alt-x\n").is_err());
+        assert!(Config::parse("hotkey-typo = none\n").is_err());
+        let mut config = Config::default();
+        assert!(config.set("hotkey-typo", "none").is_err());
+        assert!(config.set("hotkey-typo", "ctrl-alt-x").is_err());
+        assert!(config.set("hotkey-", "none").is_err());
+        assert_eq!(config.hotkeys, default_hotkeys());
+
+        config.set("hotkey-open-settings", "ctrl-alt-s").unwrap();
+        assert_eq!(Config::parse(&config.to_text()).unwrap(), config);
     }
 }

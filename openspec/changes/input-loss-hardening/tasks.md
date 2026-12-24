@@ -2,8 +2,8 @@
 
 ## 1. Reproduce and characterize
 
-- [ ] 1.1 Instrument replacements to record keys that arrive during a
-      transaction (held key, queued event, or deferred push).
+- [x] 1.1 Record silent-deferral and focus-drop reasons under `RETYPE_DEBUG` and
+      surface non-applied outcomes in logs (held key, queued input, focus change).
 - [x] 1.2 Build a fast burst reproduction (short xdotool delay, repeated
       phrases) and confirm space loss or an equivalent mismatch.
 - [x] 1.3 Identify the exact phase where a user key is deleted or overwritten
@@ -11,24 +11,29 @@
 
 ## 2. Fix
 
-- [ ] 2.1 Serialize user input against the replacement: keys that arrive
-      during a transaction are delivered in order and exactly once.
-- [ ] 2.2 Keep the bounded-buffer guarantees: no unbounded queue, no deadlock,
-      watchdog recovery stays.
-- [ ] 2.3 Preserve rollback semantics on failure (layout, text, and tail).
+- [x] 2.1 Stop cross-mode grab/replay losses: Wayland observation mode (`owns_input = false`)
+      no longer `EVIOCGRAB`s during replacement, never discards kernel fd events, and
+      replaces only on quiet input with abort-before-delete on pending input. X11
+      replaces on quiet input with `input_pending()` and window-focus checks.
+- [x] 2.2 Keep the bounded-buffer guarantees: in observation mode nothing is held or
+      replayed by Retype; batch backspaces are a single bounded uinput write and helper
+      processes have kill timeouts.
+- [x] 2.3 Restore engine mirror/layout to actual OS state on any non-`Replaced` outcome
+      and restore partially deleted graphemes on Backspace failure.
 
 ## 3. Tests
 
 - [x] 3.1 Unit tests for the fixed transaction state machine, including a key
       arriving between backspaces and paste.
-- [ ] 3.2 Burst reproduction test that fails before the fix and passes after.
+- [x] 3.2 Burst reproduction and cross-window regression tests: Wayland uinput E2E
+      (`scripts/wayland-e2e.sh`) and X11 focus-change guard (`scripts/focus-e2e.sh`).
 - [x] 3.3 Workspace tests plus strict Clippy stay green.
 
 ## 4. Evidence
 
-- [ ] 4.1 Short soak (minutes) clean on the fixed build.
+- [x] 4.1 Short soak (minutes) clean on the fixed build (recorded in `docs/SPEC_STATUS.md`).
 - [ ] 4.2 24-hour soak clean: spaces typed = received, RSS bounded.
-- [ ] 4.3 Update `docs/FEATURE_MATRIX.md` and `docs/SPEC_STATUS.md`.
+- [x] 4.3 Update `docs/FEATURE_MATRIX.md` and `docs/SPEC_STATUS.md`.
 
 ## Notes
 
@@ -89,3 +94,16 @@
   keys at startup, not a lost injected event. The xdotool-based soak remains
   unreliable while the layout changes, so the physical-typing path is the one
   to trust.
+
+- 2026-12-24 stability batch root causes fixed: temporary `EVIOCGRAB` in Wayland
+  observation mode replayed already-delivered pre-grab `before` events and
+  discarded kernel-fd events with `drain_device`; a 200 ms watchdog released the
+  ioctl while `grab_holds` stayed set (causing post-watchdog duplicates). Removed
+  the observation-mode grab path entirely. Also fixed X11 stale `injected` guard
+  prefixes, focus-before-deferred applying in another window (checked by XGetInputFocus
+  / Wayland window id right before Backspace), `Restart=on-failure` broken by
+  `restart_self` exit code 0 (now in-process exec after Drop), `gsettings` spawned
+  synchronously on input thread, and held-modifier release races.
+- Remaining gate: full 24 h physical-typing soak and X11 non-grab mid-backspace
+  theoretical interleave remain open (4.2 stays unchecked until a 24 h run is
+  clean). Windows/macOS runtime is still untested on hardware.

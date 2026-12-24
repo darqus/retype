@@ -23,10 +23,30 @@ else
     binary="$target_dir/release/retype"
 fi
 
+# Refuse a mismatched or non-ELF binary before packaging it under $ARCH.
+expected_machine=""
+case "$ARCH" in
+    amd64) expected_machine="X86-64" ;;
+    arm64) expected_machine="AArch64" ;;
+    armhf|armel) expected_machine="ARM" ;;
+    i386) expected_machine="Intel 80386" ;;
+esac
+if [ -n "$expected_machine" ] && command -v readelf >/dev/null 2>&1; then
+    machine=$(readelf -h "$binary" 2>/dev/null | sed -n 's/^ *Machine: *//p')
+    case "$machine" in
+        *"$expected_machine"*) ;;
+        *)
+            echo "refusing to package: $binary machine '$machine' does not match $ARCH ($expected_machine)" >&2
+            exit 1
+            ;;
+    esac
+fi
+
 rm -rf "$STAGE"
 install -Dm755 "$binary" "$STAGE/usr/bin/retype"
 install -Dm644 "$ROOT/packaging/linux/retype.desktop" \
     "$STAGE/usr/share/applications/retype.desktop"
+sed -i 's|^Exec=.*|Exec=/usr/bin/retype|' "$STAGE/usr/share/applications/retype.desktop"
 install -Dm644 "$ROOT/packaging/linux/retype.svg" \
     "$STAGE/usr/share/icons/hicolor/scalable/apps/retype.svg"
 install -d "$STAGE/usr/share/man/man1"

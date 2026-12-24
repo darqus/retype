@@ -136,6 +136,11 @@ pub struct AppContext {
     pub process_name: Option<String>,
     /// Process id of the foreground application, when the platform knows it.
     pub process_id: Option<u32>,
+    /// Stable window identifier (X11 XID, or shell window serial on Wayland).
+    ///
+    /// Distinguishes two windows of the same process without reacting to a
+    /// title change of the same window.
+    pub window_id: Option<u64>,
     /// Title of the focused window, when known.
     pub window_title: Option<String>,
 }
@@ -444,6 +449,10 @@ pub trait TextInjector {
     }
 
     /// Type text into the focused application.
+    ///
+    /// Contract: on `Err` a backend must make a best-effort attempt to remove
+    /// any prefix of `text` it already injected, so the caller can roll back
+    /// by typing `typed` without duplicating the partial replacement.
     fn type_text(&mut self, text: &str) -> Result<()>;
     /// Delete `count` characters before the caret.
     fn send_backspaces(&mut self, count: usize) -> Result<()>;

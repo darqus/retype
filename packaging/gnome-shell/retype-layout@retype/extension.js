@@ -28,6 +28,7 @@ export default class RetypeLayoutExtension extends Extension {
         ]);
         this._titleWindow = null;
         this._titleHandler = 0;
+        this._heartbeatId = 0;
         this._currentHandler = this._manager.connect(
             'current-source-changed',
             () => this._write());
@@ -44,9 +45,22 @@ export default class RetypeLayoutExtension extends Extension {
             });
         this._write();
         this._writeFocus();
+        // Heartbeat keeps the layout file fresh while the extension is alive,
+        // so Retype can ignore a file left behind by a crashed shell.
+        this._heartbeatId = GLib.timeout_add_seconds(
+            GLib.PRIORITY_DEFAULT,
+            5,
+            () => {
+                this._write();
+                return GLib.SOURCE_CONTINUE;
+            });
     }
 
     disable() {
+        if (this._heartbeatId) {
+            GLib.Source.remove(this._heartbeatId);
+            this._heartbeatId = 0;
+        }
         if (this._manager) {
             this._manager.disconnect(this._currentHandler);
             this._manager.disconnect(this._sourcesHandler);
@@ -84,7 +98,7 @@ export default class RetypeLayoutExtension extends Extension {
             return;
         const window = global.display.focus_window;
         if (!window) {
-            GLib.file_set_contents(this._focusPath, 'app=\npid=0\ntitle=\n');
+            GLib.file_set_contents(this._focusPath, 'app=\npid=0\nid=0\ntitle=\n');
             return;
         }
         if (this._titleWindow !== window) {
@@ -97,11 +111,12 @@ export default class RetypeLayoutExtension extends Extension {
         }
         const app = window.get_wm_class() || '';
         const pid = window.get_pid() || 0;
+        const id = window.get_id ? window.get_id() : 0;
         const title = (window.get_title() || '').replaceAll('\n', ' ');
         try {
             GLib.file_set_contents(
                 this._focusPath,
-                `app=${app}\npid=${pid}\ntitle=${title}\n`);
+                `app=${app}\npid=${pid}\nid=${id}\ntitle=${title}\n`);
         } catch (error) {
             logError(error, 'retype-layout: cannot write the focus file');
         }

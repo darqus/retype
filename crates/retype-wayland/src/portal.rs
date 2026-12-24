@@ -11,6 +11,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+use std::time::Instant;
 
 use retype_platform::{PlatformError, Result};
 use zbus::blocking::proxy::Proxy;
@@ -65,109 +66,178 @@ impl GlobalShortcuts {
     /// The compositor shows its assignment dialog; the returned object
     /// delivers activations by id.
     pub fn connect(shortcuts: &[(String, String)]) -> Result<Self> {
+        Self::connect_with_cancel(shortcuts, None)
+    }
+
+    /// Connect with an optional external cancellation flag (the daemon's
+    /// SIGTERM flag). Startup never hangs forever on a portal dialog nobody
+    /// answers: after `BIND_DIALOG_TIMEOUT` (or on cancel) the shared bus
+    /// connection is closed, waking the worker, and an error is returned.
+    pub fn connect_with_cancel(
+        shortcuts: &[(String, String)],
+        cancel: Option<&AtomicBool>,
+    ) -> Result<Self> {
+        Self::connect_cancellable(shortcuts, cancel, Duration::from_secs(45))
+    }
+
+    fn connect_cancellable(
+        shortcuts: &[(String, String)],
+        cancel: Option<&AtomicBool>,
+        timeout: Duration,
+    ) -> Result<Self> {
+        if shortcuts.is_empty() {
+            return Err(portal_error("no hotkeys are configured for the portal"));
+        }
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(portal_error("portal startup cancelled"));
+        }
         let connection = Connection::session().map_err(portal_error)?;
-        let unique = connection
-            .unique_name()
-            .map(ToString::to_string)
-            .ok_or_else(|| portal_error("no unique bus name"))?;
-        let sender = unique.trim_start_matches(':').replace('.', "_");
-        let portal = Proxy::new(&connection, PORTAL_NAME, PORTAL_PATH, SHORTCUTS_INTERFACE)
-            .map_err(portal_error)?;
-
-        // CreateSession: the request's Response carries the session handle.
-        let results = request(
-            &connection,
-            &portal,
-            &sender,
-            "retype_session",
-            "CreateSession",
-            &options(&[
-                ("handle_token", "retype_session"),
-                ("session_handle_token", "retype"),
-            ]),
-        )?;
-        let session = results
-            .get("session_handle")
-            .and_then(|value| String::try_from(value.clone()).ok())
-            .and_then(|path| OwnedObjectPath::try_from(path).ok())
-            .ok_or_else(|| portal_error("the response has no session handle"))?;
-
-        // BindShortcuts: the compositor asks the user to assign the keys.
-        let shortcuts: Vec<(String, HashMap<String, OwnedValue>)> = shortcuts
-            .iter()
-            .map(|(id, description)| {
-                (
-                    id.clone(),
-                    HashMap::from([("description".to_string(), string_value(description))]),
-                )
-            })
-            .collect();
-        request(
-            &connection,
-            &portal,
-            &sender,
-            "retype_bind",
-            "BindShortcuts",
-            &(
-                session.clone(),
-                shortcuts,
-                String::new(),
-                options(&[("handle_token", "retype_bind")]),
-            ),
-        )?;
-
-        // Activations arrive as signals; a thread forwards the ids. The
-        // thread lives as long as the process (it cannot be interrupted while
-        // blocked on the bus), which is fine for the daemon.
-        let (activation_sender, activations) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = mpsc::channel();
         let thread_connection = connection.clone();
         let thread_stop = Arc::clone(&stop);
+        let owned_shortcuts = shortcuts.to_vec();
         thread::Builder::new()
-            .name("retype-portal".into())
+            .name("retype-portal-connect".into())
             .spawn(move || {
-                let Ok(portal) = Proxy::new(
-                    &thread_connection,
-                    PORTAL_NAME,
-                    PORTAL_PATH,
-                    SHORTCUTS_INTERFACE,
-                ) else {
-                    return;
-                };
-                let Ok(signals) = portal.receive_signal("Activated") else {
-                    return;
-                };
-                for message in signals {
-                    if thread_stop.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok((_, id, _, _)) = message.body().deserialize::<(
-                        OwnedObjectPath,
-                        String,
-                        u64,
-                        HashMap<String, OwnedValue>,
-                    )>() else {
-                        continue;
-                    };
-                    if activation_sender.send(id).is_err() {
-                        break;
-                    }
-                }
+                let result = connect_session(&thread_connection, &owned_shortcuts, thread_stop);
+                let _ = tx.send(result);
             })
             .map_err(portal_error)?;
 
-        Ok(Self {
-            connection,
-            session,
-            activations,
-            stop,
-        })
+        let deadline = Instant::now() + timeout;
+        loop {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+                stop.store(true, Ordering::Relaxed);
+                let _ = connection.clone().close();
+                return Err(portal_error("portal startup cancelled"));
+            }
+            if Instant::now() >= deadline {
+                stop.store(true, Ordering::Relaxed);
+                let _ = connection.clone().close();
+                return Err(portal_error("portal dialog timed out"));
+            }
+            match rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(result) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    return Err(portal_error("portal worker stopped without a result"));
+                }
+            }
+        }
     }
 
     /// Id of the next activated shortcut, waiting up to `timeout`.
     pub fn next_activation_timeout(&self, timeout: Duration) -> Option<String> {
         self.activations.recv_timeout(timeout).ok()
     }
+}
+
+/// Build one bound session on `connection` (runs on the connect worker thread,
+/// so `Proxy` and `SignalIterator` borrow local variables on that thread).
+fn connect_session(
+    connection: &Connection,
+    shortcuts: &[(String, String)],
+    stop: Arc<AtomicBool>,
+) -> Result<GlobalShortcuts> {
+    let unique = connection
+        .unique_name()
+        .map(ToString::to_string)
+        .ok_or_else(|| portal_error("no unique bus name"))?;
+    let sender = unique.trim_start_matches(':').replace('.', "_");
+    let portal = Proxy::new(connection, PORTAL_NAME, PORTAL_PATH, SHORTCUTS_INTERFACE)
+        .map_err(portal_error)?;
+
+    // CreateSession: the request's Response carries the session handle.
+    let results = request(
+        connection,
+        &portal,
+        &sender,
+        "retype_session",
+        "CreateSession",
+        &options(&[
+            ("handle_token", "retype_session"),
+            ("session_handle_token", "retype"),
+        ]),
+    )?;
+    let session = results
+        .get("session_handle")
+        .and_then(|value| String::try_from(value.clone()).ok())
+        .and_then(|path| OwnedObjectPath::try_from(path).ok())
+        .ok_or_else(|| portal_error("the response has no session handle"))?;
+
+    // BindShortcuts: the compositor asks the user to assign the keys.
+    let shortcut_defs: Vec<(String, HashMap<String, OwnedValue>)> = shortcuts
+        .iter()
+        .map(|(id, description)| {
+            (
+                id.clone(),
+                HashMap::from([("description".to_string(), string_value(description))]),
+            )
+        })
+        .collect();
+    request(
+        connection,
+        &portal,
+        &sender,
+        "retype_bind",
+        "BindShortcuts",
+        &(
+            session.clone(),
+            shortcut_defs,
+            String::new(),
+            options(&[("handle_token", "retype_bind")]),
+        ),
+    )?;
+
+    // Activations arrive as signals; a thread forwards ids belonging to OUR
+    // session only (signals on PORTAL_PATH also carry other apps' sessions).
+    let (activation_sender, activations) = mpsc::channel();
+    let thread_connection = connection.clone();
+    let thread_stop = Arc::clone(&stop);
+    let thread_session = session.clone();
+    thread::Builder::new()
+        .name("retype-portal".into())
+        .spawn(move || {
+            let Ok(portal) = Proxy::new(
+                &thread_connection,
+                PORTAL_NAME,
+                PORTAL_PATH,
+                SHORTCUTS_INTERFACE,
+            ) else {
+                return;
+            };
+            let Ok(signals) = portal.receive_signal("Activated") else {
+                return;
+            };
+            for message in signals {
+                if thread_stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Ok((session_path, id, _, _)) =
+                    message
+                        .body()
+                        .deserialize::<(OwnedObjectPath, String, u64, HashMap<String, OwnedValue>)>(
+                        )
+                else {
+                    continue;
+                };
+                if session_path != thread_session {
+                    continue;
+                }
+                if activation_sender.send(id).is_err() {
+                    break;
+                }
+            }
+        })
+        .map_err(portal_error)?;
+
+    Ok(GlobalShortcuts {
+        connection: connection.clone(),
+        session,
+        activations,
+        stop,
+    })
 }
 
 impl Drop for GlobalShortcuts {
@@ -328,6 +398,7 @@ mod tests {
 
         // Let the activation listener install its match rule.
         thread::sleep(Duration::from_millis(300));
+        // An activation from ANOTHER session with the same shortcut id must be ignored.
         fake()
             .emit_signal(
                 None::<&str>,
@@ -335,8 +406,27 @@ mod tests {
                 SHORTCUTS_INTERFACE,
                 "Activated",
                 &(
-                    OwnedObjectPath::try_from("/org/freedesktop/portal/desktop/session/1_2/retype")
+                    OwnedObjectPath::try_from("/org/freedesktop/portal/desktop/session/1_2/other")
                         .expect("session path"),
+                    "open-settings".to_string(),
+                    0u64,
+                    HashMap::<String, OwnedValue>::new(),
+                ),
+            )
+            .expect("foreign activated signal");
+        assert_eq!(
+            portal.next_activation_timeout(Duration::from_millis(200)),
+            None,
+            "activation from another session must not trigger Retype"
+        );
+        fake()
+            .emit_signal(
+                None::<&str>,
+                PORTAL_PATH,
+                SHORTCUTS_INTERFACE,
+                "Activated",
+                &(
+                    portal.session.clone(),
                     "open-settings".to_string(),
                     0u64,
                     HashMap::<String, OwnedValue>::new(),
@@ -347,5 +437,26 @@ mod tests {
             portal.next_activation_timeout(Duration::from_secs(2)),
             Some("open-settings".to_string())
         );
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn empty_shortcuts_and_pre_cancel_fail_fast_without_a_bus() {
+        let old = std::env::var_os("DBUS_SESSION_BUS_ADDRESS");
+        // Do not mutate process env (parallel tests): both guards return
+        // before touching Connection::session() anyway.
+        let _ = old;
+        assert!(GlobalShortcuts::connect(&[]).is_err());
+        let cancel = AtomicBool::new(true);
+        assert!(GlobalShortcuts::connect_with_cancel(
+            &[("open-settings".to_string(), "Open".to_string())],
+            Some(&cancel),
+        )
+        .is_err());
     }
 }

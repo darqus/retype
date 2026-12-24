@@ -104,7 +104,12 @@ pub struct Agent {
     /// Pressing an arrow key right after an automatic switch reverts it.
     arrow_undo: bool,
     shift_used_for_text: bool,
-    shift_held: bool,
+    /// Bitmask of currently pressed Shift keys: 1 = left, 2 = right.
+    shift_mask: u8,
+    shift_overlap: bool,
+    shift_first_left: bool,
+    /// Rules added by `set_no_switch`, kept separate from explicit rules.
+    no_switch_rules: Vec<Rule>,
     /// Map left/right Shift tapped alone to the two layouts.
     shift_switch: bool,
     /// Suppress hotkey actions while automatic switching is off.
@@ -135,9 +140,12 @@ impl Agent {
             short_press_start: None,
             alt_tap_undo: true,
             alt_press_start: None,
-            arrow_undo: true,
+            arrow_undo: false,
             shift_used_for_text: false,
-            shift_held: false,
+            shift_mask: 0,
+            shift_overlap: false,
+            shift_first_left: false,
+            no_switch_rules: Vec::new(),
             shift_switch: true,
             ignore_hotkeys_when_paused: false,
         }
@@ -182,6 +190,7 @@ impl Agent {
     pub fn toggle_auto_switch(&mut self) -> bool {
         self.auto_switch = !self.auto_switch;
         self.engine.reset();
+        self.script = Script::Unknown;
         self.auto_switch
     }
 
@@ -201,10 +210,18 @@ impl Agent {
         }
     }
 
-    /// Update the foreground application, resetting on a change.
+    /// Update the foreground application, resetting on a window change.
+    ///
+    /// A title change of the same window does not reset the token; when the
+    /// platform supplies no `window_id`, a different title of another pid or
+    /// a different executable is treated as a new window.
     pub fn set_context(&mut self, app: &AppContext) {
-        let changed = self.last_context.as_ref() != Some(app);
+        let changed = self
+            .last_context
+            .as_ref()
+            .is_none_or(|prev| !same_window(prev, app));
         if changed {
+            self.reset_transient();
             self.engine.reset();
             self.script = Script::Unknown;
             self.heuristic_secure = false;
@@ -228,7 +245,35 @@ impl Agent {
 
     /// Drop the current token and any pending undo state.
     pub fn reset(&mut self) {
+        self.reset_transient();
         self.engine.reset();
+    }
+
+    fn reset_transient(&mut self) {
+        self.shift_mask = 0;
+        self.shift_overlap = false;
+        self.shift_used_for_text = false;
+        self.shift_first_left = false;
+        self.short_press_start = None;
+        self.alt_press_start = None;
+    }
+
+    /// A mouse click moved the caret or changed the selection outside key
+    /// events: drop the token mirror and any pending undo.
+    pub fn on_pointer_click(&mut self) {
+        self.reset();
+    }
+
+    /// An editing or navigation shortcut (paste, cut, undo, select-all, etc.)
+    /// that is not one of Retype's own hotkeys: it changes the field or caret,
+    /// so neither the token mirror nor the last switch can be trusted.
+    pub fn on_editing_shortcut(&mut self) {
+        self.script = Script::Unknown;
+        self.engine.cancel_context();
+    }
+
+    fn hard_excluded(&self) -> bool {
+        self.excluded && self.exclusions.hard()
     }
 
     /// Enable or disable typo correction and snippet expansion.
@@ -282,21 +327,31 @@ impl Agent {
         self.engine.set_switch_terminators(terminators);
     }
 
-    /// Add "do not switch" rules for the given tokens.
+    /// Replace the "do not switch" rules for the given tokens.
+    ///
+    /// Repeated calls replace the previous `set_no_switch` rules instead of
+    /// accumulating duplicates on configuration reloads.
     pub fn set_no_switch(&mut self, words: &[String]) {
-        let mut rules = self.engine.rules().clone();
-        for word in words {
-            rules.push(Rule::new(
-                word.clone(),
-                MatchMode::Exact,
-                RuleAction::DoNotConvert,
-            ));
+        let mut rules = self.engine.rules().rules().to_vec();
+        if rules.len() >= self.no_switch_rules.len() {
+            let split = rules.len() - self.no_switch_rules.len();
+            if rules[split..] == self.no_switch_rules[..] {
+                rules.truncate(split);
+            }
         }
-        self.engine.set_rules(rules);
+        let mut added = Vec::with_capacity(words.len());
+        for word in words {
+            let rule = Rule::new(word.clone(), MatchMode::Exact, RuleAction::DoNotConvert);
+            rules.push(rule.clone());
+            added.push(rule);
+        }
+        self.no_switch_rules = added;
+        self.engine.set_rules(RuleSet::new(rules));
     }
 
     /// Replace the configured rule set.
     pub fn set_rules(&mut self, rules: RuleSet) {
+        self.no_switch_rules.clear();
         self.engine.set_rules(rules);
     }
 
@@ -401,52 +456,58 @@ impl Agent {
             }
             return AgentAction::None;
         }
-        match &event.key {
-            Key::ShiftLeft if !event.pressed => {
-                if !self.shift_held {
-                    return AgentAction::None;
+        match (&event.key, event.pressed) {
+            (Key::ShiftLeft | Key::ShiftRight, true) => {
+                let bit = if event.key == Key::ShiftLeft { 1 } else { 2 };
+                self.short_press_start = None;
+                if self.shift_mask == 0 {
+                    self.shift_used_for_text = false;
+                    self.shift_overlap = false;
+                    self.shift_first_left = bit == 1;
+                } else if self.shift_mask & bit == 0 {
+                    // Overlapping LShift+RShift is a chord, not a bare tap.
+                    self.shift_overlap = true;
                 }
-                let used = std::mem::take(&mut self.shift_used_for_text);
-                self.shift_held = false;
-                // Only a tap counts: with another modifier held this is the
-                // user's chord (often the system layout shortcut).
-                if !used && self.shift_switch && !event.ctrl && !event.alt && !event.meta {
-                    let target = self.engine.pair().b.id.clone();
-                    if self.engine.active_layout() != target {
-                        return AgentAction::SwitchLayout {
-                            target_language: target,
-                        };
-                    }
-                }
+                self.shift_mask |= bit;
+                return AgentAction::None;
             }
-            Key::ShiftRight if !event.pressed => {
-                if !self.shift_held {
+            (key @ (Key::ShiftLeft | Key::ShiftRight), false) => {
+                let bit = if *key == Key::ShiftLeft { 1 } else { 2 };
+                if self.shift_mask & bit == 0 {
+                    return AgentAction::None;
+                }
+                self.shift_mask &= !bit;
+                if self.shift_mask != 0 {
                     return AgentAction::None;
                 }
                 let used = std::mem::take(&mut self.shift_used_for_text);
-                self.shift_held = false;
-                // Only a tap counts: with another modifier held this is the
-                // user's chord (often the system layout shortcut).
-                if !used && self.shift_switch && !event.ctrl && !event.alt && !event.meta {
-                    let target = self.engine.pair().a.id.clone();
+                let overlap = std::mem::replace(&mut self.shift_overlap, false);
+                let left = self.shift_first_left;
+                // Only a lone tap counts: with another modifier or Shift held
+                // this is a chord (often the system layout shortcut).
+                if !used
+                    && !overlap
+                    && self.shift_switch
+                    && !event.ctrl
+                    && !event.alt
+                    && !event.meta
+                {
+                    let target = if left {
+                        self.engine.pair().b.id.clone()
+                    } else {
+                        self.engine.pair().a.id.clone()
+                    };
                     if self.engine.active_layout() != target {
                         return AgentAction::SwitchLayout {
                             target_language: target,
                         };
                     }
                 }
+                return AgentAction::None;
             }
             _ => {}
         }
-        if matches!(event.key, Key::ShiftLeft | Key::ShiftRight) {
-            if event.pressed {
-                self.short_press_start = None;
-                self.shift_used_for_text = false;
-                self.shift_held = true;
-            }
-            return AgentAction::None;
-        }
-        if event.pressed && event.shift {
+        if event.pressed && (self.shift_mask != 0 || event.shift) {
             self.shift_used_for_text = true;
         }
         if let Key::Modifier(modifier) = &event.key {
@@ -485,6 +546,9 @@ impl Agent {
                 }
                 return AgentAction::None;
             }
+            // A pure modifier press does not change the field text and must
+            // not wipe the token being typed.
+            return AgentAction::None;
         }
         if event.pressed {
             // Any other key breaks a pending short press.
@@ -497,7 +561,9 @@ impl Agent {
         if event.ctrl || event.alt || event.meta {
             self.script = Script::Unknown;
             // A shortcut ends the token, but undo stays available: the raw key
-            // of a global hotkey can arrive before the hotkey itself.
+            // of a global undo hotkey can arrive before the hotkey itself.
+            // The daemon distinguishes its own hotkey chords from editing
+            // shortcuts and calls `cancel_editing_chord` for the latter.
             self.engine.cancel_token();
             return AgentAction::None;
         }
@@ -510,6 +576,7 @@ impl Agent {
                 Key::Backspace => self.engine.observe_backspace(),
                 _ => {}
             }
+            let _ = self.engine.take_token_shape();
             return AgentAction::None;
         }
 
@@ -525,16 +592,17 @@ impl Agent {
                 self.script = Script::Unknown;
                 false
             }
+            Key::Other => {
+                self.script = Script::Unknown;
+                self.engine.reset();
+                return AgentAction::None;
+            }
             _ => false,
         };
 
         if let Key::Char(c) = &event.key {
             if c.is_alphabetic() {
                 self.script = self.script.merge(Script::of(*c));
-            } else if !is_token_terminator(*c) && !c.is_whitespace() {
-                // A separator ends the token; it must not hide the script of
-                // its content from the boundary decision.
-                self.script = Script::Other;
             }
         }
 
@@ -553,7 +621,9 @@ impl Agent {
             Key::Tab => self.engine.on_char('\t'),
             Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown => {
                 if self.arrow_undo && self.engine.can_undo() {
-                    return agent_action(self.engine.undo());
+                    let action = self.engine.undo();
+                    self.engine.cancel_token();
+                    return agent_action(action);
                 }
                 self.engine.reset();
                 EngineAction::None
@@ -635,6 +705,8 @@ impl Agent {
     /// (for example, more input arrived and the caret moved).
     pub fn cancel_last_action(&mut self) {
         let _ = self.engine.undo();
+        self.engine.reset();
+        self.script = Script::Unknown;
     }
 
     /// Process a registered global hotkey by id.
@@ -642,6 +714,11 @@ impl Agent {
         // The toggle must keep working, otherwise the user could not turn
         // automatic switching back on.
         if self.ignore_hotkeys_when_paused && !self.auto_switch && id != "toggle-auto-switch" {
+            return AgentAction::None;
+        }
+        if id != "toggle-auto-switch" && (self.hard_excluded() || self.is_secure()) {
+            // Never inject or undo in a hard-excluded app or a secure field,
+            // not even via a global hotkey.
             return AgentAction::None;
         }
         match id {
@@ -665,6 +742,18 @@ impl Agent {
             _ => AgentAction::None,
         }
     }
+}
+
+fn same_window(a: &AppContext, b: &AppContext) -> bool {
+    match (a.window_id, b.window_id) {
+        (Some(wa), Some(wb)) => return wa == wb,
+        (Some(_), None) | (None, Some(_)) => return false,
+        (None, None) => {}
+    }
+    a.executable == b.executable
+        && a.process_name == b.process_name
+        && a.process_id == b.process_id
+        && (a.window_title == b.window_title || a.process_id.is_some())
 }
 
 /// Map an engine action onto the agent surface.
@@ -757,6 +846,7 @@ mod tests {
             executable: Some(PathBuf::from("/usr/bin/keeper")),
             process_name: Some("keeper".into()),
             process_id: None,
+            window_id: None,
             window_title: Some("Keeper".into()),
         }
     }
@@ -1081,6 +1171,7 @@ mod tests {
             executable: Some(PathBuf::from("/usr/bin/other")),
             process_name: Some("other".into()),
             process_id: None,
+            window_id: None,
             window_title: Some("Other".into()),
         });
         assert!(!agent.is_secure());
@@ -1107,9 +1198,12 @@ mod tests {
 
     #[test]
     fn excluded_application_blocks() {
-        use crate::exclusion::{ExclusionEntry, ExclusionKind};
+        use crate::exclusion::ExclusionKind;
         let exclusions = ExclusionSet::new(
-            vec![ExclusionEntry::new(ExclusionKind::Executable, "keeper")],
+            vec![crate::exclusion::ExclusionEntry::new(
+                ExclusionKind::Executable,
+                "keeper",
+            )],
             false,
         );
         let mut agent = Agent::new(exclusions);
@@ -1120,12 +1214,15 @@ mod tests {
 
     #[test]
     fn exclusions_can_be_replaced_while_running() {
-        use crate::exclusion::{ExclusionEntry, ExclusionKind};
+        use crate::exclusion::ExclusionKind;
         let mut agent = Agent::new(ExclusionSet::default());
         agent.set_context(&excluded_app());
         assert!(!agent.is_excluded());
         agent.set_exclusions(ExclusionSet::new(
-            vec![ExclusionEntry::new(ExclusionKind::Executable, "keeper")],
+            vec![crate::exclusion::ExclusionEntry::new(
+                ExclusionKind::Executable,
+                "keeper",
+            )],
             false,
         ));
         assert!(agent.is_excluded());
@@ -1177,6 +1274,7 @@ mod tests {
             executable: Some(PathBuf::from("/usr/bin/first")),
             process_name: Some("first".into()),
             process_id: Some(10),
+            window_id: None,
             window_title: Some("First".into()),
         });
         typed(&mut agent, "ghbdtn ");
@@ -1184,6 +1282,7 @@ mod tests {
             executable: Some(PathBuf::from("/usr/bin/second")),
             process_name: Some("second".into()),
             process_id: Some(20),
+            window_id: None,
             window_title: Some("Second".into()),
         });
         assert_eq!(agent.on_hotkey("undo-conversion"), AgentAction::None);
@@ -1581,6 +1680,122 @@ mod tests {
         assert_eq!(
             agent.on_key(press(Key::Modifier(Modifier::Shift))),
             AgentAction::None
+        );
+    }
+
+    #[test]
+    fn editing_shortcut_invalidates_undo() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        typed(&mut agent, "ghbdtn ");
+        assert!(agent.can_undo());
+        agent.on_editing_shortcut();
+        assert!(!agent.can_undo());
+        assert_eq!(agent.on_hotkey("undo-conversion"), AgentAction::None);
+    }
+
+    #[test]
+    fn pointer_click_invalidates_token_and_undo() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        typed(&mut agent, "ghbdtn ");
+        assert!(agent.can_undo());
+        agent.on_pointer_click();
+        assert!(!agent.can_undo());
+        assert_eq!(typed(&mut agent, "dtn "), AgentAction::None);
+    }
+
+    #[test]
+    fn hotkeys_do_not_inject_in_hard_exclusions_or_secure_fields() {
+        let mut agent = Agent::new(ExclusionSet::new(
+            vec![crate::exclusion::ExclusionEntry::new(
+                crate::exclusion::ExclusionKind::Executable,
+                "keeper",
+            )],
+            true,
+        ));
+        let app = excluded_app();
+        agent.set_context(&app);
+        assert!(agent.is_excluded());
+        assert_eq!(agent.on_hotkey("convert-last-word"), AgentAction::None);
+        assert_eq!(agent.on_hotkey("undo-conversion"), AgentAction::None);
+        // The global toggle still works so auto-switch can be re-enabled.
+        agent.on_hotkey("toggle-auto-switch");
+        assert!(!agent.auto_switch());
+    }
+
+    #[test]
+    fn hotkeys_do_not_inject_in_secure_fields() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        typed(&mut agent, "ghbdtn ");
+        agent.set_secure(true);
+        assert_eq!(agent.on_hotkey("undo-conversion"), AgentAction::None);
+        assert_eq!(agent.on_hotkey("convert-last-word"), AgentAction::None);
+    }
+
+    #[test]
+    fn overlapping_shifts_and_ctrl_chords_do_not_trigger_shift_tap() {
+        // LShift down, RShift down, RShift up, LShift up -> nothing.
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(agent.on_key(press(Key::ShiftLeft)), AgentAction::None);
+        assert_eq!(agent.on_key(press(Key::ShiftRight)), AgentAction::None);
+        assert_eq!(agent.on_key(release(Key::ShiftRight)), AgentAction::None);
+        assert_eq!(agent.on_key(release(Key::ShiftLeft)), AgentAction::None);
+
+        // LShift down, type letter, RShift down/up, LShift up -> nothing.
+        agent.set_active_layout("en");
+        assert_eq!(agent.on_key(press(Key::ShiftLeft)), AgentAction::None);
+        agent.on_key(press(Key::Char('A')));
+        assert_eq!(agent.on_key(press(Key::ShiftRight)), AgentAction::None);
+        assert_eq!(agent.on_key(release(Key::ShiftRight)), AgentAction::None);
+        assert_eq!(agent.on_key(release(Key::ShiftLeft)), AgentAction::None);
+
+        // Ctrl pressed and released before Shift -> chord, not a bare tap.
+        assert_eq!(agent.on_key(press(Key::ShiftLeft)), AgentAction::None);
+        assert_eq!(
+            agent.on_key(press(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+        assert_eq!(agent.on_key(release(Key::ShiftLeft)), AgentAction::None);
+    }
+
+    #[test]
+    fn set_no_switch_replaces_previous_words_instead_of_accumulating() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_no_switch(&["ghbdtn".to_string(), "rfr".to_string()]);
+        agent.set_no_switch(&["rfr".to_string()]);
+        let rules = agent.engine.rules().rules();
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].pattern, "rfr");
+        assert_eq!(
+            typed(&mut agent, "ghbdtn "),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ghbdtn ".into(),
+                converted: "привет ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn token_shape_does_not_leak_out_of_paused_mode() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_auto_switch(false);
+        typed(&mut agent, "Passw0rd ");
+        agent.set_auto_switch(true);
+        assert_eq!(
+            typed(&mut agent, "ghbdtn "),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ghbdtn ".into(),
+                converted: "привет ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
         );
     }
 }

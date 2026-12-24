@@ -21,5 +21,10 @@ export function xkbGroup(sources, current) {
         .sort((a, b) => a - b)
         .map(index => sources[index])
         .filter(source => source.type === INPUT_SOURCE_TYPE_XKB);
-    return xkb.indexOf(current);
+    const direct = xkb.indexOf(current);
+    if (direct !== -1)
+        return direct;
+    // GNOME sometimes hands out a fresh wrapper object for currentSource.
+    return xkb.findIndex(source =>
+        source.type === current.type && source.id === current.id);
 }

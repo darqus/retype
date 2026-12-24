@@ -57,6 +57,8 @@ pub enum ReplacementOutcome {
         error: PlatformError,
         /// Whether the original layout was put back.
         layout_restored: bool,
+        /// Whether characters already deleted were restored.
+        text_restored: bool,
     },
     /// Typing the replacement failed.
     TypeFailed {
@@ -125,7 +127,9 @@ impl<'a> ReplacementExecutor<'a> {
             return ReplacementOutcome::LayoutSwitchFailed(error);
         }
         if let Err(error) = self.target.prepare_text(&request.converted) {
-            let _ = self.target.set_layout(&previous);
+            if self.target.set_layout(&previous).is_err() {
+                return ReplacementOutcome::LayoutSwitchFailed(error);
+            }
             return ReplacementOutcome::PrepareFailed(error);
         }
 
@@ -133,15 +137,42 @@ impl<'a> ReplacementExecutor<'a> {
         // typing meanwhile. Deleting now would remove their next key along
         // with the token, so abandon the run before anything is deleted.
         if self.target.input_pending() {
-            let _ = self.target.set_layout(&previous);
+            if self.target.set_layout(&previous).is_err() {
+                return ReplacementOutcome::LayoutSwitchFailed(PlatformError::new(
+                    "layout restore failed before deletion",
+                ));
+            }
             return ReplacementOutcome::Skipped(SkipReason::InputPending);
         }
 
-        if let Err(error) = self.target.send_backspaces(graphemes) {
+        // Delete one grapheme per call so a mid-burst failure knows exactly
+        // which suffix of `typed` was removed and can put it back.
+        let grapheme_parts: Vec<&str> = request.typed.graphemes(true).collect();
+        let mut deleted = 0usize;
+        let mut delete_error = None;
+        for _ in 0..grapheme_parts.len() {
+            match self.target.send_backspaces(1) {
+                Ok(()) => deleted += 1,
+                Err(error) => {
+                    delete_error = Some(error);
+                    break;
+                }
+            }
+        }
+        if let Some(error) = delete_error {
             let layout_restored = self.target.set_layout(&previous).is_ok();
+            let text_restored = if deleted == 0 {
+                true
+            } else if layout_restored {
+                let suffix: String = grapheme_parts[grapheme_parts.len() - deleted..].concat();
+                self.target.type_text(&suffix).is_ok()
+            } else {
+                false
+            };
             return ReplacementOutcome::DeleteFailed {
                 error,
                 layout_restored,
+                text_restored,
             };
         }
 
@@ -195,9 +226,11 @@ mod tests {
     #[derive(Default)]
     struct TestInjector {
         text: String,
+        field: String,
         backspaces: usize,
         caret: usize,
         fail_backspaces: bool,
+        fail_backspace_at: Option<usize>,
         fail_prepare: bool,
         fail_type_calls: usize,
         pending: bool,
@@ -218,14 +251,19 @@ mod tests {
                 return Err(PlatformError::new("boom"));
             }
             self.text.push_str(text);
+            self.field.push_str(text);
             Ok(())
         }
 
         fn send_backspaces(&mut self, count: usize) -> Result<()> {
-            if self.fail_backspaces {
-                return Err(PlatformError::new("no backspace"));
+            for _ in 0..count {
+                let next = self.backspaces + 1;
+                if self.fail_backspaces || self.fail_backspace_at.is_some_and(|at| at == next) {
+                    return Err(PlatformError::new("no backspace"));
+                }
+                self.backspaces = next;
+                self.field.pop();
             }
-            self.backspaces += count;
             Ok(())
         }
 
@@ -449,9 +487,47 @@ mod tests {
             ReplacementOutcome::DeleteFailed {
                 error: PlatformError::new("no backspace"),
                 layout_restored: true,
+                text_restored: true,
             }
         );
         assert_eq!(target.layout.active, "en");
+    }
+
+    #[test]
+    fn partial_delete_failure_restores_the_deleted_suffix() {
+        let mut target = TestTarget::new();
+        target.injector.fail_backspace_at = Some(4);
+        target.injector.field = "abcdef".to_string();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        let outcome = executor.execute(&request("ru", "abcdef", "привет"));
+        assert!(matches!(
+            outcome,
+            ReplacementOutcome::DeleteFailed {
+                text_restored: true,
+                layout_restored: true,
+                ..
+            }
+        ));
+        assert_eq!(target.injector.field, "abcdef");
+        assert_eq!(target.layout.active, "en");
+    }
+
+    #[test]
+    fn partial_delete_failure_reports_when_restore_typing_fails() {
+        let mut target = TestTarget::new();
+        target.injector.fail_backspace_at = Some(3);
+        target.injector.fail_type_calls = 1;
+        target.injector.field = "abcdef".to_string();
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        let outcome = executor.execute(&request("ru", "abcdef", "привет"));
+        assert!(matches!(
+            outcome,
+            ReplacementOutcome::DeleteFailed {
+                text_restored: false,
+                layout_restored: true,
+                ..
+            }
+        ));
     }
 
     #[test]

@@ -58,8 +58,8 @@ pub struct LanguageModel {
     core_words: Vec<String>,
     /// Affix rules from Hunspell `.aff` data, if any.
     affixes: Affixes,
-    /// Dictionary stems with their affix flags, sorted by stem.
-    flagged_words: Vec<(String, u64)>,
+    /// Dictionary stems with their sorted affix flag identifiers, sorted by stem.
+    flagged_words: Vec<(String, Vec<u32>)>,
 }
 
 impl LanguageModel {
@@ -218,7 +218,9 @@ impl LanguageModel {
         // A stem can be listed more than once with different flags.
         self.flagged_words.dedup_by(|later, kept| {
             if later.0 == kept.0 {
-                kept.1 |= later.1;
+                kept.1.extend_from_slice(&later.1);
+                kept.1.sort_unstable();
+                kept.1.dedup();
                 true
             } else {
                 false
@@ -370,8 +372,8 @@ impl LanguageModel {
         self.affixes.contains(word, |stem, flag| {
             self.flagged_words
                 .binary_search_by(|(entry, _)| entry.as_str().cmp(stem))
-                .map(|index| self.flagged_words[index].1 & flag != 0)
-                .unwrap_or(false)
+                .ok()
+                .is_some_and(|index| self.flagged_words[index].1.binary_search(&flag).is_ok())
         })
     }
 
@@ -690,6 +692,30 @@ back
         model.extend_words(["qqzz".to_string()]);
         assert!(model.has_word("qqzz"));
         assert!(model.all_trigrams_plausible(&['q', 'q', 'z', 'z']));
+    }
+
+    #[test]
+    fn hunspell_with_more_than_sixty_four_flags_resolves_exact_flags() {
+        let mut aff = String::new();
+        for i in 0..75u32 {
+            let flag = char::from_u32(0x100 + i).unwrap();
+            aff.push_str(&format!("SFX {flag} Y 1\nSFX {flag} 0 x{i} .\n"));
+        }
+        let f0 = char::from_u32(0x100).unwrap();
+        let f64 = char::from_u32(0x100 + 64).unwrap();
+        let f10 = char::from_u32(0x100 + 10).unwrap();
+        let dic = format!("3\nalpha/{f0}\nbeta/{f64}\nalpha/{f10}\n");
+
+        let mut model = LanguageModel::from_text("en", SAMPLE).unwrap();
+        assert_eq!(model.extend_hunspell(&dic, &aff), 3);
+        assert!(model.has_word("alphax0"));
+        assert!(model.has_word("alphax10"));
+        assert!(model.has_word("betax64"));
+        assert!(
+            !model.has_word("alphax64"),
+            "flag #64 must not alias flag #0"
+        );
+        assert!(!model.has_word("betax0"), "flag #0 must not alias flag #64");
     }
 
     #[test]

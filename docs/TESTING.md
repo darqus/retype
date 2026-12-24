@@ -110,7 +110,8 @@ Build `retype-mac`, then:
 ## Linux performance
 
 Measured in an isolated Xvfb session with the release build (no tray, no
-indicator), on the development machine:
+indicator), on the development machine (latest stability batch numbers are
+recorded in `docs/SPEC_STATUS.md` under Soak and stress verification):
 
 | Metric | Result |
 | --- | --- |
@@ -122,8 +123,15 @@ indicator), on the development machine:
 | 12 repeated isolated X11 e2e runs | 12/12 ok: `ghbdtn rfr ltkf& ` became `привет как дела? ` every time (`scripts/stress.sh`) |
 | Replacement transaction (60 samples, release) | p50 0.49 ms, p95 2.3 ms, p99 2.4 ms, max 2.6 ms |
 
-The numbers are indicative, not a release gate: the full 24-hour soak and
-burst-input test are still open. `scripts/soak.sh [seconds] [daemon]` keeps one
+Latest stability-batch checks (2026-12-24, release build unless noted) passed:
+live X11 tests 8/8, e2e matrix 33/33, stress 20/20, slow-typing 14 cases,
+settings-smoke, snippet-e2e, focus-e2e (debug and release), Wayland uinput E2E,
+a 60 s 1 ms burst soak (4842/4842 spaces, RSS 48.7–48.8 MB), a 30 s 0 ms
+exact-text soak with auto-switch off (21505 bytes exact, RSS 48.5–48.7 MB),
+and a 30 s 1 ms layout-switch soak (1191/1191 spaces, flat RSS).
+
+The numbers are indicative, not a release gate: the full 24-hour physical-typing
+soak and Windows/macOS hardware runtime matrices are still open. `scripts/soak.sh [seconds] [daemon]` keeps one
 daemon under synthetic typing on a private Xvfb display, checks that no token
 was lost, and reports the RSS range; run it with a long duration for the soak.
 
@@ -143,6 +151,44 @@ accessibility bus and registry daemon, then runs the ignored AT-SPI test: it
 registers the indicator's accessible object, reads its name, role, and extents
 through the registry, and checks that a name change emits a `PropertyChange`
 event. Nothing connects to the user's bus.
+
+Additional isolated gates (all run in CI on `linux-e2e`):
+
+- `scripts/e2e-matrix.sh [daemon] [testbed]` runs the 33-case X11 corner-case
+  matrix inside a private session bus with a private `mktemp` work directory,
+  per-case `timeout` writing to a log file (so child processes cannot hold a
+  shell pipe open after timeout), and checks both text length and expected
+  content.
+- `scripts/focus-e2e.sh [daemon] [testbed]` opens two X11 windows on a private
+  Xvfb server, types in window A, moves focus to window B before Space release,
+  and checks that window B receives zero Retype backspaces or paste and window A
+  keeps the raw typed text; then returns focus and checks conversion recovers.
+- `scripts/wayland-e2e.sh [daemon]` runs the ignored integration test
+  `retype-testbed/tests/wayland_uinput_e2e.rs` on the real Wayland evdev/uinput
+  daemon. It creates a fake physical uinput keyboard, passes
+  `RETYPE_EVDEV_DEVICES` so Retype captures ONLY that device (never the user's
+  keyboards), and runs a consumer thread that polls both the fake physical
+  keyboard and Retype's virtual keyboard like a non-owned compositor, mapping
+  `us,ru` groups and maintaining `$XDG_RUNTIME_DIR/retype-layout` on the
+  `Super+Space` layout chord. It checks EN→RU (`ghbdtn ` → `привет `) and RU→EN
+  (`руддщ ` → `hello `) conversions, Shift autorepeat not corrupting modifier
+  state, a focus change inside the 120 ms deferred window dropping the run
+  without touching the new window, clean SIGTERM shutdown with socket removal,
+  and exact text fidelity for a ~1 ms burst with auto-switch off. Requires
+  `/dev/uinput` write access (script skips with a message when absent; on CI it
+  ensures node permissions during the test window).
+- `scripts/settings-smoke.sh <daemon>` opens settings on a private Xvfb server
+  with isolated `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR`,
+  and `--config`, presses Escape, and exits non-zero if the binary fails, the
+  window never appears, or the window does not close cleanly.
+- `scripts/soak.sh` now fails when readiness is not reached, searches daemon
+  logs for both `panicked` and `internal error at`, checks child zombie
+  processes and an RSS bound, unsets `XDG_SESSION_ID` (so locking the real
+  session does not interfere), and supports `RETYPE_SOAK_INJECTION=paste|layout-switch`
+  (default `paste`) plus `RETYPE_SOAK_DELAY` and `RETYPE_SOAK_AUTO_SWITCH`.
+
+All default test scripts build (or accept explicit binary paths for) matching
+debug binaries and do not leave raw `RETYPE_DEBUG` key logging on by default.
 
 ## Visible test UI
 

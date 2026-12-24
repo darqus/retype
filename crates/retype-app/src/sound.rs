@@ -506,12 +506,18 @@ fn pop_samples() -> Vec<i16> {
 }
 
 fn spawn(command: &str, args: &[&str]) -> bool {
-    Command::new(command)
+    match Command::new(command)
         .args(args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .is_ok()
+    {
+        Ok(child) => {
+            crate::daemon::reap_child(child);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 #[cfg(test)]

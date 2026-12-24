@@ -545,6 +545,7 @@ impl AppContextProvider for MacosPlatform {
                 executable,
                 process_name,
                 process_id: (pid > 0).then_some(pid as u32),
+                window_id: None,
                 window_title,
             })
         }

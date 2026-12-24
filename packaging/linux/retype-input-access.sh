@@ -83,6 +83,7 @@ status() {
         echo "Without it Retype cannot capture keys or inject text in native Wayland apps."
         echo "X11/XWayland clients still work through the X11 backend."
         echo "Run: $0 install"
+        return 1
     fi
 }
 
@@ -151,7 +152,12 @@ uninstall_rule() {
         return 0
     fi
     require_tools
-    run_root "rm -f '$RULE_PATH' '$LEGACY_RULE_PATH' && udevadm control --reload-rules && udevadm trigger; setfacl -b /dev/uinput /dev/input/event* 2>/dev/null || true"
+    run_root "rm -f '$RULE_PATH' '$LEGACY_RULE_PATH' && udevadm control --reload-rules && udevadm trigger"
+    if command -v setfacl >/dev/null 2>&1; then
+        run_root "setfacl -b /dev/uinput /dev/input/event* 2>/dev/null || true"
+    else
+        echo "note: setfacl not found; existing device ACLs are left for udev/re-login to reset"
+    fi
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "dry run; nothing changed"
     else

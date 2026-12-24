@@ -252,6 +252,7 @@ impl AppContextProvider for WindowsPlatform {
             executable,
             process_name,
             process_id: (process_id != 0).then_some(process_id),
+            window_id: Some(hwnd as usize as u64),
             window_title: window_title(hwnd),
         })
     }

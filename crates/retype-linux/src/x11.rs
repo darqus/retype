@@ -356,6 +356,8 @@ pub struct X11Platform {
     modifiers: ModifierState,
     atoms: Atoms,
     injected: Vec<RawKey>,
+    modifier_keys_down: std::collections::HashSet<Keycode>,
+    buffered_events: std::collections::VecDeque<Event>,
     /// User keys pressed and not released yet, in press order.
     held: Vec<Keycode>,
     /// Whether the floating layout indicator is shown.
@@ -448,6 +450,8 @@ impl X11Platform {
             },
             atoms,
             injected: Vec::new(),
+            modifier_keys_down: std::collections::HashSet::new(),
+            buffered_events: std::collections::VecDeque::new(),
             held: Vec::new(),
             indicator_enabled: true,
             indicator_bright: false,
@@ -496,6 +500,43 @@ impl X11Platform {
     /// Whether a user key is still held down.
     pub fn key_held(&self) -> bool {
         !self.held.is_empty()
+    }
+
+    fn track_modifier_key(&mut self, raw: RawKey) {
+        if raw.pressed {
+            self.modifier_keys_down.insert(raw.keycode);
+        } else {
+            self.modifier_keys_down.remove(&raw.keycode);
+        }
+    }
+
+    fn modifier_held(&self, modifier: Modifier) -> bool {
+        self.keymap.modifiers.iter().any(|(keycode, candidate)| {
+            *candidate == modifier && self.modifier_keys_down.contains(keycode)
+        })
+    }
+
+    /// X11 input focus window XID (where keyboard events are delivered now).
+    ///
+    /// `XGetInputFocus` is authoritative even without an EWMH window manager
+    /// or when `_NET_ACTIVE_WINDOW` lags behind a focus switch. One cheap
+    /// round trip per key press keeps tokens and deferred replacements out
+    /// of any window other than the one that owns the caret.
+    pub fn active_window_xid(&self) -> u32 {
+        if let Ok(cookie) = self.conn.get_input_focus() {
+            if let Ok(reply) = cookie.reply() {
+                if reply.focus != x11rb::NONE && reply.focus != 1 {
+                    // XGetInputFocus can return PointerRoot (1) when pointer
+                    // focus is used; fall back to _NET_ACTIVE_WINDOW then.
+                    return reply.focus;
+                }
+            }
+        }
+        get_window_property(&self.conn, self.root, self.atoms.active_window)
+            .ok()
+            .flatten()
+            .and_then(|value| first_window(&value))
+            .unwrap_or(self.root)
     }
 
     /// Re-read the active XKB group into the capture cache.
@@ -564,8 +605,12 @@ impl X11Platform {
                 xkb::MapPart::default(),
                 xkb::MapPart::default(),
                 &xkb::SelectEventsAux::new().state_notify(xkb::SelectEventsAuxStateNotify {
-                    affect_state: xkb::StatePart::GROUP_STATE,
-                    state_details: xkb::StatePart::GROUP_STATE,
+                    affect_state: xkb::StatePart::GROUP_STATE
+                        | xkb::StatePart::MODIFIER_STATE
+                        | xkb::StatePart::MODIFIER_LOCK,
+                    state_details: xkb::StatePart::GROUP_STATE
+                        | xkb::StatePart::MODIFIER_STATE
+                        | xkb::StatePart::MODIFIER_LOCK,
                 }),
             )
             .map_err(xerr)?
@@ -720,6 +765,9 @@ impl X11Platform {
     }
 
     fn send_chord(&mut self, modifiers: &[Modifier], key: Keysym) -> Result<()> {
+        // Only this chord belongs in `injected` afterwards: stale paste or
+        // earlier tool events must never mix into a later guard arm.
+        self.injected.clear();
         let keycode = self
             .keymap
             .keycode_for_keysym(key)
@@ -728,22 +776,36 @@ impl X11Platform {
             .iter()
             .filter_map(|modifier| self.keymap.modifier_keycode(*modifier))
             .collect();
-        for modifier in &modifier_keycodes {
-            self.fake_key(*modifier, true)?;
+        let mut pressed = Vec::new();
+        let result = (|this: &mut Self| -> Result<()> {
+            for modifier in &modifier_keycodes {
+                this.fake_key(*modifier, true)?;
+                pressed.push(*modifier);
+            }
+            this.fake_key(keycode, true)?;
+            this.fake_key(keycode, false)?;
+            for modifier in modifier_keycodes.iter().rev() {
+                this.fake_key(*modifier, false)?;
+            }
+            this.conn.flush().map_err(xerr)?;
+            Ok(())
+        })(self);
+        if result.is_err() {
+            for modifier in pressed.iter().rev() {
+                let _ = this_release(&self.conn, self.root, *modifier);
+            }
+            let _ = self.conn.flush();
         }
-        self.fake_key(keycode, true)?;
-        self.fake_key(keycode, false)?;
-        for modifier in modifier_keycodes.iter().rev() {
-            self.fake_key(*modifier, false)?;
-        }
-        self.conn.flush().map_err(xerr)?;
-        Ok(())
+        result
     }
 
     /// Block until the next input event that Retype cares about.
     pub fn next_event(&mut self) -> Result<X11Event> {
         loop {
-            let event = self.conn.wait_for_event().map_err(xerr)?;
+            let event = match self.buffered_events.pop_front() {
+                Some(event) => event,
+                None => self.conn.wait_for_event().map_err(xerr)?,
+            };
             if let Some(event) = self.handle_event(&event) {
                 return Ok(event);
             }
@@ -752,12 +814,18 @@ impl X11Platform {
 
     /// Pop the next input event if one is queued.
     pub fn poll_event(&mut self) -> Result<Option<X11Event>> {
-        while let Some(event) = self.conn.poll_for_event().map_err(xerr)? {
+        loop {
+            let event = match self.buffered_events.pop_front() {
+                Some(event) => event,
+                None => match self.conn.poll_for_event().map_err(xerr)? {
+                    Some(event) => event,
+                    None => return Ok(None),
+                },
+            };
             if let Some(event) = self.handle_event(&event) {
                 return Ok(Some(event));
             }
         }
-        Ok(None)
     }
 
     fn handle_event(&mut self, event: &Event) -> Option<X11Event> {
@@ -867,7 +935,9 @@ impl X11Platform {
             Event::XkbStateNotify(event) => {
                 let group = u8::from(event.group) as usize;
                 self.group = group;
-                self.modifiers.caps_lock = event.mods.contains(xproto::ModMask::LOCK);
+                self.modifiers.caps_lock = read_xkb_modifiers(&self.conn)
+                    .map(|mods| mods.contains(xproto::ModMask::LOCK))
+                    .unwrap_or_else(|_| event.mods.contains(xproto::ModMask::LOCK));
                 Some(X11Event::LayoutChanged(group))
             }
             _ => None,
@@ -1339,7 +1409,8 @@ impl X11Platform {
     /// Translate a raw key using the cached group and modifier state.
     pub fn translate(&mut self, raw: RawKey) -> KeyEvent {
         if self.keymap.shift_left == Some(raw.keycode) {
-            self.modifiers.shift = raw.pressed;
+            self.track_modifier_key(raw);
+            self.modifiers.shift = self.modifier_held(Modifier::Shift);
             return KeyEvent {
                 key: Key::ShiftLeft,
                 pressed: raw.pressed,
@@ -1350,7 +1421,8 @@ impl X11Platform {
             };
         }
         if self.keymap.shift_right == Some(raw.keycode) {
-            self.modifiers.shift = raw.pressed;
+            self.track_modifier_key(raw);
+            self.modifiers.shift = self.modifier_held(Modifier::Shift);
             return KeyEvent {
                 key: Key::ShiftRight,
                 pressed: raw.pressed,
@@ -1373,11 +1445,12 @@ impl X11Platform {
             };
         }
         if let Some(modifier) = self.keymap.modifiers.get(&raw.keycode).copied() {
+            self.track_modifier_key(raw);
             match modifier {
-                Modifier::Shift => self.modifiers.shift = raw.pressed,
-                Modifier::Ctrl => self.modifiers.ctrl = raw.pressed,
-                Modifier::Alt => self.modifiers.alt = raw.pressed,
-                Modifier::Meta => self.modifiers.meta = raw.pressed,
+                Modifier::Shift => self.modifiers.shift = self.modifier_held(Modifier::Shift),
+                Modifier::Ctrl => self.modifiers.ctrl = self.modifier_held(Modifier::Ctrl),
+                Modifier::Alt => self.modifiers.alt = self.modifier_held(Modifier::Alt),
+                Modifier::Meta => self.modifiers.meta = self.modifier_held(Modifier::Meta),
                 Modifier::CapsLock => {}
             }
             return KeyEvent {
@@ -1601,7 +1674,13 @@ impl LayoutController for X11Platform {
         let group: usize = id.parse().map_err(|_| {
             PlatformError::new(format!("X11: layout id `{id}` is not a group index"))
         })?;
-        self.set_group(group)
+        self.set_group(group)?;
+        if self.refresh_group()? != group {
+            return Err(PlatformError::new(format!(
+                "X11: group switch to {group} was not confirmed"
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -1618,8 +1697,11 @@ impl TextInjector for X11Platform {
         // Validate the whole string first so a failure happens before any
         // key is injected.
         let keys = self.plan_text_in(group, text)?;
-        for key in keys {
-            self.send_key(key.keycode, key.shift, key.altgr)?;
+        for (typed_count, key) in keys.iter().enumerate() {
+            if let Err(error) = self.send_key(key.keycode, key.shift, key.altgr) {
+                let _ = self.send_backspaces(typed_count);
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -1639,6 +1721,28 @@ impl TextInjector for X11Platform {
             self.send_key(self.keymap.left_arrow, false, false)?;
         }
         Ok(())
+    }
+
+    fn input_pending(&mut self) -> bool {
+        if self.key_held() {
+            return true;
+        }
+        // Peek into the connection buffer without losing events: pull them
+        // into `buffered_events`, which `poll_event`/`next_event` serve first.
+        loop {
+            match self.conn.poll_for_event() {
+                Ok(Some(event)) => {
+                    let is_user_press = raw_key(&event, self.xtest_device)
+                        .is_some_and(|raw| raw.pressed && !raw.synthetic);
+                    self.buffered_events.push_back(event);
+                    if is_user_press {
+                        return true;
+                    }
+                }
+                Ok(None) => return false,
+                Err(_) => return true,
+            }
+        }
     }
 }
 
@@ -1686,6 +1790,7 @@ impl AppContextProvider for X11Platform {
             executable,
             process_name,
             process_id: pid,
+            window_id: Some(u64::from(window)),
             window_title,
         })
     }
@@ -1711,6 +1816,13 @@ fn raw_button(event: &Event) -> Option<RawButton> {
         }),
         _ => None,
     }
+}
+
+/// Best-effort key release used when a chord fails midway.
+fn this_release(conn: &RustConnection, root: Window, keycode: Keycode) -> std::io::Result<()> {
+    conn.xtest_fake_input(xproto::KEY_RELEASE_EVENT, keycode, 0, root, 0, 0, 0)
+        .map(|_| ())
+        .map_err(|error| std::io::Error::other(error.to_string()))
 }
 
 fn raw_key(event: &Event, xtest_device: Option<u16>) -> Option<RawKey> {
@@ -2480,5 +2592,101 @@ mod tests {
         }
         platform.set_group(original).unwrap();
         assert!(observed, "no layout change event for group {target}");
+    }
+
+    #[test]
+    #[ignore = "requires a running X server"]
+    fn live_caps_lock_and_left_right_shift_are_tracked() {
+        use std::time::{Duration, Instant};
+
+        let mut platform = X11Platform::connect().expect("X server");
+        platform.select_raw_keys().unwrap();
+        assert!(
+            !platform.modifiers.caps_lock,
+            "expected Caps Lock off at start"
+        );
+
+        let caps_kc = platform
+            .keymap
+            .modifiers
+            .iter()
+            .find_map(|(kc, m)| (*m == Modifier::CapsLock).then_some(*kc))
+            .unwrap_or(66);
+        let pump_for = |platform: &mut X11Platform, until: &dyn Fn(&X11Platform) -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline && !until(platform) {
+                match platform.poll_event().unwrap() {
+                    Some(X11Event::Key(raw)) => {
+                        platform.translate(raw);
+                    }
+                    Some(_) | None => std::thread::sleep(Duration::from_millis(2)),
+                }
+            }
+        };
+
+        platform.fake_key(caps_kc, true).unwrap();
+        platform.fake_key(caps_kc, false).unwrap();
+        platform.conn.flush().unwrap();
+        pump_for(&mut platform, &|p| p.modifiers.caps_lock);
+        assert!(
+            platform.modifiers.caps_lock,
+            "Caps Lock press was not observed"
+        );
+
+        // Verify translate() sees the inverted case on a letter key.
+        let letter_kc = platform
+            .keymap
+            .lookup(&english_layout(), 'a')
+            .map(|(kc, _)| kc);
+        if let Some(kc) = letter_kc {
+            let translated = platform.translate(RawKey {
+                keycode: kc,
+                pressed: true,
+                synthetic: false,
+            });
+            assert_eq!(translated.key, Key::Char('A'));
+        }
+
+        platform.fake_key(caps_kc, true).unwrap();
+        platform.fake_key(caps_kc, false).unwrap();
+        platform.conn.flush().unwrap();
+        pump_for(&mut platform, &|p| !p.modifiers.caps_lock);
+        assert!(
+            !platform.modifiers.caps_lock,
+            "Caps Lock release toggle was missed"
+        );
+
+        // Two shifts: releasing only one must keep Shift active.
+        let left = platform.keymap.shift_left.unwrap_or(50);
+        let right = platform.keymap.shift_right.unwrap_or(62);
+        platform.fake_key(left, true).unwrap();
+        platform.fake_key(right, true).unwrap();
+        platform.fake_key(left, false).unwrap();
+        platform.fake_key(right, false).unwrap();
+        platform.conn.flush().unwrap();
+        let mut seen_left_release = false;
+        let mut after_left_release = true;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline {
+            if let Ok(Some(X11Event::Key(raw))) = platform.poll_event() {
+                if raw.keycode == left || raw.keycode == right {
+                    let event = platform.translate(raw);
+                    if raw.keycode == left && !raw.pressed {
+                        seen_left_release = true;
+                        after_left_release = event.shift;
+                    }
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            if seen_left_release {
+                break;
+            }
+        }
+        assert!(seen_left_release);
+        assert!(
+            after_left_release,
+            "releasing one Shift cleared the other Shift"
+        );
     }
 }

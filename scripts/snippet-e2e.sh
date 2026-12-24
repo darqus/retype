@@ -83,7 +83,7 @@ for _ in $(seq 1 50); do
     sleep 0.1
 done
 
-env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET \
+env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET -u XDG_SESSION_ID \
     XDG_SESSION_TYPE=x11 \
     XDG_CONFIG_HOME="$work/config" \
     XDG_DATA_HOME="$work/data" \

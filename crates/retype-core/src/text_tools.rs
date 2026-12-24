@@ -128,7 +128,9 @@ static USER_TABLES: Mutex<Option<(TranslitEntries, TranslitEntries)>> = Mutex::n
 
 /// Install user transliteration tables (Russian to English, English to
 /// Russian). Later calls replace them.
-pub fn set_user_transliteration(ru_to_en: TranslitEntries, en_to_ru: TranslitEntries) {
+pub fn set_user_transliteration(mut ru_to_en: TranslitEntries, mut en_to_ru: TranslitEntries) {
+    ru_to_en.retain(|(source, _)| !source.is_empty());
+    en_to_ru.retain(|(source, _)| !source.is_empty());
     if let Ok(mut tables) = USER_TABLES.lock() {
         *tables = Some((ru_to_en, en_to_ru));
     }
@@ -173,79 +175,156 @@ fn push_with_case(out: &mut String, replacement: &str, uppercase: bool) {
     }
 }
 
-/// Longest user pattern matching at `index`.
+/// Lowercase expansions of the original characters and their boundaries.
+///
+/// `lower` is the concatenation of each character's lowercase expansion, so
+/// its length may differ from the original (`'İ'` becomes `'i'` + `'\u{307}'`).
+/// `origin_starts` has one entry per original character plus a trailing entry,
+/// mapping original indices to offsets in `lower` and back. Matching always
+/// advances by whole original characters through these boundaries.
+struct LoweredText {
+    original: Vec<char>,
+    lower: Vec<char>,
+    origin_starts: Vec<usize>,
+}
+
+impl LoweredText {
+    fn new(text: &str) -> Self {
+        let original: Vec<char> = text.chars().collect();
+        let mut lower = Vec::with_capacity(original.len());
+        let mut origin_starts = Vec::with_capacity(original.len() + 1);
+        for c in &original {
+            origin_starts.push(lower.len());
+            lower.extend(c.to_lowercase());
+        }
+        origin_starts.push(lower.len());
+        Self {
+            original,
+            lower,
+            origin_starts,
+        }
+    }
+
+    /// Number of original characters starting at `index` whose combined
+    /// lowercase spans `lower_len` characters, if it ends on a character boundary.
+    fn original_len(&self, index: usize, lower_len: usize) -> Option<usize> {
+        let start = *self.origin_starts.get(index)?;
+        let end = self
+            .origin_starts
+            .binary_search(&(start + lower_len))
+            .ok()?;
+        (end > index).then(|| end - index)
+    }
+}
+
+/// Precompiled user patterns `(lowercase chars, target)`, longest source first.
+type UserPatterns<'a> = Vec<(Vec<char>, &'a str)>;
+
+fn prepare_user_patterns(user: &[(String, String)]) -> UserPatterns<'_> {
+    let mut patterns: Vec<(Vec<char>, &str)> = user
+        .iter()
+        .filter(|(source, _)| !source.is_empty())
+        .map(|(source, target)| {
+            (
+                source.to_lowercase().chars().collect::<Vec<char>>(),
+                target.as_str(),
+            )
+        })
+        .filter(|(lower, _)| !lower.is_empty())
+        .collect();
+    // Stable sort keeps table order for equally long sources.
+    patterns.sort_by_key(|(lower, _)| std::cmp::Reverse(lower.len()));
+    patterns
+}
+
+/// Longest user pattern matching at original character `index`, returning
+/// `(original chars consumed, target)`. Consumed length is always at least 1.
 fn match_user<'a>(
-    patterns: &'a [(String, String)],
-    lower: &[char],
+    patterns: &'a UserPatterns<'_>,
+    text: &LoweredText,
     index: usize,
 ) -> Option<(usize, &'a str)> {
+    let start = *text.origin_starts.get(index)?;
     patterns
         .iter()
-        .filter_map(|(source, target)| {
-            let pattern: Vec<char> = source.to_lowercase().chars().collect();
-            (index + pattern.len() <= lower.len()
-                && lower[index..index + pattern.len()] == pattern[..])
-                .then_some((pattern.len(), target.as_str()))
+        .filter(|(pattern, _)| !pattern.is_empty())
+        .find_map(|(pattern, target)| {
+            let end = start.checked_add(pattern.len())?;
+            if end > text.lower.len() || text.lower[start..end] != pattern[..] {
+                return None;
+            }
+            text.original_len(index, pattern.len())
+                .map(|length| (length, *target))
         })
-        // The longest source wins, whatever the file order.
-        .max_by_key(|(length, _)| *length)
 }
 
 fn ru_to_en_text(text: &str, user: &[(String, String)]) -> String {
-    let original: Vec<char> = text.chars().collect();
-    let lower: Vec<char> = original
-        .iter()
-        .map(|c| c.to_lowercase().next().unwrap_or(*c))
-        .collect();
+    let lowered = LoweredText::new(text);
+    let patterns = prepare_user_patterns(user);
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
-    while index < original.len() {
-        if let Some((length, target)) = match_user(user, &lower, index) {
-            push_with_case(&mut out, target, original[index].is_uppercase());
+    while index < lowered.original.len() {
+        if let Some((length, target)) = match_user(&patterns, &lowered, index) {
+            push_with_case(&mut out, target, lowered.original[index].is_uppercase());
             index += length;
             continue;
         }
-        match RU_TO_EN.iter().find(|(source, _)| *source == lower[index]) {
-            Some((_, replacement)) => {
-                push_with_case(&mut out, replacement, original[index].is_uppercase())
+        let builtin = lowered.original_len(index, 1).and_then(|length| {
+            let start = lowered.origin_starts[index];
+            RU_TO_EN
+                .iter()
+                .find(|(source, _)| lowered.lower.get(start) == Some(source))
+                .map(|(_, replacement)| (length, *replacement))
+        });
+        match builtin {
+            Some((length, replacement)) => {
+                push_with_case(
+                    &mut out,
+                    replacement,
+                    lowered.original[index].is_uppercase(),
+                );
+                index += length;
             }
-            None => out.push(original[index]),
+            None => {
+                out.push(lowered.original[index]);
+                index += 1;
+            }
         }
-        index += 1;
     }
     out
 }
 
 fn en_to_ru_text(text: &str, user: &[(String, String)]) -> String {
-    let lower: Vec<char> = text.to_lowercase().chars().collect();
-    let original: Vec<char> = text.chars().collect();
+    let lowered = LoweredText::new(text);
+    let patterns = prepare_user_patterns(user);
     let mut out = String::with_capacity(text.len());
     let mut index = 0;
-    while index < lower.len() {
-        let user_match = match_user(user, &lower, index);
-        let mut matched = user_match.map(|(length, target)| (length, target.to_string()));
-        if matched.is_none() {
-            for (pattern, target) in EN_TO_RU {
-                let length = pattern.chars().count();
-                if index + length <= lower.len()
-                    && lower[index..index + length]
-                        .iter()
-                        .copied()
-                        .eq(pattern.chars())
-                {
-                    matched = Some((length, (*target).to_string()));
-                    break;
-                }
-            }
+    while index < lowered.original.len() {
+        if let Some((length, target)) = match_user(&patterns, &lowered, index) {
+            push_with_case(&mut out, target, lowered.original[index].is_uppercase());
+            index += length;
+            continue;
         }
-        match matched {
+        let start = lowered.origin_starts[index];
+        let builtin = EN_TO_RU.iter().find_map(|(pattern, target)| {
+            let mut pos = start;
+            for c in pattern.chars() {
+                if lowered.lower.get(pos) != Some(&c) {
+                    return None;
+                }
+                pos += 1;
+            }
+            lowered
+                .original_len(index, pos - start)
+                .map(|length| (length, *target))
+        });
+        match builtin {
             Some((length, target)) => {
-                let uppercase = original.get(index).is_some_and(|c| c.is_uppercase());
-                push_with_case(&mut out, &target, uppercase);
+                push_with_case(&mut out, target, lowered.original[index].is_uppercase());
                 index += length;
             }
             None => {
-                out.push(original[index]);
+                out.push(lowered.original[index]);
                 index += 1;
             }
         }
@@ -543,6 +622,52 @@ mod tests {
         ];
         assert_eq!(transliterate_with("en", "jo", &[], &en_to_ru).unwrap(), "ё");
         assert_eq!(transliterate_with("en", "j", &[], &en_to_ru).unwrap(), "дж");
+    }
+
+    #[test]
+    fn transliteration_handles_multi_char_lowercase_expansions() {
+        // 'İ' lowercases to two chars ("i\u{307}"); indexing must stay in
+        // original character positions and never panic or skip neighbors.
+        assert_eq!(transliterate("en", "İ").unwrap(), "İ");
+        assert_eq!(transliterate("en", "shchİ").unwrap(), "щİ");
+        assert_eq!(transliterate("en", "aİb").unwrap(), "аİб");
+        assert_eq!(transliterate("ru", "İжuk").unwrap(), "İzhuk");
+        // Ligatures, Greek sigmas, NUL, combining marks, emoji.
+        assert_eq!(
+            transliterate("en", "ﬀ shch Σ \0\u{301} 🦀").unwrap(),
+            "ﬀ щ Σ \0\u{301} 🦀"
+        );
+        assert_eq!(
+            transliterate("ru", "Ёж Σ\0\u{301}🦀").unwrap(),
+            "Yozh Σ\0\u{301}🦀"
+        );
+    }
+
+    #[test]
+    fn empty_user_sources_are_ignored_and_never_loop() {
+        let en_to_ru = vec![
+            ("".to_string(), "баг".to_string()),
+            (" => ".to_string(), "→".to_string()),
+            ("a".to_string(), "а".to_string()),
+        ];
+        let ru_to_en = vec![
+            ("".to_string(), "BAD".to_string()),
+            (" => ".to_string(), "=>".to_string()),
+        ];
+        assert_eq!(
+            transliterate_with("en", "a =>  b a", &ru_to_en, &en_to_ru).unwrap(),
+            "а→ б а"
+        );
+        assert_eq!(
+            transliterate_with("ru", "ж =>  ", &ru_to_en, &en_to_ru).unwrap(),
+            "zh=> "
+        );
+
+        // Global table setters also drop empty sources.
+        set_user_transliteration(vec![("".into(), "x".into())], vec![("".into(), "x".into())]);
+        assert_eq!(transliterate("ru", "привет").unwrap(), "privet");
+        assert_eq!(transliterate("en", "privet").unwrap(), "привет");
+        set_user_transliteration(Vec::new(), Vec::new());
     }
 
     #[test]

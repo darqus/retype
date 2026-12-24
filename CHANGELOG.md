@@ -133,6 +133,20 @@ Current in-development version: 0.1.0.
 - Signed update manifests: check, verify, key generation, and signing.
 - Packaging: Debian package, macOS app bundle, Windows installer, systemd user
   unit, and the optional GNOME Shell layout bridge; man page.
+- Isolated Wayland uinput end-to-end test (`scripts/wayland-e2e.sh`) that runs
+  the real daemon with `RETYPE_EVDEV_DEVICES` filtered to a fake uinput
+  keyboard, checks EN→RU and RU→EN layout-switch conversions, modifier
+  autorepeat, focus-change protection of deferred runs, burst input fidelity,
+  and clean SIGTERM socket cleanup.
+- `scripts/focus-e2e.sh`: X11 regression test that moving focus between two
+  windows mid-boundary never injects into the new window and that conversion
+  recovers after focus returns.
+- `RETYPE_EVDEV_DEVICES` (comma/colon separated `/dev/input/eventX` paths) can
+  restrict Wayland keyboard capture and hotplug to selected devices.
+- GNOME layout bridge heartbeat (every 5 s) keeps `$XDG_RUNTIME_DIR/retype-layout`
+  fresh while the extension is alive, and `retype-focus` now includes a stable
+  window `id` (`window.get_id()`). Both apply once GNOME Shell loads the updated
+  extension after the next login.
 
 ### Changed
 
@@ -167,8 +181,102 @@ Current in-development version: 0.1.0.
   ranges, has file pickers for path settings, captures hotkey chords from the
   keyboard (Super is toggled separately on Linux), and keeps list row actions
   on the right.
+### Changed
+
+- Corrupt or unparseable configuration now fails closed (`auto_switch = false`)
+  while keeping the quarantined copy, instead of enabling auto-switch with
+  default settings and empty exclusions. Newer schema files are never moved.
+- Wayland replacements in the default observation mode (`owns_input = false`)
+  no longer grab physical keyboards with `EVIOCGRAB` during replacement:
+  `hold_input` is a no-op, replacements run only on quiet input, and injection
+  aborts when user input or physical modifiers are pending.
+- `scripts/dev-sync.sh` restarts an active systemd user unit through
+  `systemctl --user restart` (or with `--systemd`) instead of detaching an
+  unsupervised process with `RETYPE_DEBUG=1`; direct fallback finds processes
+  by `/proc/<pid>/exe` (including deleted-binary suffixes) and writes a bounded,
+  private log under `$XDG_RUNTIME_DIR/retype`.
 
 ### Fixed
+
+### Fixed
+
+- `translit en` no longer panics on characters whose lowercase expands to
+  multiple code points (for example `İ`, which exited 101 via the panic hook),
+  and user transliteration patterns with an empty source can never loop.
+- Hunspell affix parsing supports any number of flags (previously flag 65
+  panicked debug builds at `1u64 << 64` and aliased bits in release, e.g. with
+  `en_GB` having 66 flags) and parses `FLAG` modes (`UTF-8`, `long`, `num`)
+  instead of silently truncating multi-character flags.
+- Backspace after token-buffer overflow tracks the excess characters until
+  they are actually removed, so manual `convert-last` can no longer treat an
+  incomplete mirror as exact and leave extra characters around a replacement.
+- Undo (`last_switch`) is invalidated by mouse clicks, focus loss/change, and
+  non-hotkey editing shortcuts (paste/cut/undo/select-all and related editing
+  keys), and is refused by `Agent::on_hotkey` in hard-excluded applications and
+  secure or heuristic-secure fields. Pure modifier presses no longer wipe the
+  token buffer; overlapping left/right Shift presses are not Shift taps.
+- Replacement failures on X11 and Windows/macOS shells now reconcile the
+  agent's layout/mirror with the real OS layout instead of leaving the engine
+  committed to an unapplied conversion. Backspace deletion restores characters
+  already removed when a burst fails midway, and backend `type_text` failures
+  clean up their partial prefix before rollback. Layout switching is confirmed
+  before backspaces on X11 and Wayland.
+- X11 replacement guard no longer mixes stale `injected` events from earlier
+  paste/selection chords into the next replacement's `SyntheticGuard`; paste
+  chords arm the guard too and batches append without dropping an unarrived
+  tail. X11 `input_pending()` is implemented, hotkey selections and paste-plain
+  wait for physical chord release (bounded), and no longer swallow keys or
+  leave phantom `held` entries.
+- X11 Caps Lock follows real XKB lock events (`MODIFIER_STATE`/`MODIFIER_LOCK`)
+  and modifier booleans track left/right keys independently, verified on Xvfb.
+- Wayland modifier safety: injection aborts on modifier-release timeout instead
+  of continuing; a synthetic release is never emitted for a physically held
+  key; `chord`, `replay`, and `type_direct` clean up pressed keys and partial
+  characters on failure; backspaces are emitted in one batched uinput write.
+- Wayland layout group lookup never spawns `gsettings` synchronously on the
+  input thread or in `active_layout()`: `mru-sources` is cached on a background
+  worker (2 s idle refresh, immediate wake on Retype switch, 250 ms kill
+  timeout on helpers). A runtime `retype-layout` file older than 30 s is treated
+  as stale (protects against a crashed GNOME Shell leaving a frozen group), and
+  background polling no longer forces XWayland's group with `mirror_group`.
+- Deferred replacements on both X11 and Wayland record their source window and
+  re-check focus right before replacement, including the idle-timeout path
+  (previously a mouse focus switch within 120 ms could apply backspaces/paste
+  in the new window). X11 window identity uses `XGetInputFocus` (`XGetInputFocus`
+  rather than `_NET_ACTIVE_WINDOW`), and Wayland compares window `id` when the
+  updated extension supplies it. Mouse clicks on X11 reset token/undo/deferred.
+- `restart_self` no longer spawns a detached `sh` child and exits 0 (which under
+  `Restart=on-failure` stopped the unit permanently). Loops drop backends and
+  the instance guard and `main` performs an in-process `exec` (same PID, systemd
+  supervision and journald stdio preserved, bounded to 5 restarts per 120 s).
+- Sound players, `notify-send`, `xdg-open`, settings, and dialog child processes
+  are reaped by a background reaper (no zombie accumulation over long uptimes).
+- Portal fallback filters `Activated` signals by `session_handle` (another
+  app's shortcut with the same id no longer triggers Retype), bounds startup
+  and dialog response waiting (45 s, cancellable via SIGTERM `SHUTDOWN` by
+  closing the connection), and skips `BindShortcuts` when no hotkeys are set
+  while keeping IPC and tray active.
+- Hotplug cleanup removes dead reader dup'd fds from `grab_fds`, removes paths
+  from `opened` when spawning fails, and a single failing device no longer
+  disables auto-switch for all keyboards.
+- `SecureInputProvider` reports `SecureInputUnknown` until logind's initial
+  `LockedHint` read succeeds and after connection loss, and `RETYPE_FIELD_TEXT`
+  opts in only on the exact value `1` (not `=0` or empty).
+- `Config::save` no longer chmods existing parent directories to `0700`,
+  follows symlinks instead of replacing them, fsyncs the parent directory,
+  validates serializability before writing, and persists disabled exclusions
+  (`*-off` keys); `hotkey-*` rejects unknown action ids; `Suggestions` writes
+  atomically and sets `0600` on existing files. `InstanceGuard` serializes
+  stale-socket reclaim with `flock`, deletes on drop only its own socket inode,
+  and keys its fallback temp directory by real euid.
+- `scripts/settings-smoke.sh` runs with isolated `HOME`/`XDG_*`/`--config` and
+  fails (non-zero) if the window does not open or close cleanly; stress/soak/
+  e2e-matrix scripts use unique work dirs, `timeout`, fresh default builds, and
+  check `internal error at` and RSS/zombie bounds in soak. Packaging `install.sh`
+  writes absolute `Exec`/`ExecStart` paths and cleans up unit/autostart on
+  uninstall; `retype-input-access.sh` propagates revoke errors and returns
+  non-zero `status` when access is unavailable; `build-deb.sh` checks ELF
+  machine architecture.
 
 - Disabled the on-demand AT-SPI field-text worker in the daemon by default.
   Its D-Bus queries run in the focused application's own main loop; a slow

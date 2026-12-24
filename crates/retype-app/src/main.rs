@@ -76,6 +76,28 @@ struct Cli {
     positionals: Vec<String>,
 }
 
+fn finish_agent_run(result: Result<(), Box<dyn std::error::Error>>) -> ExitCode {
+    match result {
+        Ok(()) => {
+            if take_restart_requested() {
+                match exec_restart() {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(error) => {
+                        eprintln!("retype: {error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Err(error) => {
+            eprintln!("retype: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     // A panic must never print typed text. Keep the location, drop the
     // payload unless text logging was explicitly requested.
@@ -93,6 +115,13 @@ fn main() -> ExitCode {
             }
         }
     }));
+    // Restore default SIGPIPE so piping `retype --diagnose` into `head`
+    // exits quietly instead of panicking on a BrokenPipe in println!.
+    // SAFETY: `SIG_DFL` is a valid signal disposition for SIGPIPE.
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
     let cli = match parse_args(std::env::args().skip(1).collect()) {
         Ok(cli) => cli,
         Err(error) => {
@@ -112,21 +141,9 @@ fn main() -> ExitCode {
             } else {
                 run(cli.config_path.as_deref())
             };
-            match result {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    ExitCode::FAILURE
-                }
-            }
+            finish_agent_run(result)
         }
-        Command::RunX11 => match run(cli.config_path.as_deref()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(error) => {
-                eprintln!("retype: {error}");
-                ExitCode::FAILURE
-            }
-        },
+        Command::RunX11 => finish_agent_run(run(cli.config_path.as_deref())),
         Command::RunWayland => {
             let result = if ensure_input_access() {
                 run_wayland(cli.config_path.as_deref())
@@ -139,13 +156,7 @@ fn main() -> ExitCode {
                         .into(),
                 )
             };
-            match result {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    ExitCode::FAILURE
-                }
-            }
+            finish_agent_run(result)
         }
         Command::IbusEngine => match ibus::run(&cli.positionals) {
             Ok(()) => ExitCode::SUCCESS,
@@ -470,14 +481,19 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_runtime_config_falls_back_to_defaults_and_keeps_the_file() {
+    fn corrupt_runtime_config_fails_closed_and_keeps_the_file() {
         let path = std::env::temp_dir().join(format!(
             "retype-corrupt-runtime-{}.conf",
             std::process::id()
         ));
         std::fs::write(&path, "auto-switch = definitely\n").unwrap();
         let config = load_runtime_config(Some(&path));
-        assert_eq!(config, Config::default());
+        let expected = Config {
+            auto_switch: false,
+            ..Config::default()
+        };
+        assert_eq!(config, expected);
+        assert!(!config.auto_switch);
         assert!(!path.exists());
         let backup = std::fs::read_dir(path.parent().unwrap())
             .unwrap()

@@ -30,3 +30,9 @@ test('missing or empty sources are unknown', () => {
     assert.equal(xkbGroup({}, null), -1);
     assert.equal(xkbGroup({}, source('xkb', 'us')), -1);
 });
+
+test('a fresh wrapper object for the same source still matches', () => {
+    const sources = {0: source('xkb', 'us'), 1: source('xkb', 'ru')};
+    assert.equal(xkbGroup(sources, source('xkb', 'ru')), 1);
+    assert.equal(xkbGroup(sources, source('xkb', 'de')), -1);
+});

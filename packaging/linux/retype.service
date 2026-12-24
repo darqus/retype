@@ -9,7 +9,7 @@ StartLimitBurst=5
 [Service]
 Type=simple
 ExecStart=%h/.local/bin/retype
-# Supervise the daemon: restart it after a crash or an unclean exit.
+# Supervise the daemon: restart it after a crash, panic, or unclean exit.
 Restart=on-failure
 RestartSec=2
 

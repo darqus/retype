@@ -434,11 +434,35 @@ impl Engine {
     pub fn reset(&mut self) {
         self.buffer.reset();
         self.last_switch = None;
+        self.token_shape = TokenShape::Neutral;
     }
 
     /// Drop the token being typed but keep the last switch undoable.
+    ///
+    /// Use for Ctrl/Alt/Meta chords where raw key events may precede a global
+    /// hotkey (such as the manual conversion hotkey, which undoes the last
+    /// switch when its token buffer is empty). Prefer [`Self::cancel_context`]
+    /// for editing chords where undo must not fire.
     pub fn cancel_token(&mut self) {
         self.buffer.reset();
+    }
+
+    /// Drop the token being typed and invalidate undo, keeping `active_layout`.
+    ///
+    /// Use for editing chords, caret movement, or other context changes after
+    /// which reverting an earlier layout switch would touch the wrong text.
+    pub fn cancel_context(&mut self) {
+        self.buffer.reset();
+        self.last_switch = None;
+        self.token_shape = TokenShape::Neutral;
+    }
+
+    /// Invalidate the last switch for undo while keeping the token buffer.
+    ///
+    /// Use when typed input or an editing event makes reverting an earlier
+    /// switch unsafe, but the token currently being typed should stay tracked.
+    pub fn invalidate_undo(&mut self) {
+        self.last_switch = None;
     }
 
     /// Force-convert the word currently being typed to the other layout.
@@ -482,6 +506,10 @@ impl Engine {
 
     /// Undo the last automatic switch, if it is still the last action.
     pub fn undo(&mut self) -> EngineAction {
+        // Stale tokens from before the undo must never feed a later manual
+        // `convert_last` or leak their shape into password heuristics.
+        self.buffer.reset();
+        self.token_shape = TokenShape::Neutral;
         let Some(last) = self.last_switch.take() else {
             return EngineAction::None;
         };
@@ -499,16 +527,6 @@ impl Engine {
         if !token.is_usable() {
             return EngineAction::None;
         }
-        // A space can be safely deleted and retyped with the word. Other
-        // whitespace (Enter, Tab) is only replaced when the platform owns
-        // the input pipeline and the user chose that trigger.
-        let suffix = match token.terminator {
-            Some(' ') => " ",
-            Some(c) if self.switch_terminators.contains(&c) => "",
-            Some(_) if self.snippet_trigger_matches(&token) => "",
-            Some(_) => return EngineAction::None,
-            None => "",
-        };
 
         if is_final {
             match self.rules.decide(&token.raw) {
@@ -557,6 +575,17 @@ impl Engine {
                 );
             }
         }
+
+        // A space can be safely deleted and retyped with the word. Other
+        // whitespace (Enter, Tab) is only replaced without a suffix when the
+        // backend holds it back (`switch_terminators`). A snippet trigger
+        // terminator that matched no snippet must not be silently dropped.
+        let suffix = match token.terminator {
+            Some(' ') => " ",
+            Some(c) if self.switch_terminators.contains(&c) => "",
+            Some(_) => return EngineAction::None,
+            None => "",
+        };
 
         // A token that mixes scripts was probably typed across a layout
         // change; converting it would garble one of the halves.
@@ -665,8 +694,11 @@ impl Engine {
         }
 
         // Short all-caps tokens are skipped as too short by the detector, but
-        // they are often a whole abbreviation typed in the wrong layout.
-        if self.autocorrect
+        // they are often a whole abbreviation typed in the wrong layout. Like
+        // other layout switches, wait for a word boundary so a prefix never
+        // commits a non-early abbreviation switch mid-word.
+        if is_final
+            && self.autocorrect
             && self.autocorrect_abbreviations
             && is_abbreviation(&token.core)
             && !self.detector.knows(&token.core, &active.language)
@@ -2047,5 +2079,137 @@ mod tests {
         let mut engine = Engine::default_ru_en();
         assert!(!engine.set_active_layout("de"));
         assert_eq!(engine.active_layout(), "en");
+    }
+
+    #[test]
+    fn cancel_context_drops_undo_and_buffer_but_keeps_layout() {
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ghbdtn ");
+        assert!(engine.can_undo());
+        type_text(&mut engine, "ltkf");
+        engine.cancel_context();
+        assert_eq!(engine.active_layout(), "ru");
+        assert!(!engine.can_undo());
+        assert_eq!(engine.buffer_len(), 0);
+        assert_eq!(engine.convert_last(), EngineAction::None);
+
+        // `cancel_token` intentionally keeps undo available for hotkeys.
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ghbdtn ");
+        engine.cancel_token();
+        assert!(engine.can_undo());
+    }
+
+    #[test]
+    fn reset_and_undo_clear_token_shape_and_buffer() {
+        let mut engine = Engine::default_ru_en();
+        assert_eq!(type_text(&mut engine, "Passw0rd "), EngineAction::None);
+        engine.reset();
+        assert_eq!(engine.take_token_shape(), TokenShape::Neutral);
+
+        let mut engine = Engine::default_ru_en();
+        type_text(&mut engine, "ghbdtn ");
+        assert!(engine.can_undo());
+        // Simulate stale leftover state from before the switch.
+        engine.token_shape = TokenShape::PasswordLike;
+        for c in "ltkf".chars() {
+            engine.buffer.push(c);
+        }
+        assert_eq!(
+            engine.undo(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "привет ".into(),
+                converted: "ghbdtn ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+        assert_eq!(engine.take_token_shape(), TokenShape::Neutral);
+        assert_eq!(engine.buffer_len(), 0);
+        assert_eq!(engine.convert_last(), EngineAction::None);
+    }
+
+    #[test]
+    fn abbreviation_never_switches_before_a_word_boundary() {
+        // "РУ" is not an English prefix switch candidate, so only the
+        // abbreviation rule could convert it. It must wait for the space.
+        let detector = Detector::with_extra_words(["ru".to_string()], std::iter::empty());
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        engine.set_early_switch(true);
+        assert_eq!(engine.on_char('Р'), EngineAction::None);
+        assert_eq!(engine.on_char('У'), EngineAction::None);
+        assert_eq!(engine.active_layout(), "ru");
+        match engine.on_char(' ') {
+            EngineAction::Switch {
+                target_layout,
+                early,
+                ..
+            } => {
+                assert_eq!(target_layout, "en");
+                assert!(!early);
+            }
+            other => panic!("expected boundary abbreviation switch, got {other:?}"),
+        }
+
+        let detector = Detector::with_extra_words(["usa".to_string()], std::iter::empty());
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        engine.set_early_switch(true);
+        for c in "ГЫФ".chars() {
+            assert_eq!(
+                engine.on_char(c),
+                EngineAction::None,
+                "premature switch at {c}"
+            );
+        }
+        match engine.on_char(' ') {
+            EngineAction::Switch {
+                target_layout,
+                converted,
+                early,
+                ..
+            } => {
+                assert_eq!(target_layout, "en");
+                assert_eq!(converted, "USA ");
+                assert!(!early);
+            }
+            other => panic!("expected boundary abbreviation switch, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_held_snippet_terminator_is_not_dropped_on_word_switch() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_snippet_trigger(SnippetTrigger::Enter);
+        engine.set_snippet_terminators(HashSet::from(['\n']));
+        // switch_terminators stays {' '}: the backend does not hold Enter.
+        assert_eq!(type_text(&mut engine, "ghbdtn\n"), EngineAction::None);
+        assert_eq!(type_text(&mut engine, "ghbdtn\t"), EngineAction::None);
+
+        // A matching snippet still expands and retypes Enter safely.
+        engine.set_snippets(SnippetSet::new(vec![Snippet::new("ghbdtn", "test")]));
+        assert!(matches!(
+            type_text(&mut engine, "ghbdtn\n"),
+            EngineAction::Switch { .. }
+        ));
+    }
+
+    #[test]
+    fn manual_convert_after_overflow_backspace_matches_the_field() {
+        let mut engine = Engine::default_ru_en();
+        for _ in 0..70 {
+            engine.on_char('l');
+        }
+        for _ in 0..5 {
+            engine.on_backspace();
+        }
+        // 65 characters remain in the field (1 still unrepresented excess).
+        assert_eq!(engine.convert_last(), EngineAction::None);
+        engine.on_backspace();
+        // Now 64 remain and all are represented by `raw`.
+        match engine.convert_last() {
+            EngineAction::Switch { typed, .. } => assert_eq!(typed, "l".repeat(64)),
+            other => panic!("expected conversion of exact 64-char token, got {other:?}"),
+        }
     }
 }

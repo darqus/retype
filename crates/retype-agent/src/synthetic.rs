@@ -8,6 +8,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+/// Upper bound of unmatched expected events kept by the guard.
+const MAX_EXPECTED_EVENTS: usize = 8192;
+
 /// A platform-neutral key signature.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeySignature {
@@ -68,6 +71,31 @@ impl SyntheticGuard {
             None
         } else {
             Some(now + self.window)
+        };
+    }
+
+    /// Add another injection batch after already-armed events.
+    ///
+    /// Injection on X11 happens in stages (paste chord, backspaces, retype),
+    /// and the tail of one stage can still be on its way when the next stage
+    /// is sent. Replacing the queue there would leak the old tail as user
+    /// input. The list stays bounded and expires on the original deadline.
+    pub fn append(&mut self, more: impl IntoIterator<Item = KeySignature>, now: Instant) {
+        self.expire(now);
+        for signature in more {
+            if self.expected.len() >= MAX_EXPECTED_EVENTS {
+                break;
+            }
+            self.expected.push_back(signature);
+        }
+        self.deadline = if self.expected.is_empty() {
+            None
+        } else {
+            let next = now + self.window;
+            Some(match self.deadline {
+                Some(existing) if existing >= next => existing,
+                _ => next,
+            })
         };
     }
 
@@ -187,6 +215,20 @@ mod tests {
         guard.arm([key(10, true)], now);
         let later = now + Duration::from_millis(501);
         assert!(!guard.should_drop(key(10, true), later));
+        assert!(!guard.is_armed());
+    }
+
+    #[test]
+    fn append_keeps_unarrived_tail_before_new_batch() {
+        let now = Instant::now();
+        let mut guard = SyntheticGuard::new(Duration::from_millis(500));
+        guard.arm([key(10, true), key(10, false)], now);
+        // First release has not arrived yet when the second batch is sent.
+        guard.append([key(11, true), key(11, false)], now);
+        assert!(guard.should_drop(key(10, true), now));
+        assert!(guard.should_drop(key(10, false), now));
+        assert!(guard.should_drop(key(11, true), now));
+        assert!(guard.should_drop(key(11, false), now));
         assert!(!guard.is_armed());
     }
 

@@ -273,10 +273,19 @@ Exact layout group, written by the optional GNOME Shell extension.
 Password used to encrypt the diary and persisted history.
 .TP
 .B RETYPE_DEBUG
-Print debug information, including key categories and timings.
+Print debug diagnostics, including key codes/categories and timings.
+Off by default; raw key codes are sensitive.
 .TP
 .B RETYPE_DEBUG_TEXT
 Also log typed text. Never use this on a machine with private data.
+.TP
+.B RETYPE_EVDEV_DEVICES
+Optional comma/colon separated list of /dev/input/eventX paths to restrict
+Wayland keyboard capture and hotplug to those devices only.
+.TP
+.B RETYPE_FIELD_TEXT
+Exact value 1 opts in to AT-SPI field-text queries on Linux; off by default
+because queries can stall the focused application's main loop.
 .TP
 .B RETYPE_UPDATE_KEY
 Public Ed25519 key embedded at build time for update verification.

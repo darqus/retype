@@ -31,9 +31,18 @@ pub fn location() -> Option<StartupLocation> {
     default_path().map(StartupLocation::Path)
 }
 
-/// Whether the autostart entry exists.
+/// Whether the autostart entry exists and has a non-empty desktop Exec entry.
 pub fn is_enabled() -> bool {
-    default_path().is_some_and(|path| path.exists())
+    default_path().is_some_and(|path| is_valid_entry(&path))
+}
+
+fn is_valid_entry(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| {
+        !text.trim().is_empty()
+            && text
+                .lines()
+                .any(|line| line.trim_start().starts_with("Exec="))
+    })
 }
 
 /// Create the autostart entry for the running executable.
@@ -54,10 +63,42 @@ pub fn disable() -> io::Result<bool> {
 }
 
 fn enable_at(path: &Path, executable: &Path) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, desktop_entry(executable))
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let temporary = path.with_extension(format!(
+        "desktop.tmp.{}.{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o644);
+        }
+        let mut file = options.open(&temporary)?;
+        file.write_all(desktop_entry(executable).as_bytes())?;
+        file.sync_all()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o644))?;
+        }
+        drop(file);
+        fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    result
 }
 
 fn disable_at(path: &Path) -> io::Result<bool> {
@@ -82,12 +123,13 @@ fn desktop_entry(executable: &Path) -> String {
 }
 
 fn quote_exec(executable: &Path) -> String {
-    let raw = executable.to_string_lossy();
+    // Desktop Entry field codes use `%`; a literal percent must be doubled.
+    let raw = executable.to_string_lossy().replace('%', "%%");
     if !raw
         .chars()
         .any(|c| matches!(c, ' ' | '\t' | '"' | '\'' | '\\' | '$' | '`'))
     {
-        return raw.into_owned();
+        return raw;
     }
     let mut quoted = String::with_capacity(raw.len() + 2);
     quoted.push('"');
@@ -168,12 +210,55 @@ mod tests {
     fn enable_and_disable_at_a_path() {
         let path = temp_path("roundtrip");
         let _ = fs::remove_file(&path);
+        fs::write(&path, "").unwrap();
+        assert!(!is_valid_entry(&path));
         enable_at(&path, Path::new("/usr/bin/retype")).unwrap();
-        assert!(path.exists());
+        assert!(is_valid_entry(&path));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o644);
+        }
         let contents = fs::read_to_string(&path).unwrap();
         assert!(contents.contains("Exec=/usr/bin/retype"));
         assert!(disable_at(&path).unwrap());
         assert!(!path.exists());
+        assert!(!is_valid_entry(&path));
         assert!(!disable_at(&path).unwrap());
+        // No temporary files left behind.
+        let leftovers = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .contains(".desktop.tmp.")
+            })
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn percent_in_exec_is_escaped_as_field_code_literal() {
+        assert_eq!(quote_exec(Path::new("/opt/100%retype")), "/opt/100%%retype");
+        assert_eq!(
+            quote_exec(Path::new("/opt/100% apps/retype")),
+            "\"/opt/100%% apps/retype\""
+        );
+        let entry = desktop_entry(Path::new("/opt/100%retype"));
+        assert!(entry.contains("Exec=/opt/100%%retype\n"));
+    }
+
+    #[test]
+    fn whitespace_only_desktop_file_is_not_enabled() {
+        let path = temp_path("empty-check");
+        let _ = fs::remove_file(&path);
+        fs::write(&path, "   \n").unwrap();
+        assert!(!is_valid_entry(&path));
+        fs::write(&path, "[Desktop Entry]\nExec=/usr/bin/retype\n").unwrap();
+        assert!(is_valid_entry(&path));
+        let _ = fs::remove_file(&path);
     }
 }

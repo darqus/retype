@@ -34,7 +34,9 @@ pub struct TokenBuffer {
     raw: String,
     chars: usize,
     max_len: usize,
-    overflowed: bool,
+    /// Characters typed past `max_len` that are still present in the field
+    /// and have not been backspaced yet.
+    overflow_excess: usize,
 }
 
 impl Default for TokenBuffer {
@@ -50,7 +52,7 @@ impl TokenBuffer {
             raw: String::with_capacity(max_len),
             chars: 0,
             max_len: max_len.max(1),
-            overflowed: false,
+            overflow_excess: 0,
         }
     }
 
@@ -77,7 +79,7 @@ impl TokenBuffer {
                 self.raw.push(c);
                 self.chars += 1;
             } else {
-                self.overflowed = true;
+                self.overflow_excess += 1;
             }
             return self.flush_with(None);
         }
@@ -88,6 +90,7 @@ impl TokenBuffer {
             }
             self.raw.push(c);
             self.chars = 1;
+            self.overflow_excess = 0;
             return None;
         }
 
@@ -98,19 +101,22 @@ impl TokenBuffer {
             self.raw.push(c);
             self.chars += 1;
         } else {
-            self.overflowed = true;
+            self.overflow_excess += 1;
         }
         None
     }
 
     /// Remove the last character. Returns false when the buffer was empty.
     pub fn backspace(&mut self) -> bool {
+        if self.overflow_excess > 0 {
+            // The excess characters in the field are not in `raw`: drain them
+            // before touching `raw`, so the buffer never drops ahead of the field.
+            self.overflow_excess -= 1;
+            return true;
+        }
         let removed = self.raw.pop().is_some();
         if removed {
             self.chars = self.chars.saturating_sub(1);
-            if self.raw.is_empty() || self.chars < self.max_len {
-                self.overflowed = false;
-            }
         }
         removed
     }
@@ -125,9 +131,9 @@ impl TokenBuffer {
             return None;
         }
         let raw = std::mem::take(&mut self.raw);
-        let overflowed = self.overflowed;
+        let overflowed = self.overflow_excess > 0;
         self.chars = 0;
-        self.overflowed = false;
+        self.overflow_excess = 0;
         let core = raw.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
         Some(Token {
             raw,
@@ -149,7 +155,7 @@ impl TokenBuffer {
         Some(Token {
             raw: self.raw.clone(),
             core,
-            overflowed: self.overflowed,
+            overflowed: self.overflow_excess > 0,
             terminator: None,
         })
     }
@@ -158,7 +164,7 @@ impl TokenBuffer {
     pub fn reset(&mut self) {
         self.raw.clear();
         self.chars = 0;
-        self.overflowed = false;
+        self.overflow_excess = 0;
     }
 }
 
@@ -289,18 +295,70 @@ mod tests {
     #[test]
     fn backspace_recovers_after_overflow() {
         let mut buffer = TokenBuffer::new(4);
-        for c in "abcdef".chars() {
+        let mut field: Vec<char> = "abcdef".chars().collect();
+        for &c in &field {
             assert!(buffer.push(c).is_none());
         }
         assert!(buffer.current().is_some_and(|token| token.overflowed));
 
-        for _ in 0..3 {
+        // Two excess characters must be removed first, leaving "abcd".
+        for expected_len in (1..6).rev() {
             assert!(buffer.backspace());
+            field.pop();
+            let token = buffer.current().unwrap();
+            assert_eq!(token.overflowed, expected_len > 4);
+            assert_eq!(token.is_usable(), expected_len <= 4);
+            if expected_len <= 4 {
+                let expected: String = field.iter().collect();
+                assert_eq!(token.raw, expected);
+            }
         }
+        // One more backspace removes the last character and empties the field.
+        assert!(buffer.backspace());
+        assert!(buffer.current().is_none());
+        assert!(buffer.is_empty());
+    }
+
+    #[test]
+    fn multi_overflow_backspace_tracks_the_real_field_suffix() {
+        let mut buffer = TokenBuffer::new(64);
+        let alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+        let mut field: Vec<char> = (0..72)
+            .map(|i| alphabet.chars().nth(i % alphabet.len()).unwrap())
+            .collect();
+        for &c in &field {
+            buffer.push(c);
+        }
+        assert!(buffer.current().unwrap().overflowed);
+
+        // 72 - 64 = 8 excess characters; 6 backspaces leave 2 excess.
+        for _ in 0..6 {
+            assert!(buffer.backspace());
+            field.pop();
+        }
+        assert!(buffer
+            .current()
+            .is_some_and(|t| t.overflowed && !t.is_usable()));
+
+        // Two more backspaces drain all excess: 64 chars remain, matching `raw`.
+        assert!(buffer.backspace());
+        field.pop();
+        assert!(buffer.current().unwrap().overflowed);
+        assert!(buffer.backspace());
+        field.pop();
         let token = buffer.current().unwrap();
-        assert_eq!(token.raw, "a");
+        assert_eq!(token.raw, field.iter().collect::<String>());
         assert!(!token.overflowed);
         assert!(token.is_usable());
+
+        // Further backspaces keep matching the field exactly.
+        for _ in 0..10 {
+            assert!(buffer.backspace());
+            field.pop();
+            let token = buffer.current().unwrap();
+            assert_eq!(token.raw, field.iter().collect::<String>());
+            assert!(!token.overflowed);
+        }
     }
 
     #[test]

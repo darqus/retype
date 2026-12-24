@@ -28,7 +28,7 @@ Legend:
 | Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss in `retype suggestions` or the settings window |
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
-| Password/secure-field protection | 🟠 | AT-SPI on Linux, UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS; a content-shape heuristic (letters mixed with digits/symbols, 6–256 chars) marks non-standard fields as secure until focus changes |
+| Password/secure-field protection | 🟠 | Linux default uses logind lock state and a content-shape heuristic; AT-SPI password/field checks are opt-in (`RETYPE_FIELD_TEXT=1`). UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS; a content-shape heuristic (letters mixed with digits/symbols, 6–256 chars) marks non-standard fields as secure until focus changes |
 | Elevated target handling | 🟠 | Windows detects and warns; the tray can restart Retype elevated through the UAC prompt. Not runtime-tested |
 | Caps Lock and double-capital correction | ✅ | Conservative: duplicated leading capital (`ПРивет`) and Caps Lock signatures (`пРИВЕТ`); all-caps words are left alone |
 | Abbreviation correction | ✅ | All-caps tokens are switched when the target layout knows the result; `autocorrect-abbreviations` |
@@ -78,7 +78,7 @@ Legend:
 | Feature | Status | Notes |
 | --- | --- | --- |
 | X11 backend | ✅ | Reference implementation |
-| Wayland privileged evdev/uinput backend | 🟠 | `retype wayland`; starts with granted access, end-to-end conversion not verified |
+| Wayland privileged evdev/uinput backend | ✅ | `retype wayland`; runtime-exercised on GNOME and covered by an isolated uinput E2E test (`scripts/wayland-e2e.sh`) with filtered device capture, EN↔RU conversion, focus-change guard, modifier autorepeat, burst input fidelity, and clean SIGTERM shutdown |
 | Wayland without privileges | 🟠 | Detected and explained; XWayland clients only |
 | Windows backend | 🟡 | Hook, layout, injection, tray, hotkeys, autostart, elevation check |
 | macOS backend | 🟡 | Event tap, TIS, CGEvent, AX, secure input, hotkeys, menu bar |

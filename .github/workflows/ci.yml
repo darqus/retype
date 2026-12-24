@@ -22,6 +22,10 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Shell and GNOME extension unit checks
+        run: |
+          bash -n scripts/*.sh packaging/linux/*.sh
+          node --test packaging/gnome-shell/retype-layout@retype/layout.test.js
 
   linux-e2e:
     runs-on: ubuntu-latest
@@ -34,30 +38,57 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb xterm xdotool x11-xkb-utils at-spi2-core dbus
       - run: cargo build -p retype-app -p retype-testbed
+      - name: Packaging unit verification
+        run: |
+          target_dir=$(scripts/target-dir.sh)
+          sed "s|%h/.local/bin/retype|$target_dir/debug/retype|" \
+            packaging/linux/retype.service > "$RUNNER_TEMP/retype.service"
+          systemd-analyze verify "$RUNNER_TEMP/retype.service"
       - name: Live X11 backend tests
         run: |
           xvfb-run -a bash -c 'setxkbmap -layout us,ru && cargo test -p retype-linux --lib -- --ignored --test-threads=1'
       - name: Slow-typing end-to-end test
         run: cargo test -p retype-testbed --test x11_slow_typing -- --ignored
+      - name: X11 e2e corner-case matrix
+        run: scripts/e2e-matrix.sh "$(scripts/target-dir.sh)/debug/retype" "$(scripts/target-dir.sh)/debug/retype-testbed"
+      - name: X11 repeated stress
+        run: scripts/stress.sh 12 "$(scripts/target-dir.sh)/debug/retype" "$(scripts/target-dir.sh)/debug/retype-testbed"
+      - name: Focus-change deferred guard test
+        run: scripts/focus-e2e.sh "$(scripts/target-dir.sh)/debug/retype" "$(scripts/target-dir.sh)/debug/retype-testbed"
+      - name: Snippet end-to-end test
+        run: scripts/snippet-e2e.sh "$(scripts/target-dir.sh)/debug/retype"
+      - name: Settings window smoke (isolated)
+        run: scripts/settings-smoke.sh "$(scripts/target-dir.sh)/debug/retype"
       - name: Accessibility bridge test
         run: scripts/atspi-check.sh
+      - name: Lock state test
+        run: scripts/lock-check.sh
       - name: GlobalShortcuts portal test
         run: scripts/portal-check.sh
+      - name: Wayland uinput E2E test
+        run: |
+          sudo modprobe uinput || true
+          sudo chmod a+rw /dev/uinput || true
+          CI=true scripts/wayland-e2e.sh "$(scripts/target-dir.sh)/debug/retype"
 
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p retype-app-windows
-      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup
+      - run: cargo clippy -p retype-app-windows --all-targets -- -D warnings
+      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-windows
 
   macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check -p retype-app-macos
-      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup
+      - run: cargo clippy -p retype-app-macos --all-targets -- -D warnings
+      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-macos

@@ -169,6 +169,7 @@ mod tests {
             executable: Some(PathBuf::from(exe)),
             process_name: Some(process.into()),
             process_id: None,
+            window_id: None,
             window_title: Some(title.into()),
         }
     }

@@ -224,25 +224,32 @@ pub(crate) fn search_for(text: Option<String>, search_url: &str) {
         return;
     };
     let url = search_url_for(search_url, text.trim());
-    if let Err(error) = ProcessCommand::new("xdg-open")
+    match ProcessCommand::new("xdg-open")
         .arg(&url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
     {
-        eprintln!("retype: cannot open {url}: {error}");
+        Ok(child) => reap_child(child),
+        Err(error) => eprintln!("retype: cannot open {url}: {error}"),
     }
 }
 
 /// Brief, non-blocking message to the user.
 pub(crate) fn notify_user(message: &str) {
-    let notified = ProcessCommand::new("notify-send")
+    let notified = match ProcessCommand::new("notify-send")
         .args(["--app-name=Retype", "--expire-time=1500", "Retype", message])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .is_ok();
+    {
+        Ok(child) => {
+            reap_child(child);
+            true
+        }
+        Err(_) => false,
+    };
     if !notified {
         sound::play(sound::SoundEvent::Cancelled);
     }
@@ -544,7 +551,9 @@ pub(crate) fn open_settings_window(section: Option<&str>) {
     if let Some(section) = section {
         command.env("RETYPE_SETTINGS_SECTION", section);
     }
-    let _ = command.spawn();
+    if let Ok(child) = command.spawn() {
+        reap_child(child);
+    }
 }
 
 /// Start another copy of this binary with the given arguments.
@@ -552,12 +561,15 @@ pub(crate) fn spawn_self(args: &[&str]) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    let _ = ProcessCommand::new(exe)
+    if let Ok(child) = ProcessCommand::new(exe)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn();
+        .spawn()
+    {
+        reap_child(child);
+    }
 }
 
 /// Handle hotkeys that act on the application rather than on the text.
@@ -588,13 +600,19 @@ pub(crate) fn handle_app_hotkey(id: &str, config: &Config) -> bool {
 pub(crate) fn show_result_window(text: &str) {
     // Zenity reads Pango markup in --text, so escape the text.
     let escaped = markup_escape(text);
-    let shown = ProcessCommand::new("zenity")
+    let shown = match ProcessCommand::new("zenity")
         .args(["--info", "--title=Retype", &format!("--text={escaped}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .is_ok();
+    {
+        Ok(child) => {
+            reap_child(child);
+            true
+        }
+        Err(_) => false,
+    };
     if !shown {
         notify_user(text);
     }
@@ -674,22 +692,9 @@ fn x11_connection_lost(error: retype_platform::PlatformError) -> Result<(), Box<
 }
 
 pub(crate) fn restart_self() {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-    // The new daemon needs the instance socket, which the old one releases
-    // only when it returns: wait briefly, then exec.
-    let _ = ProcessCommand::new("sh")
-        .arg("-c")
-        .arg("sleep 0.5; exec \"$@\"")
-        .arg("sh")
-        .arg(exe)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    // Loops return Ok(()) right after setting this, so backends and the
+    // instance guard are dropped BEFORE `exec_restart` replaces the image.
+    RESTART_REQUESTED.store(true, Ordering::SeqCst);
 }
 
 /// Resolve `next` against the installed layouts; any other request is an id.
@@ -988,6 +993,110 @@ pub(crate) fn offer_suggestion(suggestion: &Suggestion) {
 /// Set by the signal handler; the daemon loops return so `Drop` runs.
 pub(crate) static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
+/// Set by a loop when it exits cleanly to perform an in-process restart.
+pub(crate) static RESTART_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Whether `main` should `exec` a fresh daemon image after run() returned and
+/// dropped all backends, grabs, and the instance guard.
+pub(crate) fn take_restart_requested() -> bool {
+    RESTART_REQUESTED.swap(false, Ordering::SeqCst)
+}
+
+/// Re-exec the current executable in this PID after all resources are dropped.
+///
+/// Keeping the PID preserves the systemd service cgroup, supervision, and
+/// journald stdout/stderr. Bounded to 5 restarts in 120 seconds (history
+/// carried in an env var) so a persistent failure cannot spin forever.
+pub(crate) fn exec_restart() -> Result<(), Box<dyn Error>> {
+    const WINDOW_SECS: u64 = 120;
+    const MAX_RESTARTS: usize = 5;
+    let now = text_history::now_secs();
+    let mut stamps: Vec<u64> = std::env::var("RETYPE_RESTART_HISTORY")
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|part| part.trim().parse::<u64>().ok())
+        .filter(|stamp| now.saturating_sub(*stamp) < WINDOW_SECS)
+        .collect();
+    if stamps.len() >= MAX_RESTARTS {
+        return Err("daemon restart rate limit exceeded".into());
+    }
+    stamps.push(now);
+    let history = stamps
+        .iter()
+        .map(|stamp| stamp.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+
+    let exe = std::env::current_exe()?;
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        eprintln!("retype: restarting daemon image in place");
+        let error = ProcessCommand::new(exe)
+            .args(args)
+            .env("RETYPE_RESTART_HISTORY", history)
+            .stdin(Stdio::inherit())
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .exec();
+        Err(format!("exec restart failed: {error}").into())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (exe, args, history);
+        Err("in-place restart is only supported on Unix".into())
+    }
+}
+
+/// Hand a spawned child to the background reaper so it never becomes a zombie.
+///
+/// The reaper polls only `Child::try_wait()` on its OWN registered children,
+/// so children awaited by `Command::output()` elsewhere are never stolen, and
+/// a long-lived settings window never blocks reaping of short sound players.
+pub(crate) fn reap_child(child: std::process::Child) {
+    use std::sync::mpsc;
+    use std::sync::OnceLock;
+    static REAPER: OnceLock<Option<mpsc::Sender<std::process::Child>>> = OnceLock::new();
+    let sender = REAPER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<std::process::Child>();
+        let spawned = std::thread::Builder::new()
+            .name("retype-child-reaper".into())
+            .spawn(move || {
+                let mut children: Vec<std::process::Child> = Vec::new();
+                loop {
+                    loop {
+                        match rx.recv_timeout(Duration::from_millis(100)) {
+                            Ok(child) => children.push(child),
+                            Err(mpsc::RecvTimeoutError::Timeout) => break,
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        }
+                    }
+                    children.retain_mut(|child| match child.try_wait() {
+                        Ok(Some(_)) | Err(_) => false,
+                        Ok(None) => true,
+                    });
+                }
+            });
+        if spawned.is_ok() {
+            Some(tx)
+        } else {
+            None
+        }
+    });
+    if let Some(sender) = sender {
+        if let Err(mpsc::SendError(child)) = sender.send(child) {
+            let mut child = child;
+            let _ = std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    } else {
+        let mut child = child;
+        let _ = child.wait();
+    }
+}
+
 extern "C" fn on_shutdown_signal(_: libc::c_int) {
     SHUTDOWN.store(true, Ordering::Relaxed);
 }
@@ -1152,9 +1261,10 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         );
     }
     let mut guard = SyntheticGuard::new(Duration::from_millis(500));
-    let mut pending_selection: Option<SelectionTool> = None;
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
-    let mut last_field_focus: Option<(Option<u32>, Option<PathBuf>, Option<String>)> = None;
+    type FieldFocusKey = (Option<u64>, Option<u32>, Option<PathBuf>, Option<String>);
+    let mut last_field_focus: Option<FieldFocusKey> = None;
+    let mut last_focus_xid = platform.active_window_xid();
     eprintln!(
         "ready; auto-switch: {}; exclusions: {}; press Ctrl+C to stop",
         if agent.auto_switch() { "on" } else { "off" },
@@ -1167,6 +1277,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     let mut deferred: Option<Deferred> = None;
     let mut word_offer: Option<WordOffer> = None;
     let mut clicks = ClickTracker::default();
+    let mut pause_held = false;
     let mut power = PowerState::new();
     let mut indicator_secure = false;
     let mut auto_switch_last = agent.auto_switch();
@@ -1271,6 +1382,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     flush_x11_deferred(
                         &mut platform,
                         &mut guard,
+                        &mut agent,
                         &secure,
                         &capture_pause,
                         field_text.as_ref(),
@@ -1319,7 +1431,22 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     continue;
                 }
                 if let Some(tool) = SelectionTool::from_hotkey(&id) {
-                    pending_selection = Some(tool);
+                    if x11_wait_for_modifiers_released(
+                        &mut platform,
+                        &mut queued,
+                        Duration::from_millis(500),
+                    ) {
+                        convert_selected_text(
+                            &mut platform,
+                            &mut guard,
+                            &secure,
+                            &hotkey_exclusions,
+                            &config,
+                            agent.pair(),
+                            tool,
+                        );
+                    }
+                    refresh_tray_layout(&layout_state, &platform);
                     continue;
                 }
                 if id == "search-selection" {
@@ -1342,13 +1469,22 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                         .ok()
                         .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
                     match text {
-                        Some(text) if !text.is_empty() => {
+                        Some(text)
+                            if !text.is_empty()
+                                && x11_wait_for_modifiers_released(
+                                    &mut platform,
+                                    &mut queued,
+                                    Duration::from_millis(500),
+                                ) =>
+                        {
+                            let _ = platform.take_injected();
                             if let Err(error) = platform
                                 .prepare_text(&text)
                                 .and_then(|()| platform.send_paste(secure.is_terminal()))
                             {
                                 eprintln!("retype: cannot paste: {error}");
                             }
+                            arm_x11_guard(&mut platform, &mut guard);
                         }
                         _ => notify_user("The clipboard has no text"),
                     }
@@ -1375,19 +1511,29 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 {
                     // The manual action covers the same text.
                     deferred = None;
-                    apply_switch(
+                    let released = x11_wait_for_modifiers_released(
                         &mut platform,
-                        &mut guard,
-                        &secure,
-                        &capture_pause,
-                        field_text.as_ref(),
-                        PendingSwitch {
-                            target_language,
-                            typed,
-                            converted,
-                            cursor_from_end,
-                        },
+                        &mut queued,
+                        Duration::from_millis(500),
                     );
+                    let applied = released
+                        && apply_switch(
+                            &mut platform,
+                            &mut guard,
+                            &secure,
+                            &capture_pause,
+                            field_text.as_ref(),
+                            PendingSwitch {
+                                target_language,
+                                typed,
+                                converted,
+                                cursor_from_end,
+                                expected_window: None,
+                            },
+                        );
+                    if !applied {
+                        reset_x11_agent_to_actual(&platform, &mut agent);
+                    }
                 }
                 if let Some(suggestion) = agent.take_suggestion() {
                     offer_suggestion(&suggestion);
@@ -1431,6 +1577,18 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 continue;
             }
             X11Event::MouseButton(button) => {
+                if button.pressed {
+                    // The caret may have moved: neither the token mirror nor
+                    // the previous switch's undo can be trusted anymore.
+                    if let Ok(app) = platform.foreground() {
+                        agent.set_context(&app);
+                    }
+                    agent.on_pointer_click();
+                    if deferred.is_some() {
+                        let actual = platform.active_layout().ok().and_then(|l| l.language);
+                        drop_deferred(&mut agent, &mut deferred, actual);
+                    }
+                }
                 // A double click selects a word, which most toolkits put in
                 // PRIMARY: search it, as the original does on macOS.
                 if clicks.register(button.button, button.pressed, Instant::now()) {
@@ -1450,6 +1608,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             if let Ok(app) = platform.foreground() {
                 secure.set_terminal(is_terminal_app(&app));
                 let focus = (
+                    app.window_id,
                     app.process_id,
                     app.executable.clone(),
                     app.process_name.clone(),
@@ -1476,24 +1635,6 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             } else {
                 secure.set_terminal(false);
             }
-        }
-
-        if let Some(tool) = pending_selection {
-            let event = platform.translate(raw);
-            if event.key == Key::Escape {
-                pending_selection = None;
-            } else if !event.ctrl && !event.alt && !event.shift && !event.meta {
-                pending_selection = None;
-                convert_selected_text(
-                    &mut platform,
-                    &secure,
-                    &hotkey_exclusions,
-                    &config,
-                    agent.pair(),
-                    tool,
-                );
-            }
-            continue;
         }
 
         if debug_enabled() {
@@ -1523,17 +1664,45 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         }
         platform.track_key(raw);
 
+        // One cheap X11 property read per key press catches a mouse focus
+        // switch immediately instead of mixing words across 250 ms.
+        if raw.pressed {
+            let window_xid = platform.active_window_xid();
+            if window_xid != last_focus_xid {
+                last_focus_xid = window_xid;
+                if let Ok(app) = platform.foreground() {
+                    agent.set_context(&app);
+                } else {
+                    agent.reset();
+                }
+                if deferred.is_some() {
+                    let actual = platform.active_layout().ok().and_then(|l| l.language);
+                    drop_deferred(&mut agent, &mut deferred, actual);
+                }
+            }
+        }
+
         let event = platform.translate(raw);
+        if event.key == Key::Pause && !event.pressed {
+            pause_held = false;
+        }
+        let own_hotkey =
+            config.hotkeys.iter().filter_map(|(_, c)| *c).any(|chord| {
+                chord.matches(&event.key, event.ctrl, event.alt, event.shift, event.meta)
+            });
         // An unbound Pause switches to the other layout, like the original's
-        // layout key. Pause chords are grabbed by the X server and arrive as
-        // hotkey events instead.
+        // layout key. A configured Pause chord arrives as a Hotkey event and
+        // must not also switch the layout here. One switch per press.
         if event.pressed
             && event.key == Key::Pause
             && !event.ctrl
             && !event.alt
             && !event.shift
             && !event.meta
+            && !own_hotkey
+            && !pause_held
         {
+            pause_held = true;
             if let Some(id) = resolve_layout_request(&platform, "next") {
                 match platform.set_layout(&id) {
                     Ok(()) => {}
@@ -1595,6 +1764,11 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
             sync_layout(&mut platform, &mut agent, auto, &layout_state);
         }
 
+        if event.pressed && own_hotkey && !matches!(event.key, Key::Modifier(_)) {
+            // A Retype hotkey chord is handled by the Hotkey event: do not
+            // feed its letter into the token mirror or cancel pending undo.
+            continue;
+        }
         let key = event.key.clone();
         let layout_before = agent.active_layout().to_string();
         if debug_enabled() {
@@ -1614,6 +1788,9 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
         // Escape right after a switch cancels it, until more text arrives.
         let action = if key == Key::Escape && agent.can_undo() {
             agent.on_hotkey("undo-conversion")
+        } else if is_editing_chord(&event.key, event.ctrl, event.alt, event.meta) && !own_hotkey {
+            agent.on_editing_shortcut();
+            AgentAction::None
         } else {
             let action = agent.on_key(event);
             offer_word(&mut agent, &config, &mut word_offer);
@@ -1687,13 +1864,10 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                     pending.tail.is_empty()
                 }
                 None => {
-                    deferred = Some(Deferred::new(
-                        target_language,
-                        &typed,
-                        &converted,
-                        cursor_from_end,
-                        !early,
-                    ));
+                    deferred = Some(
+                        Deferred::new(target_language, &typed, &converted, cursor_from_end, !early)
+                            .with_window_id(Some(u64::from(platform.active_window_xid()))),
+                    );
                     true
                 }
             };
@@ -1708,6 +1882,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                 flush_x11_deferred(
                     &mut platform,
                     &mut guard,
+                    &mut agent,
                     &secure,
                     &capture_pause,
                     field_text.as_ref(),
@@ -1793,8 +1968,21 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
             chord.map(|chord| (id.clone(), format!("Retype: {id} ({chord})")))
         })
         .collect();
-    let portal = retype_wayland::portal::GlobalShortcuts::connect(&shortcuts)
-        .map_err(|error| -> Box<dyn Error> { Box::new(error) })?;
+    let portal = if shortcuts.is_empty() {
+        eprintln!(
+            "retype {VERSION}: no hotkeys configured for the portal; IPC and tray stay active"
+        );
+        None
+    } else {
+        match retype_wayland::portal::GlobalShortcuts::connect_with_cancel(
+            &shortcuts,
+            Some(&SHUTDOWN),
+        ) {
+            Ok(portal) => Some(portal),
+            Err(_error) if SHUTDOWN.load(Ordering::Relaxed) => return Ok(()),
+            Err(error) => return Err(Box::new(error)),
+        }
+    };
 
     eprintln!(
         "retype {VERSION}: no input access; hotkeys use the GlobalShortcuts portal \
@@ -1855,7 +2043,14 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
                 }
             }
         }
-        let Some(id) = portal.next_activation_timeout(power.poll_interval()) else {
+        let next = match portal.as_ref() {
+            Some(portal) => portal.next_activation_timeout(power.poll_interval()),
+            None => {
+                thread::sleep(power.poll_interval());
+                None
+            }
+        };
+        let Some(id) = next else {
             continue;
         };
         if SelectionTool::from_hotkey(&id).is_some() {
@@ -1938,6 +2133,9 @@ pub(crate) fn x11_wait_for_release(
                 X11Event::Key(raw) => {
                     // The main loop tracks these again when it reads them;
                     // tracking is idempotent and keeps the held set current.
+                    // Never filter by `raw.synthetic` here: XTEST keyboards
+                    // mark user-injected test keys synthetic too, and their
+                    // releases must clear keys already added to `held`.
                     platform.track_key(*raw);
                     if raw.keycode == trigger {
                         released |= !raw.pressed;
@@ -1988,6 +2186,80 @@ pub(crate) fn x11_input_is_quiet(
         })
 }
 
+#[cfg(any())]
+fn unused_quiet_old(platform: &mut X11Platform, queued: &mut VecDeque<X11Event>) -> bool {
+    !platform.key_held()
+        && !queued.iter().any(|event| {
+            matches!(event, X11Event::Key(raw) if raw.pressed)
+                || matches!(event, X11Event::Hotkey(_))
+        })
+}
+
+/// Pure predicate for non-hotkey shortcuts that move the caret or edit text.
+fn is_editing_chord(key: &Key, ctrl: bool, alt: bool, meta: bool) -> bool {
+    let _ = alt;
+    (ctrl || meta)
+        && matches!(
+            key,
+            Key::Char('v' | 'V' | 'x' | 'X' | 'z' | 'Z' | 'a' | 'A' | 'u' | 'U' | 'y' | 'Y')
+                | Key::Backspace
+        )
+}
+
+/// Wait until user keys and modifiers are physically released, or new text
+/// arrives / deadline expires. Events are queued, never dropped.
+fn x11_wait_for_modifiers_released(
+    platform: &mut X11Platform,
+    queued: &mut VecDeque<X11Event>,
+    timeout: Duration,
+) -> bool {
+    let deadline = Instant::now() + timeout;
+    loop {
+        while queued.len() < DEFERRED_EVENT_QUEUE_LIMIT {
+            match platform.poll_event() {
+                Ok(Some(event)) => queued.push_back(event),
+                Ok(None) | Err(_) => break,
+            }
+        }
+        if !platform.key_held() {
+            return true;
+        }
+        if queued
+            .iter()
+            .any(|event| matches!(event, X11Event::Key(raw) if raw.pressed && !raw.synthetic))
+        {
+            return false;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(3));
+    }
+}
+
+/// Arm/append synthetic events of an X11 paste chord with the guard.
+fn arm_x11_guard(platform: &mut X11Platform, guard: &mut SyntheticGuard) {
+    let injected = platform.take_injected();
+    guard.append(
+        injected
+            .into_iter()
+            .map(|key| KeySignature::new(key.keycode as u32, key.pressed)),
+        Instant::now(),
+    );
+}
+
+/// Restore agent mirror to the layout that the X server actually reports.
+fn reset_x11_agent_to_actual(platform: &X11Platform, agent: &mut Agent) {
+    let language = platform
+        .active_layout()
+        .ok()
+        .and_then(|layout| layout.language);
+    agent.reset();
+    if let Some(language) = language {
+        agent.set_active_layout(&language);
+    }
+}
+
 /// Apply a deferred X11 replacement once the input is idle and no key is held.
 ///
 /// A press injected for a key that is still held is swallowed by the X
@@ -1995,6 +2267,7 @@ pub(crate) fn x11_input_is_quiet(
 pub(crate) fn flush_x11_deferred(
     platform: &mut X11Platform,
     guard: &mut SyntheticGuard,
+    agent: &mut Agent,
     secure: &secure_input::SharedSecureInput,
     capture_pause: &AtomicU64,
     field_text: Option<&field_text::FieldText>,
@@ -2005,26 +2278,37 @@ pub(crate) fn flush_x11_deferred(
     };
     if !pending.valid {
         eprintln!("retype: X11 deferred mirror drifted; dropping the pending run");
+        reset_x11_agent_to_actual(platform, agent);
         return;
     }
-    // The unconverted tail was typed as it is and is already in the field.
-    // The next run has to start from it, otherwise its backspace count no
-    // longer matches what is before the caret.
-    let resume = (!pending.tail.is_empty())
-        .then(|| Deferred::resume(pending.target_language.clone(), pending.tail.clone()));
+    if pending.window_id.is_some()
+        && pending.window_id != Some(u64::from(platform.active_window_xid()))
+    {
+        eprintln!("retype: X11 focus moved away from the pending run; dropping it");
+        reset_x11_agent_to_actual(platform, agent);
+        return;
+    }
+    let resume = (!pending.tail.is_empty()).then(|| {
+        Deferred::resume(pending.target_language.clone(), pending.tail.clone())
+            .with_window_id(pending.window_id)
+    });
     if pending.raw.is_empty() || pending.raw == pending.converted {
         *deferred = resume;
         return;
     }
-    // Direct typing cannot reproduce the tail: it was typed in the previous
-    // layout, and typing it again in the target one would change it. Wait for
-    // the next conversion to cover it.
+    // Direct typing cannot reproduce the tail in the target layout; rather
+    // than parking forever (and silently losing it later), drop this run and
+    // keep the agent mirror consistent with the field.
     if !pending.tail.is_empty() {
-        *deferred = Some(pending);
+        eprintln!("retype: dropping X11 run with unconverted tail; mirror resynced");
+        reset_x11_agent_to_actual(platform, agent);
         return;
     }
     if platform.key_held() {
         // Wait for the release: the next event re-arms the idle wait.
+        if debug_enabled() {
+            eprintln!("retype: X11 deferred waits: a user key is still held");
+        }
         *deferred = Some(pending);
         return;
     }
@@ -2035,7 +2319,7 @@ pub(crate) fn flush_x11_deferred(
             pending.converted.chars().count()
         );
     }
-    apply_switch(
+    let applied = apply_switch(
         platform,
         guard,
         secure,
@@ -2046,8 +2330,14 @@ pub(crate) fn flush_x11_deferred(
             typed: pending.raw,
             converted: pending.converted,
             cursor_from_end: pending.cursor_from_end,
+            expected_window: pending.window_id,
         },
     );
+    if !applied {
+        // The engine committed the layout before injection; put its view back
+        // to what the field and OS really have.
+        reset_x11_agent_to_actual(platform, agent);
+    }
 }
 
 /// Apply a tool to the selection, or return `None` to do nothing.
@@ -2070,6 +2360,7 @@ pub(crate) fn converted_selection(
 /// Forcibly convert the selected text to the other layout and paste it back.
 pub(crate) fn convert_selected_text(
     platform: &mut X11Platform,
+    guard: &mut SyntheticGuard,
     secure: &secure_input::SharedSecureInput,
     exclusions: &ExclusionSet,
     config: &Config,
@@ -2098,8 +2389,10 @@ pub(crate) fn convert_selected_text(
         .ok()
         .and_then(|layout| layout.language);
     if let Some(converted) = converted_selection(tool, selection, from, pair) {
+        let _ = platform.take_injected();
         match platform.replace_selection(&converted, secure.is_terminal()) {
             Ok(()) => {
+                arm_x11_guard(platform, guard);
                 sound::play(sound::SoundEvent::Selection);
                 if config.selection_layout {
                     switch_layout_for_text(platform, &converted);
@@ -2303,23 +2596,9 @@ pub(crate) fn poll_layout_group(
     agent: &mut Agent,
     layout_state: &Arc<Mutex<String>>,
 ) {
-    if !retype_wayland::layout_group::exact_source_available() {
-        return;
-    }
     if let Ok(active) = input.active_layout() {
-        // XWayland can lag behind the compositor; X11 clients would receive
-        // the old layout while Retype follows the new one.
-        if let Ok(group) = active.id.parse::<usize>() {
-            match input.mirror_group(group) {
-                Ok(true) => {
-                    if debug_enabled() {
-                        eprintln!("retype: mirrored layout group {group} to XWayland");
-                    }
-                }
-                Ok(false) => {}
-                Err(error) => eprintln!("retype: cannot mirror the layout group: {error}"),
-            }
-        }
+        // Observe only: never latch XWayland's group from background polling.
+        // Retype mirrors XWayland once only when IT switches the layout.
         if let Some(language) = active.language {
             agent.set_active_layout(&language);
         }
@@ -2548,7 +2827,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             && retype_wayland::layout_group::exact_source_available(),
     );
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
-    let mut last_focus: Option<(String, u32)> = None;
+    let mut last_focus: Option<(u64, String, u32)> = None;
     let mut last_field_focus: Option<(Option<u32>, Option<PathBuf>, Option<String>)> = None;
     let mut excluded = false;
     let mut deferred: Option<Deferred> = None;
@@ -2638,6 +2917,25 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             match input.next_key_timeout(REPLACEMENT_IDLE) {
                 Ok(Some(event)) => event,
                 Ok(None) => {
+                    // Before applying a deferred run on idle, verify the
+                    // window still owns focus (focus can change by mouse
+                    // without a key event reaching this loop).
+                    let focus_now = retype_wayland::layout_group::current_focus();
+                    let key_now = focus_now
+                        .as_ref()
+                        .map(|f| (f.window_id, f.app.clone(), f.pid));
+                    if let (Some(prev), Some(now)) = (last_focus.as_ref(), key_now.as_ref()) {
+                        if prev != now {
+                            if deferred.is_some() {
+                                eprintln!(
+                                    "retype: focus changed during deferred wait; dropping the Wayland run"
+                                );
+                            }
+                            deferred = None;
+                            last_focus = key_now.clone();
+                            reset_agent_to_actual_layout(&mut input, &mut agent);
+                        }
+                    }
                     poll_layout_group(&mut input, &mut agent, &layout_state);
                     flush_deferred(
                         &mut input,
@@ -2680,28 +2978,37 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             sound::play(sound::SoundEvent::KeyPress);
         }
 
-        if last_context_check.elapsed() >= Duration::from_millis(250) {
-            last_context_check = Instant::now();
-            let focus = retype_wayland::layout_group::current_focus();
-            if let Some(focus) = &focus {
-                let key = (focus.app.clone(), focus.pid);
-                if last_focus.as_ref() != Some(&key) {
-                    let changed = last_focus.is_some();
-                    last_focus = Some(key);
-                    if changed {
-                        // Another window now owns the caret: the token and
-                        // any pending run belong to the previous one.
-                        deferred = None;
-                        if let Some(field) = &field_text {
-                            field.invalidate();
-                        }
-                        reset_agent_to_actual_layout(&mut input, &mut agent);
-                        if debug_enabled() {
-                            eprintln!("retype: focus changed; the agent was reset");
-                        }
+        let focus = retype_wayland::layout_group::current_focus();
+        let mut focus_just_changed = false;
+        if let Some(focus) = &focus {
+            let key = (focus.window_id, focus.app.clone(), focus.pid);
+            if last_focus.as_ref() != Some(&key) {
+                let changed = last_focus.is_some();
+                last_focus = Some(key);
+                focus_just_changed = true;
+                if changed {
+                    // Another window now owns the caret: the token and
+                    // any pending run belong to the previous one.
+                    deferred = None;
+                    if let Some(field) = &field_text {
+                        field.invalidate();
+                    }
+                    reset_agent_to_actual_layout(&mut input, &mut agent);
+                    if debug_enabled() {
+                        eprintln!("retype: focus changed; the agent was reset");
                     }
                 }
             }
+        } else if last_focus.is_some() {
+            // The exact focus source went away (e.g. shell restart): drop
+            // pending runs so nothing can land in an unknown caret.
+            last_focus = None;
+            focus_just_changed = true;
+            deferred = None;
+            reset_agent_to_actual_layout(&mut input, &mut agent);
+        }
+        if focus_just_changed || last_context_check.elapsed() >= Duration::from_millis(250) {
+            last_context_check = Instant::now();
             let app = match input.foreground() {
                 Ok(app) => with_focused_app(app, focus.as_ref()),
                 Err(_) => with_focused_app(AppContext::default(), focus.as_ref()),
@@ -2729,20 +3036,21 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         app.window_title.is_some()
                     );
                 }
+                diary_capture.set_context(
+                    app.executable.as_deref().and_then(|path| path.to_str()),
+                    app.window_title.as_deref(),
+                );
+                agent.set_context(&app);
                 excluded = context_exclusions.is_excluded(&app);
+                if !excluded {
+                    restore_app_layout(&config, &mut layout_memory, app.process_id, &mut input);
+                }
                 if excluded {
                     agent.reset();
                     diary_capture.reset();
                     layout_memory.clear();
-                } else {
-                    diary_capture.set_context(
-                        app.executable.as_deref().and_then(|path| path.to_str()),
-                        app.window_title.as_deref(),
-                    );
-                    restore_app_layout(&config, &mut layout_memory, app.process_id, &mut input);
                 }
-            } else {
-                excluded = false;
+            } else if !focus_just_changed {
                 secure.set_terminal(false);
             }
         }
@@ -2862,6 +3170,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 .matches(&event.key, event.ctrl, event.alt, event.shift, event.meta)
                 .then(|| id.clone())
         });
+        if input.last_key_repeat() && (chord.is_some() || key == Key::Pause) {
+            // Autorepeat of a held hotkey or Pause must not fire repeatedly.
+            input.flush_held_forward();
+            continue;
+        }
         // An unbound Pause switches to the other layout, like the original's
         // layout key. A configured chord for Pause wins over this.
         if chord.is_none()
@@ -2965,7 +3278,19 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             if handle_app_hotkey(&id, &config) {
                 continue;
             }
-            action = agent.on_hotkey(&id);
+            action = if matches!(
+                id.as_str(),
+                "convert-last-word" | "undo-conversion" | "expand-snippet"
+            ) {
+                if input.wait_modifiers_released().is_err() {
+                    agent.reset();
+                    AgentAction::None
+                } else {
+                    agent.on_hotkey(&id)
+                }
+            } else {
+                agent.on_hotkey(&id)
+            };
             if action.is_none() && is_convert_hotkey(&id) {
                 report_unavailable(&id);
             }
@@ -2988,14 +3313,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         }
                         agent.set_active_layout(&language);
                     }
-                    // Keep XWayland on the same group before the next key:
-                    // an X11 client would otherwise keep the previous layout
-                    // and receive the wrong characters.
-                    if retype_wayland::layout_group::exact_source_available() {
-                        if let Ok(group) = active.id.parse::<usize>() {
-                            let _ = input.mirror_group(group);
-                        }
-                    }
+                    // Never force XWayland's group while merely observing.
                 }
                 refresh_tray_layout(&layout_state, &input);
             }
@@ -3018,7 +3336,14 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     agent.set_active_layout(&language);
                 }
                 let terminator = event.key.clone();
-                let mut result = agent.on_key(event);
+                let mut result = if is_editing_chord(&event.key, event.ctrl, event.alt, event.meta)
+                {
+                    agent.on_editing_shortcut();
+                    deferred = None;
+                    AgentAction::None
+                } else {
+                    agent.on_key(event)
+                };
                 offer_word(&mut agent, &config, &mut word_offer);
                 // Check the field text against the assumed layout at every
                 // boundary: a mismatch means the application is on another
@@ -3113,12 +3438,13 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         typed,
                         converted,
                         cursor_from_end,
+                        expected_window: wayland_window_id(),
                     },
                 );
                 if !applied {
-                    // The layout did not switch, so the engine's view of it is
-                    // wrong; drop the pending conversion state.
-                    agent.cancel_last_action();
+                    // The text was not replaced: resync mirror and undo to
+                    // what the compositor actually runs and shows.
+                    reset_agent_to_actual_layout(&mut input, &mut agent);
                 }
             } else {
                 // Do not inject at every boundary: keep the raw span and its
@@ -3132,13 +3458,16 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         pending.sealed |= !early;
                     }
                     None => {
-                        deferred = Some(Deferred::new(
-                            target_language,
-                            &typed,
-                            &converted,
-                            cursor_from_end,
-                            !early,
-                        ));
+                        deferred = Some(
+                            Deferred::new(
+                                target_language,
+                                &typed,
+                                &converted,
+                                cursor_from_end,
+                                !early,
+                            )
+                            .with_window_id(wayland_window_id()),
+                        );
                     }
                 }
             }
@@ -3216,8 +3545,7 @@ pub(crate) fn is_terminal_app(app: &AppContext) -> bool {
 /// application's keyboard until the daemon dies. `RETYPE_FIELD_TEXT=1` opts in
 /// for development and experiments; the default path never queries AT-SPI.
 fn start_field_text() -> Option<field_text::FieldText> {
-    std::env::var_os("RETYPE_FIELD_TEXT")
-        .is_some()
+    (std::env::var("RETYPE_FIELD_TEXT").as_deref() == Ok("1"))
         .then(field_text::FieldText::start)
         .flatten()
 }
@@ -3508,6 +3836,8 @@ pub(crate) struct Deferred {
     /// The run spans a completed token boundary, so direct layout-switch
     /// typing may not reproduce its mixed-script text; always paste it.
     force_paste: bool,
+    /// Window the run was typed in, when known. Never apply in another window.
+    window_id: Option<u64>,
 }
 
 impl Deferred {
@@ -3527,7 +3857,14 @@ impl Deferred {
             cursor_from_end,
             sealed,
             force_paste: false,
+            window_id: None,
         }
+    }
+
+    /// Attach the window this run belongs to.
+    pub(crate) fn with_window_id(mut self, window_id: Option<u64>) -> Self {
+        self.window_id = window_id;
+        self
     }
 
     /// Continue after a replacement that left `tail` unconverted in the field.
@@ -3541,6 +3878,7 @@ impl Deferred {
             cursor_from_end: None,
             sealed: true,
             force_paste: false,
+            window_id: None,
         }
     }
 
@@ -3692,6 +4030,7 @@ fn with_focused_app(
         return app;
     };
     app.process_id = (focus.pid != 0).then_some(focus.pid);
+    app.window_id = (focus.window_id != 0).then_some(focus.window_id);
     if !focus.title.is_empty() {
         app.window_title = Some(focus.title.clone());
     }
@@ -3807,6 +4146,7 @@ pub(crate) fn flush_deferred(
             typed: pending.raw,
             converted: pending.converted,
             cursor_from_end: pending.cursor_from_end,
+            expected_window: pending.window_id,
         },
     );
     if applied {
@@ -3968,6 +4308,14 @@ pub(crate) struct PendingSwitch {
     typed: String,
     converted: String,
     cursor_from_end: Option<usize>,
+    /// Window expected to own the caret right before injection.
+    expected_window: Option<u64>,
+}
+
+fn wayland_window_id() -> Option<u64> {
+    retype_wayland::layout_group::current_focus()
+        .map(|focus| focus.window_id)
+        .filter(|id| *id != 0)
 }
 
 pub(crate) fn apply_switch_wayland(
@@ -3983,7 +4331,14 @@ pub(crate) fn apply_switch_wayland(
         typed,
         converted,
         cursor_from_end,
+        expected_window,
     } = switch;
+    if let Some(expected) = expected_window {
+        if wayland_window_id() != Some(expected) {
+            eprintln!("retype: focus changed before Wayland replacement; dropping the run");
+            return false;
+        }
+    }
     // The replacement deletes text at the caret, so check what is really
     // there when the field exposes it. A stale snapshot can only cause a
     // skipped replacement, never a wrong deletion. One check: the input loop
@@ -4079,16 +4434,23 @@ pub(crate) fn apply_switch(
     capture_pause: &AtomicU64,
     field_text: Option<&field_text::FieldText>,
     switch: PendingSwitch,
-) {
+) -> bool {
     let PendingSwitch {
         target_language,
         typed,
         converted,
         cursor_from_end,
+        expected_window,
     } = switch;
+    if let Some(expected) = expected_window {
+        if u64::from(platform.active_window_xid()) != expected {
+            eprintln!("retype: X11 focus changed before replacement; dropping the run");
+            return false;
+        }
+    }
     if let Some(field) = field_text {
         if !field_ready(field, &typed, Duration::from_millis(200)) {
-            return;
+            return false;
         }
     }
     if debug_text_enabled() {
@@ -4096,7 +4458,7 @@ pub(crate) fn apply_switch(
     }
     let Some(target_layout) = group_for_language(platform, &target_language) else {
         eprintln!("retype: no X11 layout for language `{target_language}`");
-        return;
+        return false;
     };
     let request = ReplacementRequest {
         target_layout,
@@ -4105,6 +4467,8 @@ pub(crate) fn apply_switch(
         cursor_from_end,
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
+    // Never let an earlier paste's keys enter this transaction's list.
+    let _ = platform.take_injected();
     let layout_before = platform.active_layout().map(|layout| layout.id).ok();
     let started = Instant::now();
     let outcome = {
@@ -4139,12 +4503,13 @@ pub(crate) fn apply_switch(
                 .join(" ")
         );
     }
-    guard.arm(
+    guard.append(
         injected
             .into_iter()
             .map(|key| KeySignature::new(key.keycode as u32, key.pressed)),
         Instant::now(),
     );
+    outcome == ReplacementOutcome::Replaced
 }
 
 /// One object that satisfies `ReplacementTarget`: a backend plus the
@@ -4258,6 +4623,7 @@ mod tests {
         let focus = FocusedApp {
             app: "code".into(),
             pid: 0,
+            window_id: 0,
             title: "main.rs".into(),
         };
         let app = with_focused_app(AppContext::default(), Some(&focus));
@@ -4269,6 +4635,7 @@ mod tests {
         let focus = FocusedApp {
             app: String::new(),
             pid: std::process::id(),
+            window_id: 0,
             title: String::new(),
         };
         let app = with_focused_app(AppContext::default(), Some(&focus));
@@ -4600,5 +4967,62 @@ mod tests {
         // Zenity reads the text as Pango markup.
         assert_eq!(markup_escape("a<b>&c"), "a&lt;b&gt;&amp;c");
         assert_eq!(markup_escape("привет"), "привет");
+    }
+
+    #[test]
+    fn editing_chords_are_distinguished_from_other_keys() {
+        assert!(is_editing_chord(&Key::Char('v'), true, false, false));
+        assert!(is_editing_chord(&Key::Char('x'), true, false, false));
+        assert!(is_editing_chord(&Key::Backspace, true, false, false));
+        assert!(!is_editing_chord(&Key::Char('c'), true, false, false));
+        assert!(!is_editing_chord(&Key::Char('v'), false, false, false));
+        assert!(!is_editing_chord(&Key::Char('a'), false, true, false));
+    }
+
+    #[test]
+    fn deferred_records_its_source_window() {
+        let pending =
+            Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true).with_window_id(Some(77));
+        assert_eq!(pending.window_id, Some(77));
+        assert_eq!(Deferred::resume("ru".into(), "x ".into()).window_id, None);
+    }
+
+    #[test]
+    fn spawned_children_are_reaped_without_zombies() {
+        let our_pid = std::process::id().to_string();
+        for _ in 0..15 {
+            if let Ok(child) = ProcessCommand::new("true")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                reap_child(child);
+            }
+        }
+        // Keep a long-running child open at the same time to prove it does
+        // not block reaping of the short-lived ones.
+        let sleeper = ProcessCommand::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        std::thread::sleep(Duration::from_millis(600));
+        let zombies = ProcessCommand::new("ps")
+            .args(["-o", "stat=", "--ppid", &our_pid])
+            .output()
+            .map(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .filter(|line| line.trim().starts_with('Z'))
+                    .count()
+            })
+            .unwrap_or(0);
+        if let Ok(mut sleeper) = sleeper {
+            let _ = sleeper.kill();
+            let _ = sleeper.wait();
+        }
+        assert_eq!(zombies, 0, "reaper left zombie children behind");
     }
 }

@@ -1,40 +1,30 @@
 #!/usr/bin/env bash
 # Corner-case matrix for the isolated X11 end-to-end path.
 #
-# Every run types a phrase into its own Xvfb/xterm/daemon and checks the
-# window content. Invariants checked for every case:
-#   - the received text has the same length as the typed one (no loss),
-#   - "exact" cases must match the expected text,
-#   - "contains" cases must contain the expected fragment.
-#
-# Known limitation: this matrix is a smoke test, not a gate. xdotool toggles
-# the XKB group while typing characters that are not in the current group, and
-# a paste replacement is asynchronous, so a fast synthetic burst can interleave
-# with the replacement. Failures move between runs; the same case often passes
-# on a rerun. Treat it as a source of leads, then reproduce a case in
-# isolation before believing it.
-#
 # usage: scripts/e2e-matrix.sh [daemon binary] [testbed binary]
-set -u
+set -uo pipefail
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
 target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$repo_root/Cargo.toml" 2>/dev/null |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])' 2>/dev/null ||
     echo "${CARGO_TARGET_DIR:-$repo_root/target}")
+if [ $# -lt 2 ] && [ "${RETYPE_SKIP_BUILD:-0}" != "1" ]; then
+    cargo build -p retype-app -p retype-testbed --manifest-path "$repo_root/Cargo.toml" || exit 1
+fi
 daemon=${1:-$target_dir/debug/retype}
 testbed=${2:-$target_dir/debug/retype-testbed}
+[ -x "$daemon" ] || { echo "daemon not executable: $daemon" >&2; exit 2; }
+[ -x "$testbed" ] || { echo "testbed not executable: $testbed" >&2; exit 2; }
 
-# Run inside a private session and accessibility bus: the daemon fails closed
-# without an AT-SPI bus, and the user's buses and layout must stay untouched.
-work=${TMPDIR:-/tmp}/opencode/e2e-matrix
 if [ -z "${RETYPE_MATRIX_SESSION:-}" ]; then
-    rm -rf "$work"
+    work=$(mktemp -d "${TMPDIR:-/tmp}/retype-e2e-matrix.XXXXXX")
     mkdir -p "$work/run"
     chmod 700 "$work" "$work/run"
     unset DBUS_SESSION_BUS_ADDRESS AT_SPI_BUS_ADDRESS AT_SPI_BUS
     export RETYPE_MATRIX_SESSION=1
-    exec env XDG_RUNTIME_DIR="$work/run" dbus-run-session -- "$0" "$@"
+    exec env XDG_RUNTIME_DIR="$work/run" RETYPE_MATRIX_WORK="$work"         dbus-run-session -- "$0" "$@"
 fi
 
+work=${RETYPE_MATRIX_WORK:?}
 a11y=$(gdbus call --session --dest org.a11y.Bus \
     --object-path /org/a11y/bus --method org.a11y.Bus.GetAddress 2>/dev/null |
     sed "s/^('//; s/',)$//")
@@ -50,14 +40,14 @@ if [ -n "$a11y" ] && [ -n "$registryd" ]; then
     AT_SPI_BUS_ADDRESS="$a11y" "$registryd" >/dev/null 2>&1 &
     registry_pid=$!
 fi
-trap '[ -n "$registry_pid" ] && kill "$registry_pid" 2>/dev/null' EXIT
+trap 'rc=$?; [ -n "${registry_pid:-}" ] && kill "$registry_pid" 2>/dev/null || true; [ "$rc" -eq 0 ] && rm -rf "$work" || echo "logs: $work" >&2' EXIT
 export AT_SPI_BUS_ADDRESS="$a11y"
+unset XDG_SESSION_ID
 
 pass=0
 fail=0
 failures=()
 
-# kind|expected|delay|mode|text
 cases=(
     'exact|hello world this is fine |10|paste|hello world this is fine '
     'exact|привет мир как дела |10|paste|привет мир как дела '
@@ -101,7 +91,9 @@ for case in "${cases[@]}"; do
     args=(x11 --daemon "$daemon" --delay "$delay")
     [ "$mode" = early ] && args+=(--early)
     args+=("$text")
-    received=$("$testbed" "${args[@]}" 2>/dev/null | sed -n 's/^received: //p' | tail -1)
+    case_log="$work/case-${pass}-${fail}.log"
+    timeout --kill-after=5 60 "$testbed" "${args[@]}" >"$case_log" 2>&1 || true
+    received=$(sed -n 's/^received: //p' "$case_log" | tail -1)
     ok=1
     # Length: the layout mapping is one character per key, so a shorter or
     # longer result means text was lost or duplicated.

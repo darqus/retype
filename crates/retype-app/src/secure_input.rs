@@ -71,19 +71,23 @@ impl SecureInputProvider for SharedSecureInput {
 
 /// Start the secure-input state for this session.
 ///
-/// No accessibility events are registered (see the module docs); the state is
-/// assumed not secure and the lock monitor keeps the lock screen covered.
+/// No accessibility events are registered (see the module docs). The lock
+/// state is `known` only after logind's initial `LockedHint` read succeeded.
 pub fn start() -> SharedSecureInput {
     let shared = SharedSecureInput::new();
-    shared.known.store(true, Ordering::Relaxed);
-    start_lock_monitor(Arc::clone(&shared.locked));
+    let has_session = std::env::var("XDG_SESSION_ID").is_ok_and(|id| !id.is_empty());
+    if !has_session {
+        // No logind session to follow (e.g. an isolated test session).
+        shared.known.store(true, Ordering::Relaxed);
+    }
+    start_lock_monitor(Arc::clone(&shared.locked), Arc::clone(&shared.known));
     shared
 }
 
 /// How often the session lock state is checked.
 /// Watch logind's LockedHint so the lock screen is treated as secure input
 /// even when AT-SPI does not report a password field.
-fn start_lock_monitor(locked: Arc<AtomicBool>) {
+fn start_lock_monitor(locked: Arc<AtomicBool>, known: Arc<AtomicBool>) {
     let Some(session) = std::env::var("XDG_SESSION_ID")
         .ok()
         .filter(|id| !id.is_empty())
@@ -93,7 +97,10 @@ fn start_lock_monitor(locked: Arc<AtomicBool>) {
     let _ = std::thread::Builder::new()
         .name("retype-lock".into())
         .spawn(move || loop {
-            futures_lite::future::block_on(follow_lock(&session, &locked));
+            futures_lite::future::block_on(follow_lock(&session, &locked, &known));
+            // While the lock state cannot be read it is UNKNOWN (fail closed),
+            // never optimistically "not locked".
+            known.store(false, Ordering::Relaxed);
             // The bus or logind went away; try again later.
             std::thread::sleep(LOCK_RETRY);
         });
@@ -103,7 +110,7 @@ fn start_lock_monitor(locked: Arc<AtomicBool>) {
 const LOCK_RETRY: Duration = Duration::from_secs(5);
 
 /// Follow the session's LockedHint property until the connection drops.
-async fn follow_lock(session: &str, locked: &AtomicBool) {
+async fn follow_lock(session: &str, locked: &AtomicBool, known: &AtomicBool) {
     let Ok(connection) = zbus::Connection::system().await else {
         return;
     };
@@ -120,6 +127,9 @@ async fn follow_lock(session: &str, locked: &AtomicBool) {
     };
     if let Ok(state) = session_proxy.get_property::<bool>("LockedHint").await {
         locked.store(state, Ordering::Relaxed);
+        known.store(true, Ordering::Relaxed);
+    } else {
+        return;
     }
     let mut changes = session_proxy
         .receive_property_changed::<bool>("LockedHint")
@@ -163,8 +173,10 @@ mod tests {
             .expect("export the fake session");
         let locked = Arc::new(AtomicBool::new(false));
         let thread_locked = Arc::clone(&locked);
+        let known = Arc::new(AtomicBool::new(false));
+        let thread_known = Arc::clone(&known);
         std::thread::spawn(move || {
-            futures_lite::future::block_on(follow_lock("1", &thread_locked));
+            futures_lite::future::block_on(follow_lock("1", &thread_locked, &thread_known));
         });
 
         // Wait for the initial property read and the signal subscription.

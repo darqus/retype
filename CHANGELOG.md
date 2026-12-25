@@ -198,6 +198,30 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Fast multi-word Wayland replacements no longer corrupt text: a latched
+  `force_paste` flag (plus non-empty `tail` from inter-word typing before the
+  120 ms quiet window) silently turned ordinary `layout-switch` runs into
+  asynchronous clipboard pastes via an X11-owned CLIPBOARD crossing XWayland.
+  Now paste is used only when `injection = paste` is configured, or the explicit
+  `force_paste` intent; an unconverted tail in `layout-switch` is preserved in
+  place by moving the caret left over the tail, replacing ONLY the converted
+  prefix by direct typing in the confirmed target group, and moving the caret
+  back over the tail. Explicit `injection = paste` replacements now sleep a
+  bounded 25 ms for XWayland's offer to reach Wayland clients and require the
+  target to actually read the staged clipboard within 400 ms (`ReadSignal`)
+  before returning `Replaced` — otherwise they return an error instead of a
+  false success and a stale clipboard paste. `Deferred.force_paste` latch
+  removed; `PendingSwitch` carries `tail` and `TextInjector` gains
+  `move_caret_right`.
+- Wayland uinput E2E test isolation hardened after finding that uinput devices
+  are read by the host compositor: test keyboards are named `Retype E2E*`, the
+  test virtual keyboard can be named via `RETYPE_UINPUT_NAME` (and is skipped
+  from capture), and before emitting any key the test asserts
+  `LIBINPUT_IGNORE_DEVICE=1` on the udev `event*` node AND scans `gnome-shell`
+  open fds to prove it has not opened the device. Added
+  `scripts/wayland-e2e-udev.sh install|remove` (temporary rule + 45 min
+  auto-removal timer). Multi-word profile and 56-phrase serial burst E2E tests
+  added.
 - Post-suspend freeze/non-switching on Wayland: keyboard reader threads no
   longer block forever in `evdev_read` on stale USB/Bluetooth fds — they use
   nonblocking `poll` (500 ms) plus a generation counter, and suspend/resume

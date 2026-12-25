@@ -217,7 +217,8 @@ Current in-development version: 0.1.0.
 - Settings layout: bottom actions (`Close` / primary `Save`) are now right-aligned
   with proper margins and the unsaved indicator on the left; scrollbars reserve
   their own lane instead of covering the `…` browse buttons and combo boxes on
-  the right; text labels are vertically aligned with their inputs; error labels
+  the right; browse buttons sit beside fields in a common-height right column;
+  text labels are vertically aligned with their inputs; error labels
   sit below the row instead of widening it off-screen. Fixed a false
   `Unsaved changes` state right after opening a page (`edits` cached untouched
   initial values).

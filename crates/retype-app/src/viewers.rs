@@ -112,6 +112,68 @@ fn plain_page<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) {
         .show(ui, add);
 }
 
+fn empty_card(
+    ui: &mut egui::Ui,
+    title: &str,
+    body: &str,
+    primary_label: &str,
+    secondary_label: Option<&str>,
+) -> (bool, bool) {
+    let mut primary = false;
+    let mut secondary = false;
+    let panel_bg = ui.visuals().panel_fill;
+    egui::CentralPanel::default()
+        .frame(
+            egui::Frame::new()
+                .fill(panel_bg)
+                .inner_margin(egui::Margin::symmetric(16, 12)),
+        )
+        .show(ui, |ui| {
+            ui.add_space(64.0);
+            ui.vertical_centered(|ui| {
+                egui::Frame::new()
+                    .fill(ui.visuals().faint_bg_color)
+                    .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+                    .corner_radius(10.0)
+                    .inner_margin(egui::Margin::same(22))
+                    .show(ui, |ui| {
+                        ui.set_width(480.0);
+                        ui.heading(title);
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(body).color(ui.visuals().weak_text_color()),
+                            )
+                            .wrap(),
+                        );
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if primary_button(ui, primary_label).clicked() {
+                                primary = true;
+                            }
+                            if let Some(label) = secondary_label {
+                                if action_button(ui, label).clicked() {
+                                    secondary = true;
+                                }
+                            }
+                        });
+                    });
+            });
+        });
+    (primary, secondary)
+}
+
+fn reload_history_into(app: &mut HistoryApp) {
+    match read_history_unlocked(&app.config, history_password().as_deref()) {
+        Ok(history) => {
+            app.history = history;
+            app.load_error = None;
+            app.refresh_filter();
+        }
+        Err(error) => app.load_error = Some(error),
+    }
+}
+
 fn status_line(ui: &mut egui::Ui, status: &Option<(String, bool)>) {
     if let Some((text, is_error)) = status {
         let color = if *is_error {
@@ -630,20 +692,13 @@ impl eframe::App for HistoryApp {
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut self.query)
                             .hint_text(t(language, "Filter entries...", "Фильтр записей..."))
-                            .desired_width((ui.available_width() - 230.0).max(140.0)),
+                            .desired_width((ui.available_width() - 340.0).max(120.0)),
                     );
                     if field.changed() {
                         self.refresh_filter();
                     }
                     if action_button(ui, t(language, "Refresh", "Обновить")).clicked() {
-                        match read_history_unlocked(&self.config, history_password().as_deref()) {
-                            Ok(history) => {
-                                self.history = history;
-                                self.load_error = None;
-                                self.refresh_filter();
-                            }
-                            Err(error) => self.load_error = Some(error),
-                        }
+                        reload_history_into(self);
                     }
                     ui.add_enabled_ui(!self.history.is_empty(), |ui| {
                         if action_button(ui, t(language, "Clear all", "Очистить всё")).clicked()
@@ -651,6 +706,9 @@ impl eframe::App for HistoryApp {
                             self.confirm_clear = true;
                         }
                     });
+                    if action_button(ui, t(language, "Settings", "Настройки")).clicked() {
+                        crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                    }
                 });
                 if let Some(error) = &self.load_error {
                     ui.label(
@@ -668,129 +726,173 @@ impl eframe::App for HistoryApp {
                 ui.add_space(4.0);
             });
 
-        egui::Panel::left("history-list")
-            .resizable(false)
-            .exact_size(370.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(panel_bg)
-                    .inner_margin(egui::Margin::symmetric(14, 10)),
-            )
-            .show(ui, |ui| {
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} {}",
-                        t(language, "Entries:", "Записей:"),
-                        self.filtered.len()
-                    ))
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
-                );
-                ui.separator();
-                if self.filtered.is_empty() {
-                    ui.add_space(24.0);
-                    ui.label(t(
-                        language,
-                        if self.history.is_empty() {
-                            "Clipboard history is empty."
-                        } else {
-                            "No entries match the filter."
-                        },
-                        if self.history.is_empty() {
-                            "История буфера пуста."
-                        } else {
-                            "По фильтру ничего не найдено."
-                        },
-                    ));
-                    return;
+        if self.filtered.is_empty() {
+            let (title, body, primary_label, secondary_label) = if self.history.is_empty() {
+                if !self.config.clipboard_history {
+                    (
+                        t(language, "Clipboard history is off", "История буфера выключена"),
+                        t(
+                            language,
+                            "Retype is not recording clipboard entries. Enable history in Settings to start keeping copied text here.",
+                            "Retype сейчас не запоминает скопированный текст. Включите историю в настройках, и скопированные строки будут появляться здесь.",
+                        ),
+                        t(language, "Open history settings", "Открыть настройки истории"),
+                        Some(t(language, "Refresh", "Обновить")),
+                    )
+                } else {
+                    (
+                        t(language, "Clipboard history is empty", "История буфера пуста"),
+                        t(
+                            language,
+                            "History is enabled, but nothing has been copied yet. Copy any text and click Refresh.",
+                            "История включена, но скопированного текста пока не было. Скопируйте что-нибудь и нажмите «Обновить».",
+                        ),
+                        t(language, "Refresh", "Обновить"),
+                        Some(t(language, "Open settings", "Открыть настройки")),
+                    )
                 }
-                let count = self.filtered.len();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show_rows(ui, 32.0, count, |ui, rows| {
-                        for row in rows {
-                            let index = self.filtered[row];
-                            let preview_text =
-                                self.history.get(index).map(preview).unwrap_or_default();
-                            let label = format!("{}. {}", index + 1, preview_text);
-                            if ui
-                                .add(
-                                    egui::Button::selectable(self.selected == Some(index), label)
-                                        .truncate(),
-                                )
-                                .clicked()
-                            {
-                                self.selected = Some(index);
-                            }
-                        }
-                    });
-            });
-
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(panel_bg)
-                    .inner_margin(egui::Margin::symmetric(16, 12)),
-            )
-            .show(ui, |ui| {
-                let Some(text) = self.selected_text() else {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(100.0);
-                        ui.label(
-                            egui::RichText::new(t(
-                                language,
-                                "Select an entry on the left to see its full text and actions.",
-                                "Выберите запись слева, чтобы увидеть текст и действия с ней.",
-                            ))
-                            .color(ui.visuals().weak_text_color()),
-                        );
-                    });
-                    return;
-                };
-                ui.label(
-                    egui::RichText::new(t(language, "Selected entry", "Выбранная запись")).strong(),
-                );
-                ui.add_space(4.0);
-                egui::Frame::new()
-                    .fill(ui.visuals().faint_bg_color)
-                    .corner_radius(6.0)
-                    .inner_margin(egui::Margin::same(12))
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .max_height(300.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.add(egui::Label::new(&text).wrap());
-                            });
-                    });
-                ui.add_space(10.0);
-                ui.horizontal_wrapped(|ui| {
-                    if primary_button(ui, t(language, "Copy to clipboard", "Скопировать в буфер"))
-                        .clicked()
-                    {
-                        self.do_copy();
-                    }
-                    action_button(ui, t(language, "Convert layout", "Сменить раскладку"))
-                        .clicked()
-                        .then(|| self.do_transform(ClipboardTool::Convert));
-                    action_button(ui, t(language, "Transliterate", "Транслитерировать"))
-                        .clicked()
-                        .then(|| self.do_transform(ClipboardTool::Transliterate));
-                    action_button(ui, t(language, "Save to diary", "Сохранить в дневник"))
-                        .clicked()
-                        .then(|| self.save_to_diary());
-                });
-                status_line(ui, &self.status);
-                ui.label(
-                    egui::RichText::new(t(
+            } else {
+                (
+                    t(language, "Nothing found", "Ничего не найдено"),
+                    t(
                         language,
-                        "Conversions add the result to the history instead of replacing the original.",
-                        "Преобразования добавляют результат в историю, не меняя исходную запись.",
-                    ))
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
-                );
-            });
+                        "No entries match the current filter. Try another word or reset the filter.",
+                        "Под текущий фильтр записи не подходят. Попробуйте другое слово или сбросьте фильтр.",
+                    ),
+                    t(language, "Clear filter", "Сбросить фильтр"),
+                    None,
+                )
+            };
+            let (primary, secondary) = empty_card(ui, title, body, primary_label, secondary_label);
+            if primary {
+                if self.history.is_empty() {
+                    if !self.config.clipboard_history {
+                        crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                    } else {
+                        reload_history_into(self);
+                    }
+                } else {
+                    self.query.clear();
+                    self.refresh_filter();
+                }
+            }
+            if secondary {
+                if self.history.is_empty() && !self.config.clipboard_history {
+                    reload_history_into(self);
+                } else {
+                    crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                }
+            }
+        } else {
+            egui::Panel::left("history-list")
+                .resizable(false)
+                .exact_size(370.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(panel_bg)
+                        .inner_margin(egui::Margin::symmetric(14, 10)),
+                )
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} {}",
+                            t(language, "Entries:", "Записей:"),
+                            self.filtered.len()
+                        ))
+                        .small()
+                        .color(ui.visuals().weak_text_color()),
+                    );
+                    ui.separator();
+                    let count = self.filtered.len();
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show_rows(ui, 32.0, count, |ui, rows| {
+                            for row in rows {
+                                let index = self.filtered[row];
+                                let preview_text =
+                                    self.history.get(index).map(preview).unwrap_or_default();
+                                let label = format!("{}. {}", index + 1, preview_text);
+                                if ui
+                                    .add(
+                                        egui::Button::selectable(
+                                            self.selected == Some(index),
+                                            label,
+                                        )
+                                        .truncate(),
+                                    )
+                                    .clicked()
+                                {
+                                    self.selected = Some(index);
+                                }
+                            }
+                        });
+                });
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(panel_bg)
+                        .inner_margin(egui::Margin::symmetric(16, 12)),
+                )
+                .show(ui, |ui| {
+                    let Some(text) = self.selected_text() else {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(100.0);
+                            ui.label(
+                                egui::RichText::new(t(
+                                    language,
+                                    "Select an entry on the left to see its full text and actions.",
+                                    "Выберите запись слева, чтобы увидеть текст и действия с ней.",
+                                ))
+                                .color(ui.visuals().weak_text_color()),
+                            );
+                        });
+                        return;
+                    };
+                    ui.label(
+                        egui::RichText::new(t(language, "Selected entry", "Выбранная запись")).strong(),
+                    );
+                    ui.add_space(4.0);
+                    egui::Frame::new()
+                        .fill(ui.visuals().faint_bg_color)
+                        .corner_radius(6.0)
+                        .inner_margin(egui::Margin::same(12))
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .max_height(300.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.add(egui::Label::new(&text).wrap());
+                                });
+                        });
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if primary_button(ui, t(language, "Copy to clipboard", "Скопировать в буфер"))
+                            .clicked()
+                        {
+                            self.do_copy();
+                        }
+                        action_button(ui, t(language, "Convert layout", "Сменить раскладку"))
+                            .clicked()
+                            .then(|| self.do_transform(ClipboardTool::Convert));
+                        action_button(ui, t(language, "Transliterate", "Транслитерировать"))
+                            .clicked()
+                            .then(|| self.do_transform(ClipboardTool::Transliterate));
+                        action_button(ui, t(language, "Save to diary", "Сохранить в дневник"))
+                            .clicked()
+                            .then(|| self.save_to_diary());
+                    });
+                    status_line(ui, &self.status);
+                    ui.label(
+                        egui::RichText::new(t(
+                            language,
+                            "Conversions add the result to the history instead of replacing the original.",
+                            "Преобразования добавляют результат в историю, не меняя исходную запись.",
+                        ))
+                        .small()
+                        .color(ui.visuals().weak_text_color()),
+                    );
+                });
+        }
 
         self.show_clear_modal(&ctx);
         close_requested(&ctx, self.confirm_clear);
@@ -1206,7 +1308,7 @@ impl eframe::App for DiaryApp {
                     let field = ui.add(
                         egui::TextEdit::singleline(&mut self.search)
                             .hint_text(t(language, "Search the diary...", "Поиск по дневнику..."))
-                            .desired_width((ui.available_width() - 300.0).max(160.0)),
+                            .desired_width((ui.available_width() - 420.0).max(140.0)),
                     );
                     if field.changed() {
                         self.refresh_filter();
@@ -1214,9 +1316,15 @@ impl eframe::App for DiaryApp {
                     if action_button(ui, t(language, "Export", "Экспорт")).clicked() {
                         self.export = Some(ExportDialog::new());
                     }
-                    if action_button(ui, t(language, "Clear diary", "Очистить дневник")).clicked()
-                    {
-                        self.confirm_clear = true;
+                    ui.add_enabled_ui(!self.diary.is_empty(), |ui| {
+                        if action_button(ui, t(language, "Clear diary", "Очистить дневник"))
+                            .clicked()
+                        {
+                            self.confirm_clear = true;
+                        }
+                    });
+                    if action_button(ui, t(language, "Settings", "Настройки")).clicked() {
+                        crate::daemon::open_settings_window(Some("Clipboard and diary"));
                     }
                 });
                 ui.horizontal(|ui| {
@@ -1275,129 +1383,167 @@ impl eframe::App for DiaryApp {
                 ui.add_space(4.0);
             });
 
-        egui::Panel::left("diary-list")
-            .resizable(false)
-            .exact_size(410.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(panel_bg)
-                    .inner_margin(egui::Margin::symmetric(14, 10)),
-            )
-            .show(ui, |ui| {
-                if self.filtered.is_empty() {
-                    ui.add_space(24.0);
-                    ui.label(t(
-                        language,
-                        if self.diary.is_empty() {
-                            "No records yet. Enable the diary in Settings -> Clipboard and diary."
-                        } else {
-                            "No records match the current filters."
-                        },
-                        if self.diary.is_empty() {
-                            "Записей пока нет. Включите дневник в настройках «Буфер и дневник»."
-                        } else {
-                            "По текущим фильтрам записей не найдено."
-                        },
-                    ));
-                    return;
+        if self.filtered.is_empty() {
+            let (title, body, primary_label, secondary_label) = if self.diary.is_empty() {
+                if !self.config.diary {
+                    (
+                        t(language, "Typing diary is off", "Дневник выключен"),
+                        t(
+                            language,
+                            "Retype is not keeping a diary. Enable it in Settings -> Clipboard and diary; password-like lines are skipped by default.",
+                            "Дневник сейчас не ведётся. Включите его в настройках «Буфер и дневник» — строки, похожие на пароли, пропускаются по умолчанию.",
+                        ),
+                        t(language, "Open diary settings", "Открыть настройки дневника"),
+                        None,
+                    )
+                } else {
+                    (
+                        t(language, "Diary is empty", "Дневник пока пуст"),
+                        t(
+                            language,
+                            "The diary is enabled, but no lines have been recorded yet. Write a line of text or save an entry from clipboard history.",
+                            "Дневник включён, но записей пока нет. Наберите строку текста или сохраните запись из истории буфера.",
+                        ),
+                        t(language, "Open settings", "Открыть настройки"),
+                        None,
+                    )
                 }
-                let count = self.filtered.len();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, false])
-                    .show_rows(ui, 32.0, count, |ui, rows| {
-                        for row in rows {
-                            let index = self.filtered[row];
-                            let record = &self.diary.records()[index];
-                            let label =
-                                format!("{}  {}", stamp(record.timestamp), preview(&record.text));
-                            if ui
-                                .add(
-                                    egui::Button::selectable(self.selected == Some(index), label)
+            } else {
+                (
+                    t(language, "No matching records", "Записей не найдено"),
+                    t(
+                        language,
+                        "No diary records match the current search or date filter.",
+                        "По текущему запросу или фильтру дат записи не найдены.",
+                    ),
+                    t(language, "Reset filters", "Сбросить фильтры"),
+                    None,
+                )
+            };
+            let (primary, _secondary) = empty_card(ui, title, body, primary_label, secondary_label);
+            if primary {
+                if self.diary.is_empty() {
+                    crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                } else {
+                    self.query_reset();
+                }
+            }
+        } else {
+            egui::Panel::left("diary-list")
+                .resizable(false)
+                .exact_size(410.0)
+                .frame(
+                    egui::Frame::new()
+                        .fill(panel_bg)
+                        .inner_margin(egui::Margin::symmetric(14, 10)),
+                )
+                .show(ui, |ui| {
+                    let count = self.filtered.len();
+                    egui::ScrollArea::vertical()
+                        .auto_shrink([false, false])
+                        .show_rows(ui, 32.0, count, |ui, rows| {
+                            for row in rows {
+                                let index = self.filtered[row];
+                                let record = &self.diary.records()[index];
+                                let label = format!(
+                                    "{}  {}",
+                                    stamp(record.timestamp),
+                                    preview(&record.text)
+                                );
+                                if ui
+                                    .add(
+                                        egui::Button::selectable(
+                                            self.selected == Some(index),
+                                            label,
+                                        )
                                         .truncate(),
-                                )
-                                .clicked()
-                            {
-                                self.selected = Some(index);
+                                    )
+                                    .clicked()
+                                {
+                                    self.selected = Some(index);
+                                }
                             }
-                        }
-                    });
-            });
-
-        egui::CentralPanel::default()
-            .frame(
-                egui::Frame::new()
-                    .fill(panel_bg)
-                    .inner_margin(egui::Margin::symmetric(16, 12)),
-            )
-            .show(ui, |ui| {
-                let Some(record) = self.selected_record().cloned() else {
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(100.0);
-                        ui.label(
-                            egui::RichText::new(t(
-                                language,
-                                "Select a record on the left to read it in full.",
-                                "Выберите запись слева, чтобы прочитать её целиком.",
-                            ))
-                            .color(ui.visuals().weak_text_color()),
-                        );
-                    });
-                    return;
-                };
-                card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            egui::RichText::new(stamp(record.timestamp))
-                                .strong()
-                                .size(16.0),
-                        );
-                        if let Some(app) = record.application.as_deref().filter(|s| !s.is_empty()) {
+                        });
+                });
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(panel_bg)
+                        .inner_margin(egui::Margin::symmetric(16, 12)),
+                )
+                .show(ui, |ui| {
+                    let Some(record) = self.selected_record().cloned() else {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(100.0);
                             ui.label(
-                                egui::RichText::new(format!("· {app}"))
+                                egui::RichText::new(t(
+                                    language,
+                                    "Select a record on the left to read it in full.",
+                                    "Выберите запись слева, чтобы прочитать её целиком.",
+                                ))
+                                .color(ui.visuals().weak_text_color()),
+                            );
+                        });
+                        return;
+                    };
+                    card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(stamp(record.timestamp))
+                                    .strong()
+                                    .size(16.0),
+                            );
+                            if let Some(app) =
+                                record.application.as_deref().filter(|s| !s.is_empty())
+                            {
+                                ui.label(
+                                    egui::RichText::new(format!("· {app}"))
+                                        .color(ui.visuals().weak_text_color()),
+                                );
+                            }
+                        });
+                        if let Some(window) = record.window.as_deref().filter(|s| !s.is_empty()) {
+                            ui.label(
+                                egui::RichText::new(window)
+                                    .small()
                                     .color(ui.visuals().weak_text_color()),
                             );
                         }
+                        ui.add_space(8.0);
+                        egui::ScrollArea::vertical()
+                            .max_height(360.0)
+                            .auto_shrink([false, true])
+                            .show(ui, |ui| {
+                                ui.add(egui::Label::new(&record.text).wrap());
+                            });
                     });
-                    if let Some(window) = record.window.as_deref().filter(|s| !s.is_empty()) {
-                        ui.label(
-                            egui::RichText::new(window)
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                        );
-                    }
-                    ui.add_space(8.0);
-                    egui::ScrollArea::vertical()
-                        .max_height(360.0)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            ui.add(egui::Label::new(&record.text).wrap());
-                        });
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if primary_button(ui, t(language, "Copy text", "Скопировать текст"))
+                            .clicked()
+                        {
+                            self.status = Some(match copy_text(&record.text) {
+                                Ok(()) => (
+                                    t(language, "Copied to clipboard", "Скопировано в буфер")
+                                        .to_string(),
+                                    false,
+                                ),
+                                Err(error) => (error, true),
+                            });
+                        }
+                    });
+                    status_line(ui, &self.status);
+                    ui.label(
+                        egui::RichText::new(t(
+                            language,
+                            "Filter by text or by a single date / date range above.",
+                            "Используйте поиск по тексту или фильтр по дате / периоду выше.",
+                        ))
+                        .small()
+                        .color(ui.visuals().weak_text_color()),
+                    );
                 });
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    if primary_button(ui, t(language, "Copy text", "Скопировать текст")).clicked()
-                    {
-                        self.status = Some(match copy_text(&record.text) {
-                            Ok(()) => (
-                                t(language, "Copied to clipboard", "Скопировано в буфер")
-                                    .to_string(),
-                                false,
-                            ),
-                            Err(error) => (error, true),
-                        });
-                    }
-                });
-                status_line(ui, &self.status);
-                ui.label(
-                    egui::RichText::new(t(
-                        language,
-                        "Filter by text or by a single date / date range above.",
-                        "Используйте поиск по тексту или фильтр по дате / периоду выше.",
-                    ))
-                    .small()
-                    .color(ui.visuals().weak_text_color()),
-                );
-            });
+        }
 
         self.show_modals(&ctx);
         close_requested(&ctx, self.confirm_clear || self.export.is_some());

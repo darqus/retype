@@ -276,92 +276,101 @@ fn parse_args(args: Vec<String>) -> Result<Cli, String> {
         positionals: Vec::new(),
     };
     let mut index = 0;
+    let mut command_chosen = false;
     while index < args.len() {
-        match args[index].as_str() {
-            "run" => cli.command = Command::Run,
-            "x11" | "--x11" => cli.command = Command::RunX11,
-            "wayland" | "--wayland-input" => cli.command = Command::RunWayland,
-            // Internal: the IBus engine process. Everything after the command
-            // belongs to it (--ibus is passed by ibus-daemon).
-            "ibus-engine" => {
-                cli.command = Command::IbusEngine;
-                cli.positionals.extend(args[index + 1..].iter().cloned());
-                break;
-            }
-            "convert" => cli.command = Command::Convert,
-            "detect" => cli.command = Command::Detect,
-            "translit" => cli.command = Command::Translit,
-            "case" => cli.command = Command::InvertCase,
-            "number" => cli.command = Command::Number,
-            "clipboard" => cli.command = Command::Clipboard,
-            "history" => cli.command = Command::History,
-            "diary" => cli.command = Command::Diary,
-            "config" => cli.command = Command::Config,
-            "rules" => cli.command = Command::Rules,
-            "snippets" => cli.command = Command::Snippets,
-            "suggestions" => cli.command = Command::Suggestions,
-            "input-access" => cli.command = Command::InputAccess,
-            "layout" => cli.command = Command::Layout,
-            "layouts" => cli.command = Command::Layouts,
-            "update" => cli.command = Command::Update,
-            "reload" => cli.command = Command::Reload,
-            "data" => cli.command = Command::Data,
-            "sound" => cli.command = Command::Sound,
-            "search" => cli.command = Command::Search,
-            "verify" => cli.command = Command::Verify,
-            "words" => cli.command = Command::Words,
-            "--settings" | "settings" => cli.command = Command::Settings,
-            "--diagnose" | "diagnose" => cli.command = Command::Diagnose,
-            "--autostart-enable" | "autostart-enable" => cli.command = Command::AutostartEnable,
-            "--autostart-disable" | "autostart-disable" => cli.command = Command::AutostartDisable,
-            "--autostart-status" | "autostart-status" => cli.command = Command::AutostartStatus,
-            "--version" | "version" => cli.command = Command::Version,
-            "--help" | "help" | "-h" => cli.command = Command::Help,
-            "--config" => {
-                index += 1;
-                let path = args
-                    .get(index)
-                    .ok_or_else(|| "`--config` needs a path".to_string())?;
-                cli.config_path = Some(PathBuf::from(path));
-            }
-            other if other.starts_with("--config=") => {
-                let path = &other["--config=".len()..];
-                if path.is_empty() {
-                    return Err("`--config` needs a path".to_string());
-                }
-                cli.config_path = Some(PathBuf::from(path));
-            }
-            other
-                if matches!(
-                    cli.command,
-                    Command::Convert
-                        | Command::Detect
-                        | Command::Translit
-                        | Command::InvertCase
-                        | Command::Number
-                        | Command::Clipboard
-                        | Command::History
-                        | Command::Diary
-                        | Command::Config
-                        | Command::Rules
-                        | Command::Snippets
-                        | Command::Suggestions
-                        | Command::InputAccess
-                        | Command::Layout
-                        | Command::Layouts
-                        | Command::Update
-                        | Command::Sound
-                        | Command::Search
-                        | Command::Data
-                        | Command::Words
-                        | Command::Settings
-                ) =>
-            {
-                cli.positionals.push(other.to_string());
-            }
-            other => return Err(format!("unknown argument `{other}`")),
+        let token = args[index].as_str();
+        if token == "--config" {
+            index += 1;
+            let path = args
+                .get(index)
+                .ok_or_else(|| "`--config` needs a path".to_string())?;
+            cli.config_path = Some(PathBuf::from(path));
+            index += 1;
+            continue;
         }
-        index += 1;
+        if let Some(path) = token.strip_prefix("--config=") {
+            if path.is_empty() {
+                return Err("`--config` needs a path".to_string());
+            }
+            cli.config_path = Some(PathBuf::from(path));
+            index += 1;
+            continue;
+        }
+        if !command_chosen {
+            let selected = match token {
+                "run" => Command::Run,
+                "x11" | "--x11" => Command::RunX11,
+                "wayland" | "--wayland-input" => Command::RunWayland,
+                "ibus-engine" => {
+                    cli.command = Command::IbusEngine;
+                    cli.positionals.extend(args[index + 1..].iter().cloned());
+                    break;
+                }
+                "convert" => Command::Convert,
+                "detect" => Command::Detect,
+                "translit" => Command::Translit,
+                "case" => Command::InvertCase,
+                "number" => Command::Number,
+                "clipboard" => Command::Clipboard,
+                "history" => Command::History,
+                "diary" => Command::Diary,
+                "config" => Command::Config,
+                "rules" => Command::Rules,
+                "snippets" => Command::Snippets,
+                "suggestions" => Command::Suggestions,
+                "input-access" => Command::InputAccess,
+                "layout" => Command::Layout,
+                "layouts" => Command::Layouts,
+                "update" => Command::Update,
+                "reload" => Command::Reload,
+                "data" => Command::Data,
+                "sound" => Command::Sound,
+                "search" => Command::Search,
+                "verify" => Command::Verify,
+                "words" => Command::Words,
+                "--settings" | "settings" => Command::Settings,
+                "--diagnose" | "diagnose" => Command::Diagnose,
+                "--autostart-enable" | "autostart-enable" => Command::AutostartEnable,
+                "--autostart-disable" | "autostart-disable" => Command::AutostartDisable,
+                "--autostart-status" | "autostart-status" => Command::AutostartStatus,
+                "--version" | "version" => Command::Version,
+                "--help" | "help" | "-h" => Command::Help,
+                other => return Err(format!("unknown argument `{other}`")),
+            };
+            cli.command = selected;
+            command_chosen = true;
+            index += 1;
+            continue;
+        }
+        if matches!(
+            cli.command,
+            Command::Convert
+                | Command::Detect
+                | Command::Translit
+                | Command::InvertCase
+                | Command::Number
+                | Command::Clipboard
+                | Command::History
+                | Command::Diary
+                | Command::Config
+                | Command::Rules
+                | Command::Snippets
+                | Command::Suggestions
+                | Command::InputAccess
+                | Command::Layout
+                | Command::Layouts
+                | Command::Update
+                | Command::Sound
+                | Command::Search
+                | Command::Data
+                | Command::Words
+                | Command::Settings
+        ) {
+            cli.positionals.push(token.to_string());
+            index += 1;
+        } else {
+            return Err(format!("unknown argument `{token}`"));
+        }
     }
     Ok(cli)
 }
@@ -477,6 +486,44 @@ mod tests {
     use retype_agent::{Agent, AgentAction};
     use retype_config::Config;
     use retype_platform::Key;
+
+    #[test]
+    fn subcommand_words_inside_positionals_do_not_switch_command() {
+        for (args, expected_pos) in [
+            (vec!["config", "get", "diary"], vec!["get", "diary"]),
+            (
+                vec!["config", "set", "diary", "true"],
+                vec!["set", "diary", "true"],
+            ),
+            (vec!["convert", "en", "diary"], vec!["en", "diary"]),
+            (
+                vec!["search", "history", "of", "config"],
+                vec!["history", "of", "config"],
+            ),
+            (vec!["diary", "search", "config"], vec!["search", "config"]),
+        ] {
+            let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
+            let cli = parse_args(argv).unwrap();
+            assert_eq!(
+                cli.positionals, expected_pos,
+                "positionals must not be reparsed as subcommands"
+            );
+        }
+        let cli = parse_args(vec![
+            "--config".into(),
+            "/tmp/retype-test.conf".into(),
+            "config".into(),
+            "get".into(),
+            "search".into(),
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::Config));
+        assert_eq!(
+            cli.config_path,
+            Some(PathBuf::from("/tmp/retype-test.conf"))
+        );
+        assert_eq!(cli.positionals, vec!["get", "search"]);
+    }
 
     #[test]
     fn rules_command_parses_positionals() {

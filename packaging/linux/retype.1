@@ -287,6 +287,11 @@ Wayland keyboard capture and hotplug to those devices only.
 Exact value 1 opts in to AT-SPI field-text queries on Linux; off by default
 because queries can stall the focused application's main loop.
 .TP
+.B RETYPE_UINPUT_NAME
+Optional name for the Wayland virtual uinput keyboard (default: Retype virtual
+keyboard). Mostly for isolated tests that pair it with a LIBINPUT_IGNORE_DEVICE
+udev rule.
+.TP
 .B RETYPE_UPDATE_KEY
 Public Ed25519 key embedded at build time for update verification.
 .TP

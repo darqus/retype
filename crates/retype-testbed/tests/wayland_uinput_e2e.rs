@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode};
 
-const PHYS_NAME: &str = "Retype E2E Physical Keyboard";
-const RETYPE_VKBD_NAME: &str = "Retype virtual keyboard";
+const TEST_VKBD_NAME: &str = "Retype E2E Virtual Keyboard";
+static RIG_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 const KEY_BACKSPACE: u16 = 14;
 const KEY_SPACE: u16 = 57;
 const KEY_LEFTSHIFT: u16 = 42;
@@ -69,10 +69,13 @@ const KEYS: &[(u16, char, char, char, char)] = &[
 
 struct SimState {
     text: String,
+    caret: usize,
     group: usize,
     shift: bool,
     ctrl: bool,
     meta: bool,
+    /// (source index, keycode) for each press, used only on failure dumps.
+    presses: Vec<(usize, u16)>,
 }
 
 struct Rig {
@@ -87,26 +90,32 @@ struct Rig {
     consumer_join: Option<thread::JoinHandle<()>>,
     physical: Option<VirtualDevice>,
     phys_path: PathBuf,
+    pre_vkbd: std::collections::HashSet<PathBuf>,
     display: String,
     daemon_path: PathBuf,
 }
 
 impl Rig {
     fn new(injection: &str, auto_switch: bool) -> Self {
+        Self::with_profile(injection, auto_switch, false)
+    }
+
+    fn with_profile(injection: &str, auto_switch: bool, user_profile: bool) -> Self {
         assert!(
             std::env::var_os("CI").is_some()
                 || std::env::var_os("RETYPE_WAYLAND_E2E_ISOLATED").is_some(),
-            "uinput keyboards are global kernel input devices: run this test only on a \
-             headless CI runner or with LIBINPUT_IGNORE_DEVICE udev isolation \
-             (RETYPE_WAYLAND_E2E_ISOLATED=1)"
+            "uinput keyboards are global kernel input devices: run only on headless CI \
+             or with LIBINPUT_IGNORE_DEVICE udev isolation (RETYPE_WAYLAND_E2E_ISOLATED=1)"
         );
         assert!(
             Path::new("/dev/uinput").exists(),
             "/dev/uinput is required for the Wayland E2E test"
         );
+        let seq = RIG_SEQ.fetch_add(1, Ordering::Relaxed);
         let work = std::env::temp_dir().join(format!(
-            "retype-wayland-e2e-{}-{}",
+            "retype-wayland-e2e-{}-{}-{}",
             std::process::id(),
+            seq,
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())
@@ -121,7 +130,7 @@ impl Rig {
         fs::create_dir_all(work.join("home")).unwrap();
 
         let cfg = work.join("config.conf");
-        write_config(&cfg, injection, auto_switch);
+        write_config(&cfg, injection, auto_switch, user_profile);
 
         let (display, xvfb) = start_xvfb();
 
@@ -136,28 +145,46 @@ impl Rig {
             KEY_LEFTMETA,
             KEY_SPACE,
             KEY_7,
+            53,
             KeyCode::KEY_ENTER.code(),
         ] {
             keys.insert(KeyCode(code));
         }
-        let physical = VirtualDevice::builder()
+        let phys_name = format!(
+            "Retype E2E Keyboard {}",
+            std::process::id() * 100 + seq as u32
+        );
+        let mut physical = VirtualDevice::builder()
             .expect("open /dev/uinput")
-            .name(PHYS_NAME)
+            .name(&phys_name)
             .with_keys(&keys)
             .expect("set keys")
             .build()
             .expect("build physical virtual keyboard");
 
-        let phys_path = wait_for_device_path(PHYS_NAME, Duration::from_secs(5));
-        // Verify this process can open the node (Retype runs as the same uid).
+        let phys_path = event_node_of(&mut physical);
+        assert!(
+            phys_path.exists(),
+            "physical node missing at {}",
+            phys_path.display()
+        );
+        // Hard gate before a single key is ever sent: prove libinput/GNOME
+        // cannot see or open this test keyboard.
+        assert_invisible_to_gnome(&phys_path);
         let _probe = evdev::Device::open(&phys_path).expect("open created physical device");
+
+        let pre_vkbd = evdev::enumerate()
+            .filter(|(_, d)| d.name() == Some(TEST_VKBD_NAME))
+            .map(|(p, _)| p)
+            .collect();
 
         write_atomic(&runtime.join("retype-layout"), "0\n");
         write_atomic(
             &runtime.join("retype-focus"),
             &format!(
-                "app=retype-e2e\npid={}\nid=1001\ntitle=e2e target\n",
-                std::process::id()
+                "app=retype-e2e\npid={}\nid={}\ntitle=e2e target\n",
+                std::process::id(),
+                1000 + seq
             ),
         );
 
@@ -178,6 +205,7 @@ impl Rig {
             consumer_join: None,
             physical: Some(physical),
             phys_path,
+            pre_vkbd,
             display,
             daemon_path,
         };
@@ -216,14 +244,21 @@ impl Rig {
                 "RETYPE_EVDEV_DEVICES",
                 self.phys_path.to_string_lossy().as_ref(),
             )
+            .env("RETYPE_UINPUT_NAME", TEST_VKBD_NAME)
             .env_remove("XDG_SESSION_ID")
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("WAYLAND_SOCKET")
             .env_remove("RETYPE_DEBUG")
+            .env_remove("RETYPE_DEBUG_TEXT")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if std::env::var_os("RETYPE_TEST_DEBUG").is_some() {
+            command
+                .env("RETYPE_DEBUG", "1")
+                .env("RETYPE_DEBUG_TEXT", "1");
+        }
         command.process_group(0);
         let mut child = command
             .spawn()
@@ -267,16 +302,38 @@ impl Rig {
     }
 
     fn start_consumer(&mut self) {
-        let vkbd_path = wait_for_device_path(RETYPE_VKBD_NAME, Duration::from_secs(5));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let vkbd_path = loop {
+            if let Some(path) = evdev::enumerate()
+                .filter(|(_, d)| d.name() == Some(TEST_VKBD_NAME))
+                .map(|(p, _)| p)
+                .find(|p| !self.pre_vkbd.contains(p))
+            {
+                break path;
+            }
+            if Instant::now() >= deadline {
+                let names: Vec<String> = evdev::enumerate()
+                    .filter_map(|(p, d)| d.name().map(|n| format!("{n} ({})", p.display())))
+                    .collect();
+                panic!(
+                    "test Retype virtual keyboard did not appear\ndaemon log:\n{}\nevdev names: {names:#?}",
+                    self.log_string()
+                );
+            }
+            thread::sleep(Duration::from_millis(50));
+        };
+        assert_invisible_to_gnome(&vkbd_path);
         let phys_dev = evdev::Device::open(&self.phys_path).expect("open phys for consumer");
         let vkbd_dev = evdev::Device::open(&vkbd_path).expect("open Retype vkbd for consumer");
 
         let state = Arc::new(Mutex::new(SimState {
             text: String::new(),
+            caret: 0,
             group: 0,
             shift: false,
             ctrl: false,
             meta: false,
+            presses: Vec::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
         let thread_state = Arc::clone(&state);
@@ -520,20 +577,26 @@ fn wayland_backend_converts_and_preserves_input() {
     rig.stop_daemon_gracefully();
 }
 
-fn write_config(path: &Path, injection: &str, auto_switch: bool) {
+fn write_config(path: &Path, injection: &str, auto_switch: bool, user_profile: bool) {
+    let (autocorrect, shift_switch, alt_tap_undo) = if user_profile {
+        ("true", "true", "true")
+    } else {
+        ("false", "false", "false")
+    };
     let text = format!(
         "version = 1\n\
          auto-switch = {auto_switch}\n\
-         autocorrect = false\n\
-         autocorrect-caps = false\n\
+         autocorrect = {autocorrect}\n\
+         autocorrect-caps = {autocorrect}\n\
          autocorrect-abbreviations = false\n\
          sound = false\n\
          indicator = false\n\
          floating-indicator = false\n\
-         shift-switch = false\n\
-         alt-tap-undo = false\n\
+         shift-switch = {shift_switch}\n\
+         alt-tap-undo = {alt_tap_undo}\n\
          arrow-undo = false\n\
          early-switch = false\n\
+         unreachable-paste = false\n\
          injection = {injection}\n\
          layout-switch = super-space\n\
          layout-a = en\n\
@@ -543,6 +606,81 @@ fn write_config(path: &Path, injection: &str, auto_switch: bool) {
     write_atomic(path, &text);
 }
 
+fn event_node_of(device: &mut VirtualDevice) -> PathBuf {
+    let syspath = device.get_syspath().expect("uinput syspath");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if let Ok(entries) = fs::read_dir(&syspath) {
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                if name.to_string_lossy().starts_with("event") {
+                    return PathBuf::from("/dev/input").join(name);
+                }
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "event node dir not populated in {}",
+            syspath.display()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Prove that GNOME's compositor process neither opens nor is assigned this
+/// device through libinput. Called BEFORE any key event is ever emitted.
+fn assert_invisible_to_gnome(node: &Path) {
+    let sys_class = Path::new("/sys/class/input").join(node.file_name().unwrap());
+    let resolved = fs::canonicalize(&sys_class).expect("sysfs input path");
+    // Properties for our KERNEL=="event*" rule live on the event node itself.
+    let input_sys = resolved;
+    let _ = Command::new("udevadm").arg("settle").status();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let out = Command::new("udevadm")
+            .args(["info", "-q", "property", "-p"])
+            .arg(&input_sys)
+            .output()
+            .expect("run udevadm info");
+        let props_text = String::from_utf8_lossy(&out.stdout);
+        if props_text.contains("LIBINPUT_IGNORE_DEVICE=1\n")
+            || props_text.trim_end().ends_with("LIBINPUT_IGNORE_DEVICE=1")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "udev ignore rule never applied to {}: {}",
+            node.display(),
+            props_text
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+
+    // Also scan open file descriptors of every gnome-shell process.
+    for entry in fs::read_dir("/proc").unwrap().flatten() {
+        let pid_dir = entry.path();
+        let Ok(comm) = fs::read_to_string(pid_dir.join("comm")) else {
+            continue;
+        };
+        if comm.trim() != "gnome-shell" {
+            continue;
+        }
+        if let Ok(fds) = fs::read_dir(pid_dir.join("fd")) {
+            for fd in fds.flatten() {
+                if let Ok(target) = fs::read_link(fd.path()) {
+                    if target == node {
+                        panic!(
+                            "gnome-shell has test keyboard {} OPEN! aborting",
+                            node.display()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn write_atomic(path: &Path, contents: &str) {
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, contents).unwrap();
@@ -550,7 +688,7 @@ fn write_atomic(path: &Path, contents: &str) {
 }
 
 fn start_xvfb() -> (String, Child) {
-    for n in 210..260u16 {
+    for n in 200..400u16 {
         let display = format!(":{n}");
         if Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
             || Path::new(&format!("/tmp/.X{n}-lock")).exists()
@@ -583,27 +721,7 @@ fn start_xvfb() -> (String, Child) {
         assert!(ok, "Xvfb did not become ready on {display}");
         return (display, child);
     }
-    panic!("no free Xvfb display in :210..:260");
-}
-
-fn find_device_path(name: &str) -> Option<PathBuf> {
-    for (path, device) in evdev::enumerate() {
-        if device.name() == Some(name) {
-            return Some(path);
-        }
-    }
-    None
-}
-
-fn wait_for_device_path(name: &str, timeout: Duration) -> PathBuf {
-    let deadline = Instant::now() + timeout;
-    loop {
-        if let Some(path) = find_device_path(name) {
-            return path;
-        }
-        assert!(Instant::now() < deadline, "device {name} did not appear");
-        thread::sleep(Duration::from_millis(50));
-    }
+    panic!("no free Xvfb display in :200..:400");
 }
 
 fn emit_key(device: &mut VirtualDevice, code: u16, value: i32) {
@@ -616,8 +734,16 @@ fn char_for(code: u16, group: usize, shift: bool) -> Option<char> {
     if code == KEY_SPACE {
         return Some(' ');
     }
-    if code == KEY_7 && group == 0 {
-        return Some(if shift { '&' } else { '7' });
+    if code == 53 && group == 0 {
+        return Some(if shift { '?' } else { '/' });
+    }
+    if code == KEY_7 {
+        return Some(match (group, shift) {
+            (0, false) => '7',
+            (0, true) => '&',
+            (_, false) => '7',
+            (_, true) => '?',
+        });
     }
     KEYS.iter().find(|entry| entry.0 == code).map(|entry| {
         let chars = if group == 1 {
@@ -640,6 +766,9 @@ fn key_for_char(ch: char, group: usize) -> Option<(u16, bool)> {
     if ch == '&' && group == 0 {
         return Some((KEY_7, true));
     }
+    if ch == '?' && group == 0 {
+        return Some((53, true));
+    }
     for entry in KEYS {
         let (low, high) = if group == 1 {
             (entry.3, entry.4)
@@ -654,6 +783,13 @@ fn key_for_char(ch: char, group: usize) -> Option<(u16, bool)> {
         }
     }
     None
+}
+
+fn byte_pos(text: &str, char_idx: usize) -> usize {
+    text.char_indices()
+        .nth(char_idx)
+        .map(|(b, _)| b)
+        .unwrap_or(text.len())
 }
 
 fn process_key(state: &mut SimState, layout_file: &Path, code: u16, value: i32) {
@@ -701,8 +837,25 @@ fn process_key(state: &mut SimState, layout_file: &Path, code: u16, value: i32) 
         return;
     }
     if code == KEY_BACKSPACE {
+        if value != 0 && state.caret > 0 {
+            let (a, b) = (
+                byte_pos(&state.text, state.caret - 1),
+                byte_pos(&state.text, state.caret),
+            );
+            state.text.replace_range(a..b, "");
+            state.caret -= 1;
+        }
+        return;
+    }
+    if code == 105 {
         if value != 0 {
-            state.text.pop();
+            state.caret = state.caret.saturating_sub(1);
+        }
+        return;
+    }
+    if code == 106 {
+        if value != 0 {
+            state.caret = (state.caret + 1).min(state.text.chars().count());
         }
         return;
     }
@@ -710,7 +863,9 @@ fn process_key(state: &mut SimState, layout_file: &Path, code: u16, value: i32) 
         return;
     }
     if let Some(c) = char_for(code, state.group, state.shift) {
-        state.text.push(c);
+        let pos = byte_pos(&state.text, state.caret);
+        state.text.insert(pos, c);
+        state.caret += 1;
     }
 }
 
@@ -744,25 +899,29 @@ fn consumer_loop(
             if fd.revents & libc::POLLIN == 0 {
                 continue;
             }
-            let events: Vec<(u16, i32)> = if index == 0 {
+            let fetched: Vec<(EventType, u16, i32)> = if index == 0 {
                 match phys.fetch_events() {
                     Ok(iter) => iter
-                        .filter(|ev| ev.event_type() == EventType::KEY)
-                        .map(|ev| (ev.code(), ev.value()))
+                        .map(|ev| (ev.event_type(), ev.code(), ev.value()))
                         .collect(),
                     Err(_) => continue,
                 }
             } else {
                 match vkbd.fetch_events() {
                     Ok(iter) => iter
-                        .filter(|ev| ev.event_type() == EventType::KEY)
-                        .map(|ev| (ev.code(), ev.value()))
+                        .map(|ev| (ev.event_type(), ev.code(), ev.value()))
                         .collect(),
                     Err(_) => continue,
                 }
             };
             if let Ok(mut st) = state.lock() {
-                for (code, value) in events {
+                for (t, code, value) in fetched {
+                    if t != EventType::KEY {
+                        continue;
+                    }
+                    if value == 1 {
+                        st.presses.push((index, code));
+                    }
                     process_key(&mut st, &layout_file, code, value);
                 }
             }
@@ -805,4 +964,130 @@ fn find_retype_pid(group_leader: u32, daemon_path: &Path) -> Option<u32> {
         }
     }
     None
+}
+
+fn filtered_debug_log(log: &str) -> String {
+    log.lines()
+        .filter(|l| {
+            l.contains("switch")
+                || l.contains("deferred")
+                || l.contains("outcome")
+                || l.contains("typed=")
+                || l.contains("not applied")
+                || l.contains("failed")
+                || l.contains("dropping")
+                || l.contains("focus")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn dump_presses(presses: &[(usize, u16)], start_press: usize) -> String {
+    presses[start_press.min(presses.len())..]
+        .iter()
+        .map(|(src, code)| format!("{src}:{code}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+#[ignore = "isolated udev keyboard tests only"]
+fn wayland_user_profile_multistep_repro() {
+    for (delay, text, expected) in [
+        (40u64, "ghbdtn rfr ltkf& ", "привет как дела? "),
+        (20u64, "ghbdtn rfr ltkf& ", "привет как дела? "),
+        (8u64, "ghbdtn rfr ltkf& ", "привет как дела? "),
+        (4u64, "ghbdtn rfr ltkf& ", "привет как дела? "),
+        (2u64, "ghbdtn rfr ltkf& ", "привет как дела? "),
+        (15u64, "ghbdtn rfr ltkf ", "привет как дела "),
+        (4u64, "ghbdtn rfr ltkf ", "привет как дела "),
+        (10u64, "ghbdtn ghbdtn ghbdtn ", "привет привет привет "),
+    ] {
+        for user_profile in [false, true] {
+            let mut rig = Rig::with_profile("layout-switch", true, user_profile);
+            rig.start_consumer();
+            thread::sleep(Duration::from_millis(300));
+            let p0 = rig.state().presses.len();
+            rig.type_text(text, delay);
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                let got = rig.state().text.clone();
+                if got == expected {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    let p_list = dump_presses(&rig.state().presses, p0);
+                    let log = filtered_debug_log(&rig.log_string());
+                    panic!(
+                        "MISMATCH user_profile={user_profile} delay={delay}:\n  typed={text:?}\n  want={expected:?}\n  got ={got:?}\n  vkbd/phys presses since case start: {p_list}\n--- filtered log ---\n{log}"
+                    );
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            rig.stop_consumer();
+            rig.stop_daemon_gracefully();
+        }
+    }
+}
+
+/// Fast serial test on ONE daemon across 60 back-to-back multi-word phrases
+/// to catch timing-dependent replacement races without cold-start overhead.
+#[test]
+#[ignore = "isolated udev keyboard tests only"]
+fn wayland_serial_multiword_stress() {
+    // Use English phrases typed from group 0 (we reset group before each via keyboard chord when needed).
+    let seq: Vec<(&str, &str, u64)> = vec![
+        ("ghbdtn ", "привет ", 12),
+        ("ghbdtn rfr ", "привет как ", 8),
+        ("rfr ltkf& ", "как дела? ", 6),
+        ("ltkf ", "дела ", 4),
+        ("ghbdtn rfr ltkf& ", "привет как дела? ", 3),
+        ("ghbdtn ", "привет ", 20),
+        ("ltkf? ", "дела? ", 5),
+    ];
+    for round in 0..8 {
+        let mut rig = Rig::with_profile("layout-switch", true, round % 2 == 1);
+        rig.start_consumer();
+        thread::sleep(Duration::from_millis(300));
+        for (idx, (text, expected, delay)) in seq.iter().enumerate() {
+            // If layout is currently RU (group 1), type the Russian equivalent via physical keys for Russian text,
+            // or switch back to group 0 via IPC layout request. Simplest: switch group with daemon IPC `switch-layout 0`? Use physical group chord on consumer+daemon layout file? Use daemon IPC switch:
+            if rig.group() != 0 {
+                // Find inner daemon pid and send SIGUSR? Simpler: physical Super+Space toggles group through real backend chord:
+                let dev = rig.physical.as_mut().unwrap();
+                emit_key(dev, KEY_LEFTMETA, 1);
+                thread::sleep(Duration::from_millis(12));
+                emit_key(dev, KEY_SPACE, 1);
+                thread::sleep(Duration::from_millis(12));
+                emit_key(dev, KEY_SPACE, 0);
+                emit_key(dev, KEY_LEFTMETA, 0);
+                thread::sleep(Duration::from_millis(250));
+            }
+            assert_eq!(rig.group(), 0, "expected group 0 before phrase {idx}");
+            let (before, p0) = {
+                let st = rig.state();
+                (st.text.clone(), st.presses.len())
+            };
+            rig.type_text(text, *delay);
+            let want = format!("{before}{expected}");
+            let deadline = Instant::now() + Duration::from_secs(8);
+            loop {
+                let got = rig.state().text.clone();
+                if got == want {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    let presses = dump_presses(&rig.state().presses, p0);
+                    let log = filtered_debug_log(&rig.log_string());
+                    panic!(
+                        "SERIAL MISMATCH round={round} idx={idx} delay={delay} user_profile={}:\n  typed={text:?}\n  want={want:?}\n  got ={got:?}\n  presses since phrase: {presses}\n--- log ---\n{log}",
+                        round % 2 == 1
+                    );
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        rig.stop_consumer();
+        rig.stop_daemon_gracefully();
+    }
 }

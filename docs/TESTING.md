@@ -170,7 +170,15 @@ Additional isolated gates (all run in CI on `linux-e2e`):
   focused desktop app. The script refuses to run on a graphical session and
   is intended only for headless CI (`CI=true`) or a desktop isolated by a udev
   `LIBINPUT_IGNORE_DEVICE=1` rule on the test device names with
-  `RETYPE_WAYLAND_E2E_ISOLATED=1` explicitly set. With isolation in place it creates a fake physical uinput keyboard, passes
+  `RETYPE_WAYLAND_E2E_ISOLATED=1` explicitly set. To isolate on a local desktop temporarily (needs one polkit authorization), run
+`scripts/wayland-e2e-udev.sh install` — it installs a temporary udev rule only for
+`"Retype E2E*"` device names (`LIBINPUT_IGNORE_DEVICE=1`) plus a 45-minute
+auto-removal systemd timer. Then run
+`RETYPE_WAYLAND_E2E_ISOLATED=1 scripts/wayland-e2e.sh` and clean up with
+`scripts/wayland-e2e-udev.sh remove`. Before emitting any key the test itself
+verifies `LIBINPUT_IGNORE_DEVICE=1` on each test `event*` node and scans open file
+descriptors to confirm no `gnome-shell` process opened it. With that isolation in
+place it creates a fake physical uinput keyboard,
   `RETYPE_EVDEV_DEVICES` so Retype captures ONLY that device (never the user's
   keyboards), and runs a consumer thread that polls both the fake physical
   keyboard and Retype's virtual keyboard like a non-owned compositor, mapping

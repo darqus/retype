@@ -465,6 +465,11 @@ pub trait TextInjector {
         Err(PlatformError::unsupported("moving the caret"))
     }
 
+    /// Move the caret right by `count` positions, if the backend can.
+    fn move_caret_right(&mut self, _count: usize) -> Result<()> {
+        Err(PlatformError::unsupported("moving the caret"))
+    }
+
     /// Whether the user pressed a key that has not been handled yet.
     ///
     /// Checked right before destructive injection: a key that arrived after

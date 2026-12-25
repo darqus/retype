@@ -89,6 +89,15 @@ pub struct RawKey {
     pub value: i32,
 }
 
+/// Shared settings for keyboard reader threads and hotplug watcher.
+#[derive(Clone)]
+struct ReaderConfig {
+    allowlist: Option<Arc<HashSet<PathBuf>>>,
+    virtual_name: String,
+    reader_generation: Arc<AtomicU64>,
+    owns_input: bool,
+}
+
 /// Privileged Wayland input backend.
 pub struct WaylandInput {
     receiver: Receiver<RawKey>,
@@ -142,11 +151,8 @@ pub struct WaylandInput {
     readers_exhausted: Arc<AtomicBool>,
     /// Opened keyboard paths, shared with reader threads and hotplug watcher.
     opened: Arc<Mutex<HashSet<PathBuf>>>,
-    allowlist: Option<Arc<HashSet<PathBuf>>>,
     sender: Sender<RawKey>,
-    /// Generation counter for reader threads: bumping invalidates old readers
-    /// so they exit within one poll timeout instead of blocking forever.
-    reader_generation: Arc<AtomicU64>,
+    reader_config: ReaderConfig,
     cached_foreground: Arc<Mutex<AppContext>>,
 }
 
@@ -172,16 +178,13 @@ impl WaylandInput {
         start_grab_watchdog(Arc::clone(&grab_fds), Arc::clone(&grab_deadline));
         let opened = Arc::new(Mutex::new(HashSet::new()));
         let readers_exhausted = Arc::new(AtomicBool::new(false));
-        let allowlist = device_allowlist_from_env().map(Arc::new);
-        let reader_generation = Arc::new(AtomicU64::new(0));
-        let keyboards = spawn_allowed_keyboards(
-            &sender,
-            &opened,
-            &grab_fds,
-            false,
-            allowlist.as_deref(),
-            &reader_generation,
-        );
+        let reader_config = ReaderConfig {
+            allowlist: device_allowlist_from_env().map(Arc::new),
+            virtual_name: virtual_device_name(),
+            reader_generation: Arc::new(AtomicU64::new(0)),
+            owns_input: false,
+        };
+        let keyboards = spawn_allowed_keyboards(&sender, &opened, &grab_fds, &reader_config);
         if keyboards == 0 {
             return Err(PlatformError::new(
                 "Wayland input: no readable keyboard devices",
@@ -192,14 +195,14 @@ impl WaylandInput {
         // single lost event means a lost key. A replacement grabs the
         // keyboard only for its own bounded duration.
         let owns_input = false;
+        let mut watch_config = reader_config.clone();
+        watch_config.owns_input = false;
         watch_keyboards(
             sender.clone(),
             Arc::clone(&opened),
             Arc::clone(&grab_fds),
-            owns_input,
             Arc::clone(&readers_exhausted),
-            allowlist.clone(),
-            Arc::clone(&reader_generation),
+            watch_config,
         );
 
         let mut virtual_keys: Vec<u16> = keymap
@@ -226,7 +229,7 @@ impl WaylandInput {
         // With input ownership every physical key is forwarded, so the
         // virtual device must be able to emit any key code.
         virtual_keys.extend(1..=0x2ffu16);
-        let virtual_keyboard = create_virtual_keyboard(&virtual_keys)?;
+        let virtual_keyboard = create_virtual_keyboard(&virtual_keys, &reader_config.virtual_name)?;
 
         Ok(Self {
             receiver,
@@ -260,9 +263,8 @@ impl WaylandInput {
             unreachable_paste: false,
             readers_exhausted,
             opened,
-            allowlist,
             sender,
-            reader_generation,
+            reader_config,
             cached_foreground: retype_linux::x11::spawn_foreground_cache(),
         })
     }
@@ -303,15 +305,17 @@ impl WaylandInput {
         while self.grab_holds > 0 {
             self.ungrab();
         }
-        let new_gen = self.reader_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let new_gen = self
+            .reader_config
+            .reader_generation
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         if let Ok(mut open) = self.opened.lock() {
             open.clear();
         }
         if let Ok(mut fds) = self.grab_fds.lock() {
             fds.clear();
         }
-        // Drop stale physical state and unprocessed pre-resume queues: on
-        // resume nothing may be replayed or backspaced on the new desktop.
         self.held.clear();
         self.held_forward.clear();
         self.pending.clear();
@@ -322,9 +326,7 @@ impl WaylandInput {
             &self.sender,
             &self.opened,
             &self.grab_fds,
-            self.owns_input,
-            self.allowlist.as_deref(),
-            &self.reader_generation,
+            &self.reader_config,
         );
         if count > 0 {
             self.readers_exhausted.store(false, Ordering::Relaxed);
@@ -855,8 +857,11 @@ impl WaylandInput {
         self.wait_modifiers_released()?;
 
         // Reads before the chord belong to clipboard managers, reads after it
-        // to the target that consumes the paste.
+        // to the target that consumes the paste. Give XWayland's clipboard
+        // bridge a brief moment to publish the new offer to Wayland clients
+        // before sending Ctrl+V (bounded, paste-only).
         let baseline = self.pending_signal.as_ref().map(ReadSignal::count);
+        thread::sleep(Duration::from_millis(25));
 
         // Short delays make the chord reliable in toolkits that process
         // press/release events asynchronously.
@@ -876,6 +881,25 @@ impl WaylandInput {
         }
         chord_result?;
 
+        // Do not claim Replaced just because Ctrl+V was emitted: XWayland
+        // ownership can lag behind for native Wayland apps and the target can
+        // paste an old offer (or nothing). Wait (bounded) until the target
+        // actually requests data from THIS staged offer.
+        if let (Some(signal), Some(baseline)) = (&self.pending_signal, baseline) {
+            let deadline = Instant::now() + Duration::from_millis(400);
+            while signal.count() <= baseline && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(8));
+            }
+            if signal.count() <= baseline {
+                eprintln!("retype: paste target did not read the staged clipboard in time");
+                self.pending_text = None;
+                self.release_injected();
+                return Err(PlatformError::new(
+                    "paste target did not read the staged clipboard in time",
+                ));
+            }
+        }
+
         // Hand the clipboard back once the target has read it. The owner
         // thread does the waiting, so a slow or silent target cannot freeze
         // input, and the pasted text stays available until it is consumed.
@@ -888,7 +912,7 @@ impl WaylandInput {
                 signal,
                 baseline,
                 self.previous_clipboard.as_deref(),
-                Duration::from_millis(150),
+                Duration::from_millis(250),
                 Duration::from_secs(2),
             );
         }
@@ -1415,7 +1439,20 @@ impl TextInjector for WaylandInput {
 
     fn move_caret_left(&mut self, count: usize) -> Result<()> {
         for _ in 0..count {
-            self.tap(KeyCode::KEY_LEFT)?;
+            if let Err(error) = self.tap(KeyCode::KEY_LEFT) {
+                self.release_injected();
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn move_caret_right(&mut self, count: usize) -> Result<()> {
+        for _ in 0..count {
+            if let Err(error) = self.tap(KeyCode(KEY_RIGHT)) {
+                self.release_injected();
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -1449,7 +1486,9 @@ impl SecureInputProvider for WaylandInput {
 
 impl Drop for WaylandInput {
     fn drop(&mut self) {
-        self.reader_generation.fetch_add(1, Ordering::SeqCst);
+        self.reader_config
+            .reader_generation
+            .fetch_add(1, Ordering::SeqCst);
         // A key left pressed keeps repeating in the focused application.
         for code in std::mem::take(&mut self.injected) {
             let event = InputEvent::new(EventType::KEY.0, code, 0);
@@ -1654,17 +1693,28 @@ fn path_in_allowlist(path: &Path, allowlist: Option<&HashSet<PathBuf>>) -> bool 
     allowlist.is_none_or(|list| list.contains(path))
 }
 
-fn is_selected_keyboard(
-    path: &Path,
-    device: &evdev::Device,
-    allowlist: Option<&HashSet<PathBuf>>,
-) -> bool {
-    path_in_allowlist(path, allowlist) && is_keyboard_device(device)
+/// Name of the virtual keyboard this backend creates (`RETYPE_UINPUT_NAME`
+/// overrides the default, useful for isolated tests with a udev ignore rule).
+pub fn virtual_device_name() -> String {
+    resolve_virtual_name(std::env::var("RETYPE_UINPUT_NAME").ok())
+}
+
+fn resolve_virtual_name(candidate: Option<String>) -> String {
+    candidate
+        .filter(|name| !name.trim().is_empty() && name.len() <= 70)
+        .unwrap_or_else(|| VIRTUAL_DEVICE_NAME.to_string())
+}
+
+fn is_selected_keyboard(path: &Path, device: &evdev::Device, config: &ReaderConfig) -> bool {
+    path_in_allowlist(path, config.allowlist.as_deref())
+        && is_keyboard_device(device, &config.virtual_name)
 }
 
 /// Whether a device is a keyboard worth capturing.
-fn is_keyboard_device(device: &evdev::Device) -> bool {
-    device.name() != Some(VIRTUAL_DEVICE_NAME) && device.supported_keys().is_some_and(is_keyboard)
+fn is_keyboard_device(device: &evdev::Device, virtual_name: &str) -> bool {
+    device.name() != Some(virtual_name)
+        && device.name() != Some(VIRTUAL_DEVICE_NAME)
+        && device.supported_keys().is_some_and(is_keyboard)
 }
 
 /// Start reading one keyboard into the shared event channel.
@@ -1677,13 +1727,11 @@ fn spawn_keyboard(
     sender: Sender<RawKey>,
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
     opened: Arc<Mutex<HashSet<PathBuf>>>,
-    owns_input: bool,
-    reader_generation: Arc<AtomicU64>,
+    config: &ReaderConfig,
 ) -> Result<()> {
-    let my_generation = reader_generation.load(Ordering::SeqCst);
+    let my_generation = config.reader_generation.load(Ordering::SeqCst);
     // Nonblocking fd + poll lets a reader stop cleanly on unplug, daemon
-    // drop, or a generation bump (suspend/resume) instead of hanging forever
-    // in a blocking evdev read on a stale USB/Bluetooth device.
+    // drop, or a generation bump (suspend/resume) instead of hanging forever.
     // SAFETY: `device` owns a valid open fd; fcntl takes no pointers.
     unsafe {
         let fd = device.as_raw_fd();
@@ -1700,7 +1748,7 @@ fn spawn_keyboard(
         if let Ok(mut fds) = grab_fds.lock() {
             // SAFETY: `fd` is the owned duplicate and EVIOCGRAB takes an
             // integer argument.
-            if owns_input && unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) } == 0 {
+            if config.owns_input && unsafe { libc::ioctl(fd.as_raw_fd(), EVIOCGRAB, 1usize) } == 0 {
                 drain_device(&fd);
             }
             grab_raw_fd = Some(fd.as_raw_fd());
@@ -1709,7 +1757,7 @@ fn spawn_keyboard(
     }
     let thread_path = path.clone();
     let thread_grab_fds = Arc::clone(&grab_fds);
-    let thread_gen = Arc::clone(&reader_generation);
+    let thread_gen = Arc::clone(&config.reader_generation);
     thread::Builder::new()
         .name(format!("retype-evdev-{}", path.display()))
         .spawn(move || {
@@ -1761,14 +1809,10 @@ fn spawn_keyboard(
                         value: event.value(),
                     };
                     if sender.send(key).is_err() {
-                        // Receiver is gone: never reopen on sender disconnect.
                         break 'reader;
                     }
                 }
             }
-            // Only clean shared bookkeeping if we still belong to the live
-            // generation; after a bump reopen_keyboards already cleared it and
-            // raw fd numbers may have been reused.
             if thread_gen.load(Ordering::Relaxed) == my_generation {
                 if let Ok(mut open) = opened.lock() {
                     open.remove(&thread_path);
@@ -1789,13 +1833,11 @@ fn spawn_allowed_keyboards(
     sender: &Sender<RawKey>,
     opened: &Arc<Mutex<HashSet<PathBuf>>>,
     grab_fds: &Arc<Mutex<Vec<OwnedFd>>>,
-    owns_input: bool,
-    allowlist: Option<&HashSet<PathBuf>>,
-    reader_generation: &Arc<AtomicU64>,
+    config: &ReaderConfig,
 ) -> usize {
     let mut spawned = 0usize;
     for (path, device) in evdev::enumerate() {
-        if !is_selected_keyboard(&path, &device, allowlist) {
+        if !is_selected_keyboard(&path, &device, config) {
             continue;
         }
         let inserted = opened
@@ -1811,8 +1853,7 @@ fn spawn_allowed_keyboards(
             sender.clone(),
             Arc::clone(grab_fds),
             Arc::clone(opened),
-            owns_input,
-            Arc::clone(reader_generation),
+            config,
         )
         .is_ok()
         {
@@ -1828,9 +1869,6 @@ fn spawn_allowed_keyboards(
 const HOTPLUG_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Whether a keyboard reader may be restarted now, recording the attempt.
-///
-/// Attempts older than the window are forgotten, so a device that worked
-/// for a while gets a fresh budget.
 fn may_restart(attempts: &mut Vec<Instant>, now: Instant) -> bool {
     attempts.retain(|attempt| now.duration_since(*attempt) < READER_RETRY_WINDOW);
     if attempts.len() >= READER_RETRY_LIMIT {
@@ -1841,34 +1879,28 @@ fn may_restart(attempts: &mut Vec<Instant>, now: Instant) -> bool {
 }
 
 /// Pick up keyboards that appear later, so a new device does not need a
-/// daemon restart. Paths of vanished devices are forgotten so a device that
-/// comes back at the same path is reopened.
+/// daemon restart.
 fn watch_keyboards(
     sender: Sender<RawKey>,
     opened: Arc<Mutex<HashSet<PathBuf>>>,
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
-    owns_input: bool,
     readers_exhausted: Arc<AtomicBool>,
-    allowlist: Option<Arc<HashSet<PathBuf>>>,
-    reader_generation: Arc<AtomicU64>,
+    config: ReaderConfig,
 ) {
     let _ = thread::Builder::new()
         .name("retype-evdev-watch".into())
         .spawn(move || {
             let mut attempts: HashMap<PathBuf, Vec<Instant>> = HashMap::new();
-            let mut seen_generation = reader_generation.load(Ordering::SeqCst);
+            let mut seen_generation = config.reader_generation.load(Ordering::SeqCst);
             loop {
                 thread::sleep(HOTPLUG_INTERVAL);
-                let current_gen = reader_generation.load(Ordering::SeqCst);
+                let current_gen = config.reader_generation.load(Ordering::SeqCst);
                 if current_gen != seen_generation {
-                    // Fresh generation after resume: drop old retry budgets.
                     attempts.clear();
                     seen_generation = current_gen;
                 }
                 let found: Vec<(PathBuf, evdev::Device)> = evdev::enumerate()
-                    .filter(|(path, device)| {
-                        is_selected_keyboard(path, device, allowlist.as_deref())
-                    })
+                    .filter(|(path, device)| is_selected_keyboard(path, device, &config))
                     .collect();
                 let present: HashSet<PathBuf> =
                     found.iter().map(|(path, _)| path.clone()).collect();
@@ -1904,8 +1936,7 @@ fn watch_keyboards(
                         sender.clone(),
                         Arc::clone(&grab_fds),
                         Arc::clone(&opened),
-                        owns_input,
-                        Arc::clone(&reader_generation),
+                        &config,
                     )
                     .is_err()
                     {
@@ -1916,8 +1947,6 @@ fn watch_keyboards(
                         active_open += 1;
                     }
                 }
-                // Only report total capture loss when NO keyboard reader is
-                // left; one failing device must never disable the rest.
                 readers_exhausted.store(!present.is_empty() && active_open == 0, Ordering::Relaxed);
             }
         });
@@ -1938,13 +1967,13 @@ fn read_clipboard_bounded(timeout: Duration) -> Option<String> {
     rx.recv_timeout(timeout).ok().flatten()
 }
 
-fn create_virtual_keyboard(codes: &[u16]) -> Result<VirtualDevice> {
+fn create_virtual_keyboard(codes: &[u16], name: &str) -> Result<VirtualDevice> {
     let mut keys = AttributeSet::<KeyCode>::new();
     for code in codes {
         keys.insert(KeyCode(*code));
     }
     VirtualDevice::builder()
-        .and_then(|builder| builder.name(VIRTUAL_DEVICE_NAME).with_keys(&keys)?.build())
+        .and_then(|builder| builder.name(name).with_keys(&keys)?.build())
         .map_err(|error| PlatformError::new(format!("uinput: {error}")))
 }
 
@@ -2172,5 +2201,19 @@ mod tests {
         let list: HashSet<PathBuf> = [a.clone()].into_iter().collect();
         assert!(path_in_allowlist(&a, Some(&list)));
         assert!(!path_in_allowlist(&b, Some(&list)));
+    }
+
+    #[test]
+    fn virtual_name_override_is_bounded_and_defaults_cleanly() {
+        assert_eq!(resolve_virtual_name(None), VIRTUAL_DEVICE_NAME);
+        assert_eq!(resolve_virtual_name(Some("".into())), VIRTUAL_DEVICE_NAME);
+        assert_eq!(
+            resolve_virtual_name(Some("Retype E2E VKB".into())),
+            "Retype E2E VKB"
+        );
+        assert_eq!(
+            resolve_virtual_name(Some("x".repeat(100))),
+            VIRTUAL_DEVICE_NAME
+        );
     }
 }

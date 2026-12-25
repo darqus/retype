@@ -35,6 +35,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use unicode_segmentation::UnicodeSegmentation;
+
 /// Take the single-instance lock, or stop quietly when another agent runs.
 pub(crate) fn claim_instance(
 ) -> Result<Option<retype_startup::instance::InstanceGuard>, Box<dyn Error>> {
@@ -1529,6 +1531,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                                 converted,
                                 cursor_from_end,
                                 expected_window: None,
+                                tail: String::new(),
                             },
                         );
                     if !applied {
@@ -2331,6 +2334,7 @@ pub(crate) fn flush_x11_deferred(
             converted: pending.converted,
             cursor_from_end: pending.cursor_from_end,
             expected_window: pending.window_id,
+            tail: pending.tail.clone(),
         },
     );
     if !applied {
@@ -3465,6 +3469,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         converted,
                         cursor_from_end,
                         expected_window: wayland_window_id(),
+                        tail: String::new(),
                     },
                 );
                 if !applied {
@@ -3861,7 +3866,6 @@ pub(crate) struct Deferred {
     sealed: bool,
     /// The run spans a completed token boundary, so direct layout-switch
     /// typing may not reproduce its mixed-script text; always paste it.
-    force_paste: bool,
     /// Window the run was typed in, when known. Never apply in another window.
     window_id: Option<u64>,
 }
@@ -3882,7 +3886,6 @@ impl Deferred {
             valid: true,
             cursor_from_end,
             sealed,
-            force_paste: false,
             window_id: None,
         }
     }
@@ -3903,7 +3906,6 @@ impl Deferred {
             valid: true,
             cursor_from_end: None,
             sealed: true,
-            force_paste: false,
             window_id: None,
         }
     }
@@ -3921,7 +3923,6 @@ impl Deferred {
             return false;
         }
         self.push(c);
-        self.force_paste = true;
         true
     }
 
@@ -3955,6 +3956,9 @@ impl Deferred {
                 self.converted = format!("{rest}{converted}");
                 self.target_language = target_language.to_string();
                 self.cursor_from_end = cursor_from_end;
+                // Tail was folded into conversions: clear any stale paste flag
+                // once no unconverted tail remains, so layout-switch stays
+                // layout-switch for ordinary multi-word typing.
             }
             None => self.valid = false,
         }
@@ -3997,12 +4001,18 @@ const MAX_SEALED_RUN_CHARS: usize = 256;
 /// injection. The same applies to a run that spans completed tokens and may
 /// contain text from both layouts. Without this, a run ending with unconverted
 /// text was postponed forever and its first conversion was lost.
-pub(crate) fn replacement_config(config: &Config, tail: &str, force_paste: bool) -> Config {
-    let mut config = config.clone();
-    if config.injection == InjectionMode::LayoutSwitch && (force_paste || !tail.is_empty()) {
-        config.injection = InjectionMode::Paste;
+pub(crate) fn split_prefix_for_tail(
+    typed: &str,
+    converted: &str,
+    tail: &str,
+) -> Option<(String, String)> {
+    if tail.is_empty() {
+        return Some((typed.to_string(), converted.to_string()));
     }
-    config
+    Some((
+        typed.strip_suffix(tail)?.to_string(),
+        converted.strip_suffix(tail)?.to_string(),
+    ))
 }
 
 /// Drop a pending run that the caret or context moved away from.
@@ -4135,7 +4145,7 @@ pub(crate) fn flush_deferred(
     // A tail can only be carried unchanged by a paste. Do not keep the whole
     // run pending in layout-switch mode: that silently dropped its earlier
     // conversions when typing stopped.
-    let replacement = replacement_config(config, &pending.tail, pending.force_paste);
+    let replacement = config.clone();
     // The previous paste may still be on its way into the field. Its
     // backspaces would land in front of the inserted text.
     if !input.paste_settled(PASTE_SETTLE) {
@@ -4173,6 +4183,7 @@ pub(crate) fn flush_deferred(
             converted: pending.converted,
             cursor_from_end: pending.cursor_from_end,
             expected_window: pending.window_id,
+            tail: pending.tail.clone(),
         },
     );
     if applied {
@@ -4336,6 +4347,8 @@ pub(crate) struct PendingSwitch {
     cursor_from_end: Option<usize>,
     /// Window expected to own the caret right before injection.
     expected_window: Option<u64>,
+    /// Unconverted trailing text already in the field (preserved in place).
+    tail: String,
 }
 
 fn cached_exe_path(pid: u32) -> Option<std::path::PathBuf> {
@@ -4415,6 +4428,7 @@ pub(crate) fn apply_switch_wayland(
         converted,
         cursor_from_end,
         expected_window,
+        tail,
     } = switch;
     if let Some(expected) = expected_window {
         if wayland_window_id() != Some(expected) {
@@ -4456,11 +4470,25 @@ pub(crate) fn apply_switch_wayland(
     if debug_text_enabled() {
         eprintln!("retype: typed={typed:?} converted={converted:?}");
     }
+    let preserve_tail = config.injection == InjectionMode::LayoutSwitch && !tail.is_empty();
+    let Some((typed_span, converted_span)) = (if preserve_tail {
+        split_prefix_for_tail(&typed, &converted, &tail)
+    } else {
+        Some((typed, converted))
+    }) else {
+        eprintln!("retype: deferred span does not end with its tail; dropping run");
+        return false;
+    };
+    let tail_graphemes = tail.graphemes(true).count();
+    if tail_graphemes > 512 {
+        eprintln!("retype: tail too long to preserve via caret movement; dropping run");
+        return false;
+    }
     let request = ReplacementRequest {
         target_layout,
-        typed,
-        converted,
-        cursor_from_end,
+        typed: typed_span,
+        converted: converted_span,
+        cursor_from_end: if preserve_tail { None } else { cursor_from_end },
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let layout_before = input.active_layout().map(|layout| layout.id).ok();
@@ -4472,6 +4500,16 @@ pub(crate) fn apply_switch_wayland(
         InjectionMode::Paste => None,
     };
     let started = Instant::now();
+    // Shift the caret left over the unconverted tail so backspaces and direct
+    // retype touch ONLY the converted prefix, then restore caret position.
+    let mut caret_shifted = false;
+    if preserve_tail {
+        if let Err(error) = input.move_caret_left(tail_graphemes) {
+            eprintln!("retype: could not move caret over tail before replacement: {error}");
+            return false;
+        }
+        caret_shifted = true;
+    }
     let outcome = {
         let mut target = SecuredTarget {
             inner: &mut *input,
@@ -4480,6 +4518,11 @@ pub(crate) fn apply_switch_wayland(
         let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
         executor.execute(&request)
     };
+    if caret_shifted {
+        if let Err(error) = input.move_caret_right(tail_graphemes) {
+            eprintln!("retype: failed to restore caret after preserving tail: {error}");
+        }
+    }
     // Never keep an injected key pressed after the transaction.
     input.release_injected();
     let elapsed = started.elapsed();
@@ -4524,6 +4567,7 @@ pub(crate) fn apply_switch(
         converted,
         cursor_from_end,
         expected_window,
+        tail: _,
     } = switch;
     if let Some(expected) = expected_window {
         if u64::from(platform.active_window_xid()) != expected {
@@ -4807,70 +4851,6 @@ mod tests {
     }
 
     #[test]
-    fn a_deferred_tail_forces_paste_in_layout_switch_mode() {
-        let config = Config {
-            injection: InjectionMode::LayoutSwitch,
-            ..Config::default()
-        };
-        assert_eq!(
-            replacement_config(&config, "x ", false).injection,
-            InjectionMode::Paste
-        );
-        assert_eq!(
-            replacement_config(&config, "", false).injection,
-            InjectionMode::LayoutSwitch
-        );
-        assert_eq!(
-            replacement_config(&config, "", true).injection,
-            InjectionMode::Paste
-        );
-    }
-
-    #[test]
-    fn a_fast_phrase_keeps_the_first_switch_in_its_tail() {
-        let config = Config {
-            injection: InjectionMode::LayoutSwitch,
-            ..Config::default()
-        };
-        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, false);
-        for c in "как дела?".chars() {
-            pending.push(c);
-        }
-        assert_eq!(pending.converted, "привет как дела?");
-        assert_eq!(pending.tail, "как дела?");
-        assert_eq!(
-            replacement_config(&config, &pending.tail, pending.force_paste).injection,
-            InjectionMode::Paste
-        );
-    }
-
-    #[test]
-    fn a_sealed_run_keeps_fast_followup_text_in_its_tail() {
-        let config = Config {
-            injection: InjectionMode::LayoutSwitch,
-            ..Config::default()
-        };
-        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true);
-        for c in "rfr ".chars() {
-            assert!(pending.extend_after_seal(c));
-        }
-        assert_eq!(pending.raw, "ghbdtn rfr ");
-        assert_eq!(pending.converted, "привет rfr ");
-        assert_eq!(pending.tail, "rfr ");
-        assert!(pending.force_paste);
-        // The next token still folds into the pending run.
-        pending.apply("ru", "rfr ", "как ", None);
-        assert_eq!(pending.converted, "привет как ");
-        assert_eq!(pending.tail, "");
-        // Even with an empty tail the extended run must use paste so mixed
-        // scripts cannot be corrupted by layout-switch typing.
-        assert_eq!(
-            replacement_config(&config, &pending.tail, pending.force_paste).injection,
-            InjectionMode::Paste
-        );
-    }
-
-    #[test]
     fn a_sealed_run_is_bounded() {
         let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true);
         while pending.raw.chars().count() < MAX_SEALED_RUN_CHARS {
@@ -5136,4 +5116,17 @@ mod tests {
         // Cached second call agrees.
         assert_eq!(cached_exe_path(std::process::id()), expected);
     }
+}
+
+#[test]
+fn split_prefix_for_tail_preserves_only_the_tail() {
+    assert_eq!(
+        split_prefix_for_tail("ghbdtn rfr ", "привет rfr ", "rfr "),
+        Some(("ghbdtn ".to_string(), "привет ".to_string()))
+    );
+    assert_eq!(
+        split_prefix_for_tail("ghbdtn ", "привет ", ""),
+        Some(("ghbdtn ".to_string(), "привет ".to_string()))
+    );
+    assert_eq!(split_prefix_for_tail("abcdef", "uvwxyz", "xyz"), None);
 }

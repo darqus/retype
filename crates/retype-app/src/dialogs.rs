@@ -70,3 +70,12 @@ pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
             add(ui);
         });
 }
+
+/// A single-row group of dialog/footer buttons aligned to the right edge.
+/// The outer horizontal row keeps the group compact in height instead of
+/// letting the inner layout fill the remaining vertical space.
+pub(crate) fn right_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
+    });
+}

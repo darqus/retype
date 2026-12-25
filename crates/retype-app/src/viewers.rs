@@ -18,7 +18,9 @@ use retype_core::history::ClipboardHistory;
 use retype_linux::clipboard::SystemClipboard;
 use retype_platform::Clipboard as _;
 
-use crate::dialogs::{action_button, apply_style, card, has_display, primary_button};
+use crate::dialogs::{
+    action_button, apply_style, card, has_display, primary_button, right_buttons,
+};
 use crate::t;
 use crate::text_history::{
     date_filter_matches, diary_export, history_password, preview, save_diary, save_history,
@@ -147,7 +149,7 @@ fn empty_card(
                             .wrap(),
                         );
                         ui.add_space(14.0);
-                        ui.horizontal(|ui| {
+                        right_buttons(ui, |ui| {
                             if primary_button(ui, primary_label).clicked() {
                                 primary = true;
                             }
@@ -321,7 +323,7 @@ fn show_password_gate(
                         );
                         ui.add_space(6.0);
                     }
-                    ui.horizontal(|ui| {
+                    right_buttons(ui, |ui| {
                         if primary_button(ui, t(language, "Unlock", "Открыть")).clicked() || enter
                         {
                             action = GateAction::Unlock;
@@ -631,7 +633,7 @@ impl HistoryApp {
                 "Все сохранённые записи будут удалены. Это действие нельзя отменить.",
             ));
             ui.add_space(14.0);
-            ui.horizontal(|ui| {
+            right_buttons(ui, |ui| {
                 if primary_button(ui, t(language, "Clear all", "Очистить всё")).clicked()
                 {
                     self.clear_all();
@@ -865,7 +867,7 @@ impl eframe::App for HistoryApp {
                                 });
                         });
                     ui.add_space(10.0);
-                    ui.horizontal_wrapped(|ui| {
+                    right_buttons(ui, |ui| {
                         if primary_button(ui, t(language, "Copy to clipboard", "Скопировать в буфер"))
                             .clicked()
                         {
@@ -1132,7 +1134,7 @@ impl DiaryApp {
                     )
                 ));
                 ui.add_space(14.0);
-                ui.horizontal(|ui| {
+                right_buttons(ui, |ui| {
                     if primary_button(ui, t(language, "Delete all", "Удалить все")).clicked()
                     {
                         self.clear_all();
@@ -1231,7 +1233,8 @@ impl DiaryApp {
                         .color(ui.visuals().warn_fg_color),
                     );
                 }
-                ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                right_buttons(ui, |ui| {
                     let label = if self.export_overwrite {
                         t(language, "Overwrite", "Перезаписать")
                     } else {
@@ -1518,7 +1521,7 @@ impl eframe::App for DiaryApp {
                             });
                     });
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
+                    right_buttons(ui, |ui| {
                         if primary_button(ui, t(language, "Copy text", "Скопировать текст"))
                             .clicked()
                         {
@@ -1602,7 +1605,7 @@ impl eframe::App for SearchPromptApp {
             field.request_focus();
             enter = field.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
+            right_buttons(ui, |ui| {
                 go = primary_button(ui, t(language, "Search", "Найти")).clicked();
                 cancel = action_button(ui, t(language, "Cancel", "Отмена")).clicked();
             });
@@ -1656,20 +1659,23 @@ impl eframe::App for TextResultApp {
             .frame(make_frame())
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    if primary_button(ui, t(self.language, "Copy", "Копировать")).clicked()
-                    {
-                        ctx.copy_text(self.text.clone());
-                        self.copied = true;
-                    }
-                    if action_button(ui, t(self.language, "Close", "Закрыть")).clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
                     if self.copied {
                         ui.label(
                             egui::RichText::new(t(self.language, "Copied", "Скопировано"))
                                 .color(egui::Color32::from_rgb(120, 200, 140)),
                         );
                     }
+                    right_buttons(ui, |ui| {
+                        if primary_button(ui, t(self.language, "Copy", "Копировать")).clicked()
+                        {
+                            ctx.copy_text(self.text.clone());
+                            self.copied = true;
+                        }
+                        if action_button(ui, t(self.language, "Close", "Закрыть")).clicked()
+                        {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
                 });
             });
         egui::CentralPanel::default()
@@ -1723,7 +1729,7 @@ impl eframe::App for ConfirmApp {
             ui.add_space(6.0);
             ui.add(egui::Label::new(&self.prompt).wrap());
             ui.add_space(16.0);
-            ui.horizontal(|ui| {
+            right_buttons(ui, |ui| {
                 yes = primary_button(ui, t(self.language, "Yes", "Да")).clicked();
                 no = action_button(ui, t(self.language, "No", "Нет")).clicked();
             });

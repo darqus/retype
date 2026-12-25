@@ -635,7 +635,7 @@ impl SettingsApp {
                         .small(),
                 );
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            dialogs::right_buttons(ui, |ui| {
                 if dialogs::primary_button(ui, t(language, "Save", "Сохранить"))
                     .on_hover_text("Ctrl+S")
                     .clicked()
@@ -873,7 +873,7 @@ impl SettingsApp {
         for (index, rule) in self.config.rules.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(rule_line(rule));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                dialogs::right_buttons(ui, |ui| {
                     if ui.small_button("×").clicked() {
                         remove = Some(index);
                     }
@@ -932,7 +932,7 @@ impl SettingsApp {
             };
             ui.horizontal(|ui| {
                 ui.label(format!("{kind}: {}", entry.pattern));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                dialogs::right_buttons(ui, |ui| {
                     if ui.small_button("×").clicked() {
                         remove = Some(index);
                     }
@@ -1014,7 +1014,7 @@ impl SettingsApp {
                 ))
                 .weak(),
             );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            dialogs::right_buttons(ui, |ui| {
                 if ui
                     .button(t(language, "Reset hotkeys", "Сбросить сочетания"))
                     .clicked()
@@ -1249,7 +1249,7 @@ impl SettingsApp {
                     self.config.snippets[index].enabled = enabled;
                 }
                 ui.label(&line);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                dialogs::right_buttons(ui, |ui| {
                     if ui.small_button("×").clicked() {
                         remove = Some(index);
                     }
@@ -1305,7 +1305,7 @@ impl SettingsApp {
         for item in items {
             ui.horizontal(|ui| {
                 ui.label(&item);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                dialogs::right_buttons(ui, |ui| {
                     if ui.button(t(language, "Dismiss", "Отклонить")).clicked() {
                         self.suggestions.remove(&item);
                         let _ = self.suggestions.save();
@@ -1328,7 +1328,7 @@ impl SettingsApp {
 
     fn page_history(&mut self, ui: &mut egui::Ui) {
         let language = self.config.ui_language;
-        ui.horizontal(|ui| {
+        dialogs::right_buttons(ui, |ui| {
             if dialogs::action_button(
                 ui,
                 t(language, "Open clipboard history", "Открыть историю буфера"),
@@ -1561,7 +1561,7 @@ impl SettingsApp {
             t(language, "Settings file", "Файл настроек")
         ));
         ui.separator();
-        ui.horizontal_wrapped(|ui| {
+        dialogs::right_buttons(ui, |ui| {
             if ui
                 .button(t(language, "Export settings…", "Экспорт настроек…"))
                 .clicked()
@@ -1779,11 +1779,13 @@ impl SettingsApp {
                 let mut close = false;
                 egui::Modal::new(egui::Id::unique("info")).show(ctx, |ui| {
                     ui.set_width(420.0);
-                    ui.label(&text);
-                    ui.add_space(8.0);
-                    if ui.button("OK").clicked() {
-                        close = true;
-                    }
+                    ui.add(egui::Label::new(&text).wrap());
+                    ui.add_space(12.0);
+                    dialogs::right_buttons(ui, |ui| {
+                        if dialogs::primary_button(ui, "OK").clicked() {
+                            close = true;
+                        }
+                    });
                 });
                 if close {
                     self.modal = None;
@@ -1794,13 +1796,13 @@ impl SettingsApp {
                 let mut chosen = None;
                 egui::Modal::new(egui::Id::unique("confirm")).show(ctx, |ui| {
                     ui.set_width(460.0);
-                    ui.label(&text);
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(t(language, "Yes", "Да")).clicked() {
+                    ui.add(egui::Label::new(&text).wrap());
+                    ui.add_space(12.0);
+                    dialogs::right_buttons(ui, |ui| {
+                        if dialogs::primary_button(ui, t(language, "Yes", "Да")).clicked() {
                             chosen = Some(action.clone());
                         }
-                        if ui.button(t(language, "No", "Нет")).clicked() {
+                        if dialogs::action_button(ui, t(language, "No", "Нет")).clicked() {
                             chosen = Some(Action::Cancel);
                         }
                     });
@@ -1815,20 +1817,27 @@ impl SettingsApp {
                 let mut chosen = None;
                 egui::Modal::new(egui::Id::unique("close")).show(ctx, |ui| {
                     ui.set_width(460.0);
-                    ui.label(t(
-                        language,
-                        "Save the changes before closing?",
-                        "Сохранить изменения перед закрытием?",
-                    ));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(t(language, "Save", "Сохранить")).clicked() {
+                    ui.add(
+                        egui::Label::new(t(
+                            language,
+                            "Save the changes before closing?",
+                            "Сохранить изменения перед закрытием?",
+                        ))
+                        .wrap(),
+                    );
+                    ui.add_space(12.0);
+                    dialogs::right_buttons(ui, |ui| {
+                        if dialogs::primary_button(ui, t(language, "Save", "Сохранить")).clicked()
+                        {
                             chosen = Some(Action::Save);
                         }
-                        if ui.button(t(language, "Discard", "Не сохранять")).clicked() {
+                        if dialogs::action_button(ui, t(language, "Discard", "Не сохранять"))
+                            .clicked()
+                        {
                             chosen = Some(Action::DiscardAndClose);
                         }
-                        if ui.button(t(language, "Cancel", "Отмена")).clicked() {
+                        if dialogs::action_button(ui, t(language, "Cancel", "Отмена")).clicked()
+                        {
                             chosen = Some(Action::Cancel);
                         }
                     });
@@ -1885,18 +1894,17 @@ impl SettingsApp {
                 ui.label(t(language, "File", "Файл"));
                 ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(f32::INFINITY));
             });
-            ui.horizontal(|ui| {
-                if ui
-                    .button(if dialog.save {
-                        t(language, "Save", "Сохранить")
-                    } else {
-                        t(language, "Choose", "Выбрать")
-                    })
-                    .clicked()
-                {
+            ui.add_space(8.0);
+            dialogs::right_buttons(ui, |ui| {
+                let primary_label = if dialog.save {
+                    t(language, "Save", "Сохранить")
+                } else {
+                    t(language, "Choose", "Выбрать")
+                };
+                if dialogs::primary_button(ui, primary_label).clicked() {
                     accept = Some(dialog.path());
                 }
-                if ui.button(t(language, "Cancel", "Отмена")).clicked() {
+                if dialogs::action_button(ui, t(language, "Cancel", "Отмена")).clicked() {
                     cancel = true;
                 }
             });

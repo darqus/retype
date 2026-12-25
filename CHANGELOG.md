@@ -214,6 +214,11 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Button groups in dialogs, modals, empty-state cards and footer bars are now
+  consistently right-aligned on one compact row (cancel/discard on the left of
+  the group, primary action rightmost): settings `Info`/`Confirm`/`CloseRequest`/
+  `File` modals, diary/history clear and export modals, word-learn and password
+  prompts, empty-state cards, search prompt and converted-text window.
 - Settings layout: bottom actions (`Close` / primary `Save`) are now right-aligned
   with proper margins and the unsaved indicator on the left; scrollbars reserve
   their own lane instead of covering the `…` browse buttons and combo boxes on

@@ -165,7 +165,12 @@ Additional isolated gates (all run in CI on `linux-e2e`):
   keeps the raw typed text; then returns focus and checks conversion recovers.
 - `scripts/wayland-e2e.sh [daemon]` runs the ignored integration test
   `retype-testbed/tests/wayland_uinput_e2e.rs` on the real Wayland evdev/uinput
-  daemon. It creates a fake physical uinput keyboard, passes
+  daemon. **Safety limit:** uinput virtual keyboards are global kernel input
+  devices, so a host compositor reads them too and would type test keys into the
+  focused desktop app. The script refuses to run on a graphical session and
+  is intended only for headless CI (`CI=true`) or a desktop isolated by a udev
+  `LIBINPUT_IGNORE_DEVICE=1` rule on the test device names with
+  `RETYPE_WAYLAND_E2E_ISOLATED=1` explicitly set. With isolation in place it creates a fake physical uinput keyboard, passes
   `RETYPE_EVDEV_DEVICES` so Retype captures ONLY that device (never the user's
   keyboards), and runs a consumer thread that polls both the fake physical
   keyboard and Retype's virtual keyboard like a non-owned compositor, mapping

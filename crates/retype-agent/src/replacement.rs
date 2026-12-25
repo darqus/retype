@@ -136,12 +136,9 @@ impl<'a> ReplacementExecutor<'a> {
         // The layout switch can wait for the compositor, and the user keeps
         // typing meanwhile. Deleting now would remove their next key along
         // with the token, so abandon the run before anything is deleted.
+        // Keep the target layout: keys the user already typed after the
+        // switch used it, and switching back mid-word mixes layouts.
         if self.target.input_pending() {
-            if self.target.set_layout(&previous).is_err() {
-                return ReplacementOutcome::LayoutSwitchFailed(PlatformError::new(
-                    "layout restore failed before deletion",
-                ));
-            }
             return ReplacementOutcome::Skipped(SkipReason::InputPending);
         }
 
@@ -151,6 +148,14 @@ impl<'a> ReplacementExecutor<'a> {
         let mut deleted = 0usize;
         let mut delete_error = None;
         for _ in 0..grapheme_parts.len() {
+            if self.target.input_pending() {
+                if deleted == 0 {
+                    // Nothing deleted: leave text and active layout untouched.
+                    return ReplacementOutcome::Skipped(SkipReason::InputPending);
+                }
+                delete_error = Some(PlatformError::new("input pending during deletion"));
+                break;
+            }
             match self.target.send_backspaces(1) {
                 Ok(()) => deleted += 1,
                 Err(error) => {
@@ -234,6 +239,8 @@ mod tests {
         fail_prepare: bool,
         fail_type_calls: usize,
         pending: bool,
+        pending_calls: usize,
+        pending_from_call: Option<usize>,
     }
 
     impl TextInjector for TestInjector {
@@ -273,7 +280,11 @@ mod tests {
         }
 
         fn input_pending(&mut self) -> bool {
+            self.pending_calls += 1;
             self.pending
+                || self
+                    .pending_from_call
+                    .is_some_and(|at| self.pending_calls >= at)
         }
     }
 
@@ -419,6 +430,23 @@ mod tests {
         assert_eq!(target.injector.backspaces, 0);
         assert!(target.injector.text.is_empty());
         assert_eq!(target.layout.active, "en");
+    }
+
+    #[test]
+    fn input_arriving_after_switch_keeps_target_layout_and_text() {
+        let mut target = TestTarget::new();
+        target.injector.text = "ghbdtn".into();
+        target.injector.field = "ghbdtn".into();
+        target.injector.pending_from_call = Some(2); // call 1 pre-switch, call 2 post-switch
+        let mut executor = ReplacementExecutor::new(&mut target, ReplacementConfig::default());
+        let outcome = executor.execute(&request("ru", "ghbdtn", "привет"));
+        assert_eq!(
+            outcome,
+            ReplacementOutcome::Skipped(SkipReason::InputPending)
+        );
+        assert_eq!(target.injector.backspaces, 0);
+        assert_eq!(target.injector.field, "ghbdtn");
+        assert_eq!(target.layout.active, "ru");
     }
 
     #[test]

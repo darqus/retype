@@ -878,6 +878,24 @@ fn consumer_loop(
     ready: mpsc::Sender<()>,
 ) {
     let _ = ready.send(());
+    for dev in [&mut phys, &mut vkbd] {
+        let fd = dev.as_raw_fd();
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+        if flags >= 0 {
+            unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) };
+        }
+    }
+    use x11rb::protocol::xkb::ConnectionExt as _;
+    let x11_conn = x11rb::connect(None).ok().map(|(c, _)| {
+        if let Ok(ck) = c.xkb_use_extension(1, 0) {
+            let _ = ck.reply();
+        }
+        c
+    });
+    let mut last_synced_group = state.lock().map(|st| st.group).unwrap_or(0);
+    if let Some(c) = &x11_conn {
+        sync_xvfb_group(c, last_synced_group);
+    }
     let mut fds = [
         libc::pollfd {
             fd: phys.as_raw_fd(),
@@ -899,34 +917,64 @@ fn consumer_loop(
             if fd.revents & libc::POLLIN == 0 {
                 continue;
             }
-            let fetched: Vec<(EventType, u16, i32)> = if index == 0 {
-                match phys.fetch_events() {
-                    Ok(iter) => iter
-                        .map(|ev| (ev.event_type(), ev.code(), ev.value()))
-                        .collect(),
-                    Err(_) => continue,
-                }
-            } else {
-                match vkbd.fetch_events() {
-                    Ok(iter) => iter
-                        .map(|ev| (ev.event_type(), ev.code(), ev.value()))
-                        .collect(),
-                    Err(_) => continue,
-                }
-            };
-            if let Ok(mut st) = state.lock() {
-                for (t, code, value) in fetched {
-                    if t != EventType::KEY {
-                        continue;
+            loop {
+                let fetched: Vec<(EventType, u16, i32)> = if index == 0 {
+                    match phys.fetch_events() {
+                        Ok(iter) => iter
+                            .map(|ev| (ev.event_type(), ev.code(), ev.value()))
+                            .collect(),
+                        Err(_) => break,
                     }
-                    if value == 1 {
-                        st.presses.push((index, code));
+                } else {
+                    match vkbd.fetch_events() {
+                        Ok(iter) => iter
+                            .map(|ev| (ev.event_type(), ev.code(), ev.value()))
+                            .collect(),
+                        Err(_) => break,
                     }
-                    process_key(&mut st, &layout_file, code, value);
+                };
+                if fetched.is_empty() {
+                    break;
+                }
+                if let Ok(mut st) = state.lock() {
+                    for (t, code, value) in fetched {
+                        if t != EventType::KEY {
+                            continue;
+                        }
+                        if value == 1 {
+                            st.presses.push((index, code));
+                        }
+                        process_key(&mut st, &layout_file, code, value);
+                    }
+                    if st.group != last_synced_group {
+                        if let Some(c) = &x11_conn {
+                            sync_xvfb_group(c, st.group);
+                        }
+                        last_synced_group = st.group;
+                    }
                 }
             }
         }
     }
+}
+
+fn sync_xvfb_group(conn: &x11rb::rust_connection::RustConnection, group: usize) {
+    use x11rb::connection::Connection as _;
+    use x11rb::protocol::xkb::{ConnectionExt as _, DeviceSpec, Group};
+    use x11rb::protocol::xproto::ModMask;
+    if let Ok(ck) = conn.xkb_latch_lock_state(
+        DeviceSpec::from(0x0100u16),
+        ModMask::from(0u8),
+        ModMask::from(0u8),
+        true,
+        Group::from(group as u8),
+        ModMask::from(0u8),
+        false,
+        0,
+    ) {
+        let _ = ck.check();
+    }
+    let _ = conn.flush();
 }
 
 fn process_pid_stat(pid: u32) -> Option<String> {

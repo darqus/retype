@@ -2322,6 +2322,8 @@ pub(crate) fn flush_x11_deferred(
             pending.converted.chars().count()
         );
     }
+    let mut attempt = pending;
+    attempt.convert_trailing_tail(agent.pair());
     let applied = apply_switch(
         platform,
         guard,
@@ -2329,12 +2331,12 @@ pub(crate) fn flush_x11_deferred(
         capture_pause,
         field_text,
         PendingSwitch {
-            target_language: pending.target_language,
-            typed: pending.raw,
-            converted: pending.converted,
-            cursor_from_end: pending.cursor_from_end,
-            expected_window: pending.window_id,
-            tail: pending.tail.clone(),
+            target_language: attempt.target_language,
+            typed: attempt.raw,
+            converted: attempt.converted,
+            cursor_from_end: attempt.cursor_from_end,
+            expected_window: attempt.window_id,
+            tail: attempt.tail.clone(),
         },
     );
     if !applied {
@@ -3472,7 +3474,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         tail: String::new(),
                     },
                 );
-                if !applied {
+                if applied.is_err() {
                     // The text was not replaced: resync mirror and undo to
                     // what the compositor actually runs and shows.
                     reset_agent_to_actual_layout(&mut input, &mut agent);
@@ -3844,7 +3846,7 @@ fn plain_key(key: Key) -> KeyEvent {
 }
 
 /// A run of text whose conversions have not been injected yet.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Deferred {
     target_language: String,
     /// Exactly what the user typed, as it should be in the field.
@@ -3864,8 +3866,8 @@ pub(crate) struct Deferred {
     /// never be merged into this run's conversion, but pass-through text may
     /// extend its tail while the input is still busy.
     sealed: bool,
-    /// The run spans a completed token boundary, so direct layout-switch
-    /// typing may not reproduce its mixed-script text; always paste it.
+    /// Pre-deletion attempts skipped by new input; bounds quiet-window retries.
+    retries: u8,
     /// Window the run was typed in, when known. Never apply in another window.
     window_id: Option<u64>,
 }
@@ -3886,6 +3888,7 @@ impl Deferred {
             valid: true,
             cursor_from_end,
             sealed,
+            retries: 0,
             window_id: None,
         }
     }
@@ -3906,6 +3909,7 @@ impl Deferred {
             valid: true,
             cursor_from_end: None,
             sealed: true,
+            retries: 0,
             window_id: None,
         }
     }
@@ -3960,8 +3964,48 @@ impl Deferred {
                 // once no unconverted tail remains, so layout-switch stays
                 // layout-switch for ordinary multi-word typing.
             }
-            None => self.valid = false,
+            None => {
+                self.valid = false;
+            }
         }
+    }
+
+    /// Translate a trailing pass-through tail into the target layout at flush
+    /// time. Those characters are keys typed in the OLD group after a word
+    /// already marked for switching (`r`, `lt`), not foreign text: leaving
+    /// them Latin while switching group made `r` + `ак` = `rак`. Runs at
+    /// quiet time when no further `apply` will inspect raw `converted`.
+    pub(crate) fn convert_trailing_tail(&mut self, pair: &retype_core::layout::LayoutPair) {
+        if self.tail.is_empty() || !self.valid {
+            return;
+        }
+        let Some(from_id) = pair.other(&self.target_language).map(|l| l.id.clone()) else {
+            return;
+        };
+        // Only when `tail` is the literal suffix of `converted` (the common
+        // sealed pass-through case); otherwise keep the caret-preserving path.
+        if self.converted.strip_suffix(&self.tail).is_none() {
+            return;
+        }
+        // Map old-group key characters into the target layout; characters
+        // that do not belong to the old layout map (Cyrillic letters typed
+        // AFTER the group already switched) are kept as they are. Keeping
+        // such a suffix in `tail` would glue a leftover Latin `r` to a new
+        // Cyrillic `а` and retype neither.
+        let mut mapped = String::with_capacity(self.tail.len());
+        for c in self.tail.chars() {
+            let next = if c == ' ' {
+                ' '
+            } else {
+                pair.convert_char(c, &from_id).unwrap_or(c)
+            };
+            mapped.push(next);
+        }
+        let cut = self.converted.len() - self.tail.len();
+        let mut next_converted = self.converted[..cut].to_string();
+        next_converted.push_str(&mapped);
+        self.converted = next_converted;
+        self.tail.clear();
     }
 }
 
@@ -3993,14 +4037,8 @@ impl ClickTracker {
 /// after a completed conversion.
 const MAX_SEALED_RUN_CHARS: usize = 256;
 
-/// Config for one deferred replacement.
-///
-/// Direct typing cannot reproduce an unconverted tail: it was typed in the
-/// previous layout and would change if retyped in the target one. A paste
-/// carries it unchanged, so use it even when the user prefers layout-switch
-/// injection. The same applies to a run that spans completed tokens and may
-/// contain text from both layouts. Without this, a run ending with unconverted
-/// text was postponed forever and its first conversion was lost.
+/// Split `typed`/`converted` into the converted prefix and the literal tail
+/// that stays in place while only the prefix is replaced.
 pub(crate) fn split_prefix_for_tail(
     typed: &str,
     converted: &str,
@@ -4170,7 +4208,16 @@ pub(crate) fn flush_deferred(
             pending.converted.chars().count()
         );
     }
-    let target_language = pending.target_language.clone();
+    // Convert any remaining convertible pass-through tail ONLY on the local
+    // attempt copy: if this flush bails out (or retries on new input), the
+    // stored `pending` must keep mirroring raw field characters exactly.
+    let mut attempt = pending.clone();
+    attempt.convert_trailing_tail(agent.pair());
+    let target_language = attempt.target_language.clone();
+    let attempt_resume = (!attempt.tail.is_empty()).then(|| {
+        Deferred::resume(target_language.clone(), attempt.tail.clone())
+            .with_window_id(attempt.window_id)
+    });
     let applied = apply_switch_wayland(
         input,
         secure,
@@ -4179,25 +4226,39 @@ pub(crate) fn flush_deferred(
         field_text,
         PendingSwitch {
             target_language: target_language.clone(),
-            typed: pending.raw,
-            converted: pending.converted,
-            cursor_from_end: pending.cursor_from_end,
-            expected_window: pending.window_id,
-            tail: pending.tail.clone(),
+            typed: attempt.raw,
+            converted: attempt.converted,
+            cursor_from_end: attempt.cursor_from_end,
+            expected_window: attempt.window_id,
+            tail: attempt.tail,
         },
     );
-    if applied {
-        // Polling the compositor before this replacement may have put the
-        // source language back into the agent. The successful switch is the
-        // authoritative state for the text that follows.
-        agent.set_active_layout(&target_language);
-        *deferred = resume;
-    } else {
-        // The field still holds the raw text. Keeping the converted mirror
-        // would make the next replacement delete the wrong count.
-        eprintln!("retype: deferred replacement failed; dropping the pending run");
-        reset_agent_to_actual_layout(input, agent);
-        *deferred = None;
+    match applied {
+        Ok(()) => {
+            // Polling the compositor before this replacement may have put the
+            // source language back into the agent. The successful switch is the
+            // authoritative state for the text that follows.
+            agent.set_active_layout(&target_language);
+            *deferred = attempt_resume;
+        }
+        Err(SwitchFailure::Untouched) if pending.retries < 4 => {
+            // A user key arrived right before deletion: field still holds
+            // `pending.raw` and the target layout is active. Keep the raw
+            // mirror so new keys fold into its tail before the next retry.
+            let mut keep = pending;
+            keep.retries += 1;
+            if debug_enabled() {
+                eprintln!("retype: deferred replacement postponed by input; will retry");
+            }
+            *deferred = Some(keep);
+        }
+        Err(_) => {
+            // The field may have drifted. Keeping a stale converted mirror
+            // would delete the wrong count; reset to what the field shows.
+            eprintln!("retype: deferred replacement failed; dropping the pending run");
+            reset_agent_to_actual_layout(input, agent);
+            *deferred = None;
+        }
     }
 }
 
@@ -4414,6 +4475,16 @@ fn wayland_window_id() -> Option<u64> {
         .filter(|id| *id != 0)
 }
 
+/// Why a Wayland replacement did not apply: `Untouched` means the field text
+/// (and caret after restoration) still matches the pending run, so retrying on
+/// the next quiet pause is safe; `Dirty` means the mirror can no longer be
+/// trusted and the run must be dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SwitchFailure {
+    Untouched,
+    Dirty,
+}
+
 pub(crate) fn apply_switch_wayland(
     input: &mut WaylandInput,
     secure: &secure_input::SharedSecureInput,
@@ -4421,7 +4492,7 @@ pub(crate) fn apply_switch_wayland(
     capture_pause: &AtomicU64,
     field_text: Option<&field_text::FieldText>,
     switch: PendingSwitch,
-) -> bool {
+) -> Result<(), SwitchFailure> {
     let PendingSwitch {
         target_language,
         typed,
@@ -4433,7 +4504,7 @@ pub(crate) fn apply_switch_wayland(
     if let Some(expected) = expected_window {
         if wayland_window_id() != Some(expected) {
             eprintln!("retype: focus changed before Wayland replacement; dropping the run");
-            return false;
+            return Err(SwitchFailure::Untouched);
         }
     }
     // The replacement deletes text at the caret, so check what is really
@@ -4442,11 +4513,11 @@ pub(crate) fn apply_switch_wayland(
     // is blocked while it waits.
     if let Some(field) = field_text {
         if !field_ready(field, &typed, Duration::from_millis(100)) {
-            return false;
+            return Err(SwitchFailure::Untouched);
         }
     }
     let Some(target_layout) = group_for_language(input, &target_language) else {
-        return false;
+        return Err(SwitchFailure::Untouched);
     };
     // Terminals do not paste with Ctrl+V.
     let paste_shortcut = if secure.is_terminal() {
@@ -4477,15 +4548,15 @@ pub(crate) fn apply_switch_wayland(
         Some((typed, converted))
     }) else {
         eprintln!("retype: deferred span does not end with its tail; dropping run");
-        return false;
+        return Err(SwitchFailure::Untouched);
     };
     let tail_graphemes = tail.graphemes(true).count();
     if tail_graphemes > 512 {
         eprintln!("retype: tail too long to preserve via caret movement; dropping run");
-        return false;
+        return Err(SwitchFailure::Untouched);
     }
     let request = ReplacementRequest {
-        target_layout,
+        target_layout: target_layout.clone(),
         typed: typed_span,
         converted: converted_span,
         cursor_from_end: if preserve_tail { None } else { cursor_from_end },
@@ -4502,13 +4573,25 @@ pub(crate) fn apply_switch_wayland(
     let started = Instant::now();
     // Shift the caret left over the unconverted tail so backspaces and direct
     // retype touch ONLY the converted prefix, then restore caret position.
+    // Switch the group FIRST so the wait happens before the caret moves away
+    // from the end of the text, and refuse if the user typed in the meantime.
     let mut caret_shifted = false;
     if preserve_tail {
+        if let Err(error) = input.switch_layout(&target_layout) {
+            eprintln!("retype: could not switch layout before tail shift: {error}");
+            return Err(SwitchFailure::Untouched);
+        }
         if let Err(error) = input.move_caret_left(tail_graphemes) {
             eprintln!("retype: could not move caret over tail before replacement: {error}");
-            return false;
+            let _ = input.move_caret_right(tail_graphemes);
+            return Err(SwitchFailure::Untouched);
         }
         caret_shifted = true;
+        if input.pending_text_input() {
+            let _ = input.move_caret_right(tail_graphemes);
+            eprintln!("retype: input pending after tail shift; replacement skipped");
+            return Err(SwitchFailure::Untouched);
+        }
     }
     let outcome = {
         let mut target = SecuredTarget {
@@ -4550,7 +4633,13 @@ pub(crate) fn apply_switch_wayland(
     } else if !debug_enabled() {
         eprintln!("retype: replacement not applied: {outcome:?}");
     }
-    outcome == ReplacementOutcome::Replaced
+    match outcome {
+        ReplacementOutcome::Replaced => Ok(()),
+        ReplacementOutcome::Skipped(_)
+        | ReplacementOutcome::LayoutSwitchFailed(_)
+        | ReplacementOutcome::PrepareFailed(_) => Err(SwitchFailure::Untouched),
+        _ => Err(SwitchFailure::Dirty),
+    }
 }
 
 pub(crate) fn apply_switch(
@@ -4675,6 +4764,14 @@ impl<T: TextInjector + ?Sized> TextInjector for SecuredTarget<'_, T> {
 
     fn move_caret_left(&mut self, count: usize) -> PlatformResult<()> {
         self.inner.move_caret_left(count)
+    }
+
+    fn move_caret_right(&mut self, count: usize) -> PlatformResult<()> {
+        self.inner.move_caret_right(count)
+    }
+
+    fn input_pending(&mut self) -> bool {
+        self.inner.input_pending()
     }
 }
 
@@ -4848,6 +4945,30 @@ mod tests {
         assert!(!clicks.register(1, true, now + Duration::from_secs(2)));
         // Other buttons are ignored.
         assert!(!clicks.register(3, true, now + Duration::from_secs(3)));
+    }
+
+    #[test]
+    fn sealed_tail_converts_at_flush_time() {
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true);
+        assert!(pending.extend_after_seal('r'));
+        assert!(pending.extend_after_seal('f'));
+        assert!(pending.extend_after_seal(' '));
+        assert_eq!(pending.tail, "rf ");
+        pending.convert_trailing_tail(test_agent().pair());
+        assert_eq!(pending.raw, "ghbdtn rf ");
+        assert_eq!(pending.converted, "привет ка ");
+        assert!(pending.tail.is_empty());
+    }
+
+    #[test]
+    fn mixed_latin_and_already_cyrillic_tail_converts_cleanly() {
+        let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true);
+        assert!(pending.extend_after_seal('r'));
+        assert!(pending.extend_after_seal('а'));
+        pending.convert_trailing_tail(test_agent().pair());
+        assert_eq!(pending.raw, "ghbdtn rа");
+        assert_eq!(pending.converted, "привет ка");
+        assert!(pending.tail.is_empty());
     }
 
     #[test]

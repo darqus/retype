@@ -40,6 +40,9 @@ const MAX_GROUP_COUNT_FALLBACK: usize = 16;
 /// How often a keyboard reader may be restarted within the window.
 const READER_RETRY_LIMIT: usize = 5;
 const READER_RETRY_WINDOW: Duration = Duration::from_secs(60);
+/// Two reads of the applied XKB group separated by this delay must agree
+/// before we start deleting/retyping, so a bouncing group is never trusted.
+const GROUP_CONFIRM_STABLE: Duration = Duration::from_millis(5);
 
 // linux/input-event-codes.h
 const KEY_ESC: u16 = 1;
@@ -96,6 +99,8 @@ struct ReaderConfig {
     virtual_name: String,
     reader_generation: Arc<AtomicU64>,
     owns_input: bool,
+    /// Monotonic ms of the last physical key event read by any reader thread.
+    last_key_ms: Arc<AtomicU64>,
 }
 
 /// Privileged Wayland input backend.
@@ -140,6 +145,8 @@ pub struct WaylandInput {
     layout_switch: LayoutSwitchShortcut,
     /// Key codes pressed through the virtual keyboard and not released yet.
     injected: Vec<u16>,
+    /// Synthetic input events emitted since the last short pacing pause.
+    injected_events_since_pause: usize,
     /// True when the backend grabbed the keyboards for its lifetime and
     /// forwards every captured event itself.
     owns_input: bool,
@@ -183,6 +190,7 @@ impl WaylandInput {
             virtual_name: virtual_device_name(),
             reader_generation: Arc::new(AtomicU64::new(0)),
             owns_input: false,
+            last_key_ms: Arc::new(AtomicU64::new(mono_ms())),
         };
         let keyboards = spawn_allowed_keyboards(&sender, &opened, &grab_fds, &reader_config);
         if keyboards == 0 {
@@ -258,6 +266,7 @@ impl WaylandInput {
             injection: InjectionMode::Paste,
             layout_switch: LayoutSwitchShortcut::SuperSpace,
             injected: Vec::new(),
+            injected_events_since_pause: 0,
             owns_input,
             paste_override: false,
             unreachable_paste: false,
@@ -630,7 +639,12 @@ impl WaylandInput {
         let events = self.take_pending();
         let busy = has_text_input(&events);
         self.push_back(events);
-        busy
+        // Cover keys still in flight between the kernel/uinput reader and the
+        // focused window: a press read <10 ms ago may not be in our channel or
+        // may just have landed in the field at the caret.
+        let recent =
+            mono_ms().saturating_sub(self.reader_config.last_key_ms.load(Ordering::Relaxed)) < 10;
+        busy || recent
     }
 
     /// Release one keyboard grab; the keyboard is released at the last one.
@@ -728,21 +742,50 @@ impl WaylandInput {
     /// The grab is bounded: [`start_grab_watchdog`] releases it at
     /// [`GRAB_DEADLINE`] even if this thread stops.
     pub fn hold_input(&mut self) -> Option<Vec<RawKey>> {
-        // In observation mode (`owns_input == false`) the compositor already
-        // receives physical keys directly. Grabbing them here and replaying
-        // later would duplicate pre-grab keys and lose keys around ungrab.
-        // Replacements run only on quiet input and abort before deleting when
-        // new input is pending instead.
-        None
+        if !self.owns_input
+            && (self.pending_text_input() || key_is_held(&self.held, &self.held_forward))
+        {
+            return None;
+        }
+        // Move events that were already delivered to the compositor out of
+        // the way before grabbing. They are handed back to the agent after
+        // the replacement WITHOUT replaying, or the target would get them
+        // twice. Only keys arriving after EVIOCGRAB are replayed.
+        let mut before: Vec<RawKey> = Vec::new();
+        while let Some((raw, _)) = self.agent_pending.pop_front() {
+            before.push(raw);
+        }
+        before.extend(self.pending.drain(..));
+        before.extend(self.take_pending());
+        if !self.owns_input
+            && (has_text_input(&before) || key_is_held(&self.held, &self.held_forward))
+        {
+            self.push_back(before);
+            return None;
+        }
+        if !self.grab() {
+            self.push_back(before);
+            return None;
+        }
+        Some(before)
     }
 
-    /// Release the keyboard and replay everything typed meanwhile in order.
+    /// Release the keyboard and replay keys captured under the grab in order.
     pub fn release_input(&mut self, before: Vec<RawKey>) {
-        let mut after: Vec<RawKey> = self.agent_pending.drain(..).map(|(raw, _)| raw).collect();
-        after.extend(self.pending.drain(..));
-        after.extend(self.take_pending());
+        let mut during: Vec<RawKey> = Vec::new();
+        while let Some((raw, _)) = self.agent_pending.pop_front() {
+            during.push(raw);
+        }
+        during.extend(self.pending.drain(..));
+        during.extend(self.take_pending());
         self.ungrab();
-        let (keys, over_limit) = merge_held_keys(before, after);
+        if !during.is_empty() {
+            match self.replay(&during) {
+                Ok(()) => {}
+                Err(error) => eprintln!("retype: could not replay held keys: {error}"),
+            }
+        }
+        let (keys, over_limit) = merge_held_keys(before, during);
         if over_limit {
             // Dropping them would lose the user's keystrokes: they were
             // captured and the application never saw them.
@@ -750,17 +793,16 @@ impl WaylandInput {
                 "retype: held-key backlog over the limit; replaying it to avoid losing input"
             );
         }
-        if keys.is_empty() {
-            return;
-        }
-        match self.replay(&keys) {
-            Ok(()) => {
-                // The target got them from the virtual keyboard, which the
-                // capture excludes: mirror them again for the agent.
-                self.push_back(keys);
-            }
-            Err(error) => eprintln!("retype: could not replay held keys: {error}"),
-        }
+        // A captured press whose release arrives after ungrab must not stay
+        // down on the virtual keyboard: the next synthetic press of the same
+        // key would be dropped as a repeat by the kernel. Release everything
+        // replay left pressed right away (the physical release still reaches
+        // the compositor after ungrab).
+        self.release_injected();
+        // Pre-grab keys were already delivered by the compositor; post-grab
+        // keys were replayed above. Both are mirrored to the agent without
+        // forwarding again (observation mode's forward is a no-op).
+        self.push_back(keys);
     }
 
     /// Re-emit raw events through the virtual keyboard, preserving order.
@@ -1060,8 +1102,27 @@ impl WaylandInput {
                 continue;
             }
             let event = InputEvent::new(EventType::KEY.0, code, 0);
+            self.pace_injected(2);
             let _ = self.virtual_keyboard.emit(&[event]);
+            if let Some(tracked) = self.tracked_key(code) {
+                self.update_modifiers(code, tracked, false);
+            }
         }
+    }
+
+    /// Keep synthetic input below the kernel evdev client buffer (64 events)
+    /// so a fast replacement burst cannot overflow it and drop typed text.
+    /// `events` is the exact count `VirtualDevice::emit` will write.
+    fn pace_injected(&mut self, events: usize) {
+        const MAX_BURST_EVENTS: usize = 16;
+        const PAUSE: Duration = Duration::from_millis(1);
+        if self.injected_events_since_pause > 0
+            && self.injected_events_since_pause + events > MAX_BURST_EVENTS
+        {
+            thread::sleep(PAUSE);
+            self.injected_events_since_pause = 0;
+        }
+        self.injected_events_since_pause += events;
     }
 
     fn key(&mut self, code: KeyCode, value: i32) -> Result<()> {
@@ -1075,6 +1136,7 @@ impl WaylandInput {
             // second press for the same code is a repeat, not a new character:
             // cycle it so the replacement produces its character.
             let release = InputEvent::new(EventType::KEY.0, code.code(), 0);
+            self.pace_injected(2);
             self.virtual_keyboard
                 .emit(&[release])
                 .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
@@ -1091,9 +1153,21 @@ impl WaylandInput {
             return Ok(());
         }
         let event = InputEvent::new(EventType::KEY.0, code.code(), value);
+        self.pace_injected(2);
         self.virtual_keyboard
             .emit(&[event])
             .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
+        // Keep our modifier view in sync with modifier events WE inject: a
+        // physical key typed while our synthetic Super is down reaches the
+        // app as Super+key (a shortcut, not a text character). Without this
+        // the mirror recorded a character the field never received.
+        if let Some(tracked) = self.tracked_key(code.code()) {
+            if value == 1 {
+                self.update_modifiers(code.code(), tracked, true);
+            } else if value == 0 && !self.held.contains(&code.code()) {
+                self.update_modifiers(code.code(), tracked, false);
+            }
+        }
         match value {
             0 => self.injected.retain(|pressed| *pressed != code.code()),
             _ if !self.injected.contains(&code.code()) => self.injected.push(code.code()),
@@ -1220,35 +1294,61 @@ impl WaylandInput {
         let target: usize = id
             .parse()
             .map_err(|_| PlatformError::new(format!("invalid layout id `{id}`")))?;
-        // Only trust the cached group when no exact source contradicts it.
-        if self.group == target && layout_group::exact_group().is_none_or(|group| group == target) {
-            let _ = self.keymap.x11_mut().set_group(target);
+        // Confirm against BOTH the shell-reported source and XWayland's real
+        // XKB group. The extension file is written on GNOME's JS
+        // `current-source-changed` signal, which can lead Mutter's applied
+        // keyboard group by tens of milliseconds (first typed key lands in
+        // the old group -> `r` instead of `к`, i.e. `rак`). XWayland receives
+        // `wl_keyboard.modifiers` from Mutter when the compositor group is
+        // actually applied, so its `XkbGetState` group is causally after it.
+        let exact_ok = || layout_group::exact_group().is_none_or(|group| group == target);
+        let has_exact = layout_group::exact_source_available();
+        if self.keymap.group().ok() == Some(target) && exact_ok() {
+            self.group = target;
             return Ok(());
         }
-        // With the extension file confirmation usually lands in 20-60 ms.
-        // Without it the group comes from the background gsettings cache,
-        // which refreshes every 250 ms.
-        let confirm_budget = if layout_group::exact_source_available() {
-            Duration::from_millis(100)
+        let confirm_budget = if has_exact {
+            Duration::from_millis(180)
         } else {
             Duration::from_millis(400)
         };
-        for _ in 0..2 {
-            // Wake the background group cache so non-extension confirmation
-            // is fast without polling gsettings in a busy loop.
+        let natural_budget = if has_exact {
+            Duration::from_millis(120)
+        } else {
+            confirm_budget
+        };
+        for attempt in 0..2 {
             layout_group::request_gnome_refresh();
-            self.send_layout_shortcut()?;
-            let deadline = Instant::now() + confirm_budget;
-            while Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-                if self.current_group()? == target {
-                    // Direct typing must use the layout that is now active.
-                    self.group = target;
-                    // XWayland does not always follow the compositor, and an
-                    // X11 client would keep the old layout.
+            let already_requested = attempt > 0 && exact_ok() && self.current_group()? == target;
+            if already_requested {
+                // Shell accepted our shortcut and Mutter switched, but XWayland
+                // did not follow (no focus change on a native Wayland client):
+                // push the group into XWayland so both stacks agree.
+                if self.keymap.group().ok() != Some(target) {
                     let _ = self.keymap.x11_mut().set_group(target);
-                    return Ok(());
                 }
+            } else {
+                self.send_layout_shortcut()?;
+            }
+            let budget = if attempt == 0 {
+                natural_budget
+            } else {
+                confirm_budget
+            };
+            let deadline = Instant::now() + budget;
+            while Instant::now() < deadline {
+                if self.current_group()? == target && self.keymap.group().ok() == Some(target) {
+                    thread::sleep(GROUP_CONFIRM_STABLE);
+                    if self.current_group()? == target
+                        && self.keymap.group().ok() == Some(target)
+                        && exact_ok()
+                    {
+                        self.group = target;
+                        let _ = self.mirror_group(target);
+                        return Ok(());
+                    }
+                }
+                thread::sleep(Duration::from_millis(2));
             }
         }
         Err(PlatformError::new(format!(
@@ -1287,13 +1387,13 @@ impl WaylandInput {
                 result = Err(error);
                 break;
             }
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(5));
         }
         if result.is_ok() {
             if let Err(error) = self.key(key, 1) {
                 result = Err(error);
             } else {
-                thread::sleep(Duration::from_millis(20));
+                thread::sleep(Duration::from_millis(10));
                 if let Err(error) = self.key(key, 0) {
                     result = Err(error);
                 }
@@ -1305,7 +1405,7 @@ impl WaylandInput {
                     result = Err(error);
                 }
             }
-            thread::sleep(Duration::from_millis(10));
+            thread::sleep(Duration::from_millis(3));
         }
         result
     }
@@ -1333,7 +1433,11 @@ impl WaylandInput {
     }
 
     fn type_direct(&mut self, text: &str) -> Result<()> {
-        // Plan against the last confirmed group before emitting anything.
+        // Plan against the real applied XKB group, never the extension file
+        // (which can report the target group before Mutter has applied it).
+        if let Ok(actual) = self.keymap.group() {
+            self.group = actual;
+        }
         let planned = self.keymap.plan_text_in(self.group, text)?;
         for (completed, key) in planned.iter().enumerate() {
             let step = (|this: &mut Self| -> Result<()> {
@@ -1364,21 +1468,28 @@ impl WaylandInput {
         Ok(())
     }
 
-    /// Emit `count` backspaces in one uinput write, one SYN_REPORT per key.
+    /// Emit `count` backspaces in bounded uinput writes, one SYN_REPORT per
+    /// key, pausing between chunks so libinput can drain its evdev buffer.
     fn emit_backspaces(&mut self, count: usize) -> Result<()> {
-        if count == 0 {
-            return Ok(());
-        }
-        let mut burst = Vec::with_capacity(count * 3);
+        const BACKSPACES_PER_CHUNK: usize = 4;
         let syn = *SynchronizationEvent::new(SynchronizationCode::SYN_REPORT, 0);
-        for _ in 0..count {
-            burst.push(InputEvent::new(EventType::KEY.0, KEY_BACKSPACE, 1));
-            burst.push(InputEvent::new(EventType::KEY.0, KEY_BACKSPACE, 0));
-            burst.push(syn);
+        let mut remaining = count;
+        while remaining > 0 {
+            let chunk = remaining.min(BACKSPACES_PER_CHUNK);
+            let mut burst = Vec::with_capacity(chunk * 3);
+            for _ in 0..chunk {
+                burst.push(InputEvent::new(EventType::KEY.0, KEY_BACKSPACE, 1));
+                burst.push(InputEvent::new(EventType::KEY.0, KEY_BACKSPACE, 0));
+                burst.push(syn);
+            }
+            // VirtualDevice::emit appends one trailing SYN_REPORT.
+            self.pace_injected(burst.len() + 1);
+            self.virtual_keyboard
+                .emit(&burst)
+                .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
+            remaining -= chunk;
         }
-        self.virtual_keyboard
-            .emit(&burst)
-            .map_err(|error| PlatformError::new(format!("uinput: {error}")))
+        Ok(())
     }
 }
 
@@ -1388,6 +1499,9 @@ impl TextInjector for WaylandInput {
         match self.injection {
             InjectionMode::Paste => self.stage_text(text),
             InjectionMode::LayoutSwitch => {
+                if let Ok(actual) = self.keymap.group() {
+                    self.group = actual;
+                }
                 let group = self.group;
                 match self.keymap.plan_text_in(group, text) {
                     Ok(_) => Ok(()),
@@ -1417,6 +1531,14 @@ impl TextInjector for WaylandInput {
     fn send_backspaces(&mut self, count: usize) -> Result<()> {
         if count == 0 {
             return Ok(());
+        }
+        // Never delete when a new key arrived since the executor's pre-check:
+        // the user's key would be swallowed by this burst. Returning Err
+        // before any backspace lets the executor leave the field untouched.
+        if self.grab_holds == 0 && self.pending_text_input() {
+            return Err(PlatformError::new(
+                "Wayland input: input pending right before backspaces",
+            ));
         }
         // A held Shift would turn the deletes into delete-forward in many
         // applications, and a held Ctrl into delete-word: wait for clean
@@ -1460,7 +1582,9 @@ impl TextInjector for WaylandInput {
     fn input_pending(&mut self) -> bool {
         // A press that arrived after the switch decision would be deleted by
         // the backspace burst, so the executor checks this before deleting.
-        self.pending_text_input()
+        // Under our own EVIOCGRAB those keys never reach the target and are
+        // replayed after the transaction, so they must not abort it.
+        self.grab_holds == 0 && self.pending_text_input()
     }
 }
 
@@ -1706,15 +1830,40 @@ fn resolve_virtual_name(candidate: Option<String>) -> String {
 }
 
 fn is_selected_keyboard(path: &Path, device: &evdev::Device, config: &ReaderConfig) -> bool {
-    path_in_allowlist(path, config.allowlist.as_deref())
-        && is_keyboard_device(device, &config.virtual_name)
+    if !path_in_allowlist(path, config.allowlist.as_deref()) {
+        return false;
+    }
+    // An explicit `RETYPE_EVDEV_DEVICES` opts into exact devices (isolated
+    // tests); otherwise `Retype E2E` keyboards are never captured.
+    let explicit = config.allowlist.is_some();
+    is_keyboard_device(device, &config.virtual_name, explicit)
 }
 
 /// Whether a device is a keyboard worth capturing.
-fn is_keyboard_device(device: &evdev::Device, virtual_name: &str) -> bool {
-    device.name() != Some(virtual_name)
+fn is_keyboard_device(
+    device: &evdev::Device,
+    virtual_name: &str,
+    allow_reserved_test: bool,
+) -> bool {
+    // `Retype E2E` is reserved for isolated test uinput keyboards: a running
+    // daemon must never capture them and react by injecting into user windows.
+    let reserved_test_name = !allow_reserved_test
+        && device
+            .name()
+            .is_some_and(|name| name.starts_with("Retype E2E"));
+    !reserved_test_name
+        && device.name() != Some(virtual_name)
         && device.name() != Some(VIRTUAL_DEVICE_NAME)
         && device.supported_keys().is_some_and(is_keyboard)
+}
+
+/// Monotonic milliseconds since an arbitrary process-lifetime epoch.
+fn mono_ms() -> u64 {
+    static EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// Start reading one keyboard into the shared event channel.
@@ -1758,6 +1907,7 @@ fn spawn_keyboard(
     let thread_path = path.clone();
     let thread_grab_fds = Arc::clone(&grab_fds);
     let thread_gen = Arc::clone(&config.reader_generation);
+    let thread_last_key_ms = Arc::clone(&config.last_key_ms);
     thread::Builder::new()
         .name(format!("retype-evdev-{}", path.display()))
         .spawn(move || {
@@ -1789,27 +1939,33 @@ fn spawn_keyboard(
                 if pollfd.revents & libc::POLLNVAL != 0 {
                     break;
                 }
-                let events = match device.fetch_events() {
-                    Ok(events) => events,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
-                    Err(_) => break,
-                };
-                for event in events {
-                    if event.event_type() != EventType::KEY {
-                        continue;
-                    }
-                    if debug {
-                        let lag = std::time::SystemTime::now()
-                            .duration_since(event.timestamp())
-                            .unwrap_or_default();
-                        eprintln!("retype: evdev lag {} us", lag.as_micros());
-                    }
-                    let key = RawKey {
-                        keycode: event.code(),
-                        value: event.value(),
+                // Drain every available batch until EAGAIN like libinput: one
+                // fetch_events() reads at most 32 events and a busy keyboard
+                // ring buffer holds only 64 before dropping input.
+                loop {
+                    let events = match device.fetch_events() {
+                        Ok(events) => events,
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(_) => break 'reader,
                     };
-                    if sender.send(key).is_err() {
-                        break 'reader;
+                    for event in events {
+                        if event.event_type() != EventType::KEY {
+                            continue;
+                        }
+                        if debug {
+                            let lag = std::time::SystemTime::now()
+                                .duration_since(event.timestamp())
+                                .unwrap_or_default();
+                            eprintln!("retype: evdev lag {} us", lag.as_micros());
+                        }
+                        let key = RawKey {
+                            keycode: event.code(),
+                            value: event.value(),
+                        };
+                        thread_last_key_ms.store(mono_ms(), Ordering::Relaxed);
+                        if sender.send(key).is_err() {
+                            break 'reader;
+                        }
                     }
                 }
             }

@@ -12,8 +12,9 @@ backends type-check and share the tested core.
   injected-event suppression), exclusions, hotkeys, tray, floating indicator,
   autostart, settings, best-effort secure input, Wayland detection.
 - **Linux/Wayland:** opt-in evdev/uinput backend with observation-mode
-  replacement (no keyboard grab during replacement: quiet-window preflight,
-  abort-before-delete on pending input, batched uinput backspaces), layout-switch
+  replacement (quiet-window preflight, bounded per-replacement keyboard grab
+  with ordered replay of captured keys, abort-before-delete on pending input,
+  paced uinput backspaces), layout-switch
   or paste injection, terminal detection from the foreground app, no AT-SPI
   listeners or field queries by default, and an optional GNOME Shell bridge for
   the exact per-window layout, window id, and focused application.

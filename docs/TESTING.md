@@ -171,9 +171,9 @@ Additional isolated gates (all run in CI on `linux-e2e`):
   is intended only for headless CI (`CI=true`) or a desktop isolated by a udev
   `LIBINPUT_IGNORE_DEVICE=1` rule on the test device names with
   `RETYPE_WAYLAND_E2E_ISOLATED=1` explicitly set. To isolate on a local desktop temporarily (needs one polkit authorization), run
-`scripts/wayland-e2e-udev.sh install` — it installs a temporary udev rule only for
-`"Retype E2E*"` device names (`LIBINPUT_IGNORE_DEVICE=1`) plus a 45-minute
-auto-removal systemd timer. Then run
+`scripts/wayland-e2e-udev.sh install [minutes]` — it installs a temporary udev rule only for
+`"Retype E2E*"` device names (`LIBINPUT_IGNORE_DEVICE=1`) plus an auto-removal
+systemd timer (45 minutes by default, 1–240 minutes when requested). Then run
 `RETYPE_WAYLAND_E2E_ISOLATED=1 scripts/wayland-e2e.sh` and clean up with
 `scripts/wayland-e2e-udev.sh remove`. Before emitting any key the test itself
 verifies `LIBINPUT_IGNORE_DEVICE=1` on each test `event*` node and scans open file
@@ -190,6 +190,16 @@ place it creates a fake physical uinput keyboard,
   and exact text fidelity for a ~1 ms burst with auto-switch off. Requires
   `/dev/uinput` write access (script skips with a message when absent; on CI it
   ensures node permissions during the test window).
+  With the same udev isolation installed, `HUMAN_SIM=fast|multi|full
+  scripts/wayland-e2e.sh` additionally runs `human_sim_matrix.rs`: a seeded
+  human-typing model (random hold times, intervals, key rollover, merged Shift
+  holds, hesitations) across compositor group lags (Shell file updated before
+  XKB group applies by 0–85 ms). `fast` is a 9-scenario gate, `multi` runs 100
+  multi-word scenarios across five tempos, and `full` runs 375 scenarios.
+  Every test keyboard is named `Retype E2E*`: production daemons ignore that
+  prefix unless `RETYPE_EVDEV_DEVICES` explicitly allowlists the device, and
+  each device is verified `LIBINPUT_IGNORE_DEVICE=1` and unopened by
+  `gnome-shell` before any key is emitted.
 - `scripts/settings-smoke.sh <daemon>` opens settings on a private Xvfb server
   with isolated `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR`,
   and `--config`, presses Escape, and exits non-zero if the binary fails, the

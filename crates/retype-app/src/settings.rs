@@ -389,7 +389,11 @@ impl SettingsApp {
     }
 
     fn dirty(&self) -> bool {
-        self.config != self.original || !self.edits.is_empty()
+        self.config != self.original
+            || self
+                .edits
+                .iter()
+                .any(|(key, value)| self.config.get(key).unwrap_or_default() != *value)
     }
 
     /// Commit every pending text edit. False when a value is invalid.
@@ -623,19 +627,7 @@ impl SettingsApp {
     fn bottom_bar(&mut self, ui: &mut egui::Ui) {
         let language = self.config.ui_language;
         ui.horizontal(|ui| {
-            if dialogs::primary_button(ui, t(language, "Save", "Сохранить"))
-                .on_hover_text("Ctrl+S")
-                .clicked()
-            {
-                self.save(true);
-            }
-            if ui
-                .button(t(language, "Close", "Закрыть"))
-                .on_hover_text("Esc")
-                .clicked()
-            {
-                self.request_close(ui.ctx());
-            }
+            ui.set_min_height(32.0);
             if self.dirty() {
                 ui.label(
                     egui::RichText::new(t(language, "Unsaved changes", "Не сохранено"))
@@ -643,6 +635,20 @@ impl SettingsApp {
                         .small(),
                 );
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if dialogs::primary_button(ui, t(language, "Save", "Сохранить"))
+                    .on_hover_text("Ctrl+S")
+                    .clicked()
+                {
+                    self.save(true);
+                }
+                if dialogs::action_button(ui, t(language, "Close", "Закрыть"))
+                    .on_hover_text("Esc")
+                    .clicked()
+                {
+                    self.request_close(ui.ctx());
+                }
+            });
         });
     }
 
@@ -1667,12 +1673,11 @@ impl SettingsApp {
             let buffer = edits
                 .entry(key.to_string())
                 .or_insert_with(|| config.get(key).unwrap_or_default());
-            // Keep the field width stable and let the label wrap in what is
-            // left, so long labels are never clipped by the field.
-            let spacing = ui.spacing().item_spacing.x;
-            let field_width = FIELD_WIDTH.min((ui.available_width() - 80.0).max(100.0));
-            let label_width = (ui.available_width() - field_width - spacing).max(60.0);
-            ui.horizontal_top(|ui| {
+            ui.horizontal(|ui| {
+                let spacing = ui.spacing().item_spacing.x;
+                let avail = ui.available_width();
+                let field_width = FIELD_WIDTH.min((avail - 160.0).max(120.0));
+                let label_width = (avail - field_width - spacing).max(80.0);
                 if !label.is_empty() {
                     row_label(ui, label, label_width);
                 }
@@ -1682,10 +1687,8 @@ impl SettingsApp {
                         .desired_width(field_width),
                 );
                 if browse {
-                    // Overlay the picker on the field's right edge so the
-                    // field keeps the same width as every other row.
                     let rect = response.rect;
-                    let size = egui::vec2(22.0, (rect.height() - 4.0).max(10.0));
+                    let size = egui::vec2(26.0, (rect.height() - 4.0).max(14.0));
                     let button = egui::Rect::from_min_size(
                         egui::pos2(rect.right() - size.x - 2.0, rect.top() + 2.0),
                         size,
@@ -1698,20 +1701,21 @@ impl SettingsApp {
                         browse_requested = true;
                     }
                 }
-                let enter = response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if response.lost_focus() || enter {
+                if (response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    || response.lost_focus()
+                {
                     commit_value = Some(buffer.clone());
                 }
-                if let Some(error) = errors.get(key) {
-                    ui.colored_label(egui::Color32::RED, error);
-                }
             });
+            if let Some(error) = errors.get(key) {
+                ui.colored_label(egui::Color32::RED, error);
+            }
         }
         if browse_requested {
             let current = self.config.get(key).unwrap_or_default();
             self.modal = Some(Modal::File(FileDialog::new(
                 false,
-                t(language, "Choose a file", "Выберите файл").to_string(),
+                t(language, "Choose a file", "Выбрать файл").to_string(),
                 FileTarget::Setting(key.to_string()),
                 current.rsplit('/').next().unwrap_or(&current),
             )));
@@ -1740,9 +1744,6 @@ impl SettingsApp {
         label: &str,
         range: std::ops::RangeInclusive<u64>,
     ) {
-        let spacing = ui.spacing().item_spacing.x;
-        let field_width = FIELD_WIDTH.min((ui.available_width() - 80.0).max(100.0));
-        let label_width = (ui.available_width() - field_width - spacing).max(60.0);
         let value = self
             .config
             .get(key)
@@ -1750,8 +1751,18 @@ impl SettingsApp {
             .unwrap_or(*range.start());
         let mut edited = value;
         ui.horizontal(|ui| {
+            let spacing = ui.spacing().item_spacing.x;
+            let avail = ui.available_width();
+            let column_width = FIELD_WIDTH.min((avail - 160.0).max(120.0));
+            let label_width = (avail - column_width - spacing).max(80.0);
             row_label(ui, label, label_width);
-            ui.add(egui::DragValue::new(&mut edited).range(range).speed(1.0));
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_width(column_width);
+                ui.add_sized(
+                    egui::vec2(96.0, ui.spacing().interact_size.y),
+                    egui::DragValue::new(&mut edited).range(range).speed(1.0),
+                );
+            });
         });
         if edited != value {
             let _ = self.config.set(key, &edited.to_string());
@@ -1920,12 +1931,30 @@ impl eframe::App for SettingsApp {
                 self.request_close(&ctx);
             }
         }
+        let panel_bg = ui.visuals().panel_fill;
         egui::Panel::left("sections")
             .resizable(false)
-            .exact_size(220.0)
+            .exact_size(224.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(panel_bg)
+                    .inner_margin(egui::Margin::symmetric(12, 12)),
+            )
             .show(ui, |ui| self.sidebar(ui));
-        egui::Panel::bottom("actions").show(ui, |ui| self.bottom_bar(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.page_area(ui));
+        egui::Panel::bottom("actions")
+            .frame(
+                egui::Frame::new()
+                    .fill(panel_bg)
+                    .inner_margin(egui::Margin::symmetric(20, 10)),
+            )
+            .show(ui, |ui| self.bottom_bar(ui));
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(panel_bg)
+                    .inner_margin(egui::Margin::symmetric(20, 14)),
+            )
+            .show(ui, |ui| self.page_area(ui));
         self.show_modal(&ctx);
     }
 }
@@ -2273,13 +2302,13 @@ const FIELD_WIDTH: f32 = 280.0;
 /// Reserve a fixed-width column for a row label, so fields line up and long
 /// labels wrap instead of widening the column.
 fn row_label(ui: &mut egui::Ui, label: &str, width: f32) {
+    let row_h = ui.spacing().interact_size.y;
     ui.allocate_ui_with_layout(
-        egui::vec2(width, ui.spacing().interact_size.y),
-        egui::Layout::top_down(egui::Align::Min),
+        egui::vec2(width, row_h),
+        egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
-            ui.set_min_width(width);
-            ui.set_max_width(width);
-            ui.add(egui::Label::new(label).wrap());
+            ui.set_width(width);
+            ui.add(egui::Label::new(label).wrap().halign(egui::Align::Min));
         },
     );
 }
@@ -2299,8 +2328,9 @@ fn combo_row(
         .unwrap_or_else(|| shorten(&current, 30));
     ui.horizontal(|ui| {
         let spacing = ui.spacing().item_spacing.x;
-        let combo_width = FIELD_WIDTH.min((ui.available_width() - 80.0).max(120.0));
-        let label_width = (ui.available_width() - combo_width - spacing).max(60.0);
+        let avail = ui.available_width();
+        let combo_width = FIELD_WIDTH.min((avail - 160.0).max(120.0));
+        let label_width = (avail - combo_width - spacing).max(80.0);
         row_label(ui, label, label_width);
         egui::ComboBox::from_id_salt(format!("combo-{key}"))
             .width(combo_width)
@@ -2340,6 +2370,39 @@ mod tests {
         // The CLI and the tray pass lower-case ids.
         assert_eq!(Section::from_id("about"), Section::About);
         assert_eq!(Section::from_id("unknown"), Section::General);
+    }
+
+    #[test]
+    fn settings_pages_start_without_unsaved_changes() {
+        for section in Section::ALL {
+            let mut app = SettingsApp::new(Config::default(), None, Some(section.id()));
+            let ctx = egui::Context::default();
+            let _frame = eframe::Frame::_new_kittest();
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1040.0, 740.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::Panel::left("sections")
+                        .exact_size(224.0)
+                        .show(ui, |ui| app.sidebar(ui));
+                    egui::Panel::bottom("actions").show(ui, |ui| app.bottom_bar(ui));
+                    egui::CentralPanel::default().show(ui, |ui| app.page_area(ui));
+                });
+                out.textures_delta.clear();
+            }
+            assert!(
+                !app.dirty(),
+                "section {} must not start dirty (edits={:?}, config changed={})",
+                section.id(),
+                app.edits.len(),
+                app.config != app.original
+            );
+        }
     }
 
     #[test]

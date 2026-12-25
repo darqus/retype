@@ -214,6 +214,13 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Settings layout: bottom actions (`Close` / primary `Save`) are now right-aligned
+  with proper margins and the unsaved indicator on the left; scrollbars reserve
+  their own lane instead of covering the `…` browse buttons and combo boxes on
+  the right; text labels are vertically aligned with their inputs; error labels
+  sit below the row instead of widening it off-screen. Fixed a false
+  `Unsaved changes` state right after opening a page (`edits` cached untouched
+  initial values).
 - CLI argument parsing no longer turns positional words that match subcommand
   names into subcommands (`retype config get diary` used to run `diary get`).
   Empty diary/history viewer states (and empty filter results) now show one

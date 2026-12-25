@@ -38,6 +38,8 @@ pub(crate) fn apply_style(ctx: &egui::Context) {
         style.spacing.button_padding = egui::vec2(13.0, 6.0);
         style.spacing.interact_size.y = 30.0;
         style.spacing.window_margin = egui::Margin::same(14);
+        style.spacing.scroll = egui::style::ScrollStyle::solid();
+        style.spacing.scroll.bar_width = 10.0;
     });
 }
 

@@ -7,6 +7,8 @@
 //! focused text field and the active layout group (writing the group file that
 //! the GNOME Shell extension normally publishes).
 //!
+//! Only for headless CI or a udev-isolated desktop (`LIBINPUT_IGNORE_DEVICE`): uinput
+//! devices are read by the host compositor unless libinput ignores them!
 //! Needs `/dev/uinput` access and `Xvfb` + `setxkbmap` + `dbus-run-session`.
 //! Run with: scripts/wayland-e2e.sh
 
@@ -91,6 +93,13 @@ struct Rig {
 
 impl Rig {
     fn new(injection: &str, auto_switch: bool) -> Self {
+        assert!(
+            std::env::var_os("CI").is_some()
+                || std::env::var_os("RETYPE_WAYLAND_E2E_ISOLATED").is_some(),
+            "uinput keyboards are global kernel input devices: run this test only on a \
+             headless CI runner or with LIBINPUT_IGNORE_DEVICE udev isolation \
+             (RETYPE_WAYLAND_E2E_ISOLATED=1)"
+        );
         assert!(
             Path::new("/dev/uinput").exists(),
             "/dev/uinput is required for the Wayland E2E test"

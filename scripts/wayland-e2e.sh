@@ -15,6 +15,18 @@ cd "$repo_root"
 target_dir=$(cargo metadata --format-version 1 --no-deps --manifest-path "$repo_root/Cargo.toml" |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 
+# Safety guard: uinput virtual keyboards are REAL kernel input devices and are
+# read by the host compositor (libinput). Running this on an interactive desktop
+# types test keys into whatever window has focus. Refuse on a graphical session
+# unless explicitly overridden or isolated by a udev LIBINPUT_IGNORE_DEVICE rule.
+if [ "${CI:-}" != "true" ] && [ "${RETYPE_WAYLAND_E2E_ISOLATED:-}" != "1" ]; then
+    if [ -n "${WAYLAND_DISPLAY:-}" ] || [ -n "${DISPLAY:-}" ] || [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ "${XDG_SESSION_TYPE:-}" = "x11" ]; then
+        echo "refusing to run uinput E2E on a graphical session: uinput devices reach the focused desktop app." >&2
+        echo "Run on a headless CI runner, or set up LIBINPUT_IGNORE_DEVICE isolation first." >&2
+        exit 3
+    fi
+fi
+
 if [ ! -w /dev/uinput ]; then
     echo "Wayland E2E skipped: /dev/uinput is not writable by $(id -un)" >&2
     exit 0

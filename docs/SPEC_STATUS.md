@@ -178,12 +178,12 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | Bounded clipboard history | ✅ | Default 30 entries, de-duplicated, newest first. |
 | Clipboard entry limits | ✅ | Text only; oversized entries are skipped. |
 | Clipboard privacy | ✅ | Memory by default, optional persistence with 0600 files, sealed when a password is set; skipped during secure input and replacements. |
-| Clipboard history actions | ✅ | CLI and the zenity `retype history view` (copy, convert, transliterate, save to diary, clear) |
+| Clipboard history actions | ✅ | CLI and the built-in egui `retype history view` window (master-detail list with full text, live filter, copy, convert, transliterate, save to diary, clear with in-window confirmation) |
 | Diary is opt-in | ✅ |  |
 | Diary record rules | ✅ | Per-window lines on Enter, exclusions respected (`diary-in-excluded` overrides), secure input and the lock screen stop it, `Ctrl+Super+Alt+C` saves the selection, `diary-clipboard` auto-saves copies |
 | Diary retention | ✅ | Optional day-based retention. |
 | Diary protection | ✅ | User-only permissions; with `RETYPE_DIARY_PASSWORD` the file is sealed with Argon2id + ChaCha20-Poly1305 and the password is never stored. |
-| Diary viewer | ✅ | CLI and the zenity `retype diary view` (browse, search, filter by date, export, clear) |
+| Diary viewer | ✅ | CLI and the built-in egui `retype diary view` window (search, single-date or range filter, master-detail full text, export via in-window file picker with overwrite confirmation, clear confirmation, in-window password unlock; wrong password never marks or overwrites the file) |
 
 ## text-replacement
 

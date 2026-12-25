@@ -186,6 +186,16 @@ Current in-development version: 0.1.0.
 - Corrupt or unparseable configuration now fails closed (`auto_switch = false`)
   while keeping the quarantined copy, instead of enabling auto-switch with
   default settings and empty exclusions. Newer schema files are never moved.
+- Every user-facing dialog and viewer is now built into Retype with egui — no
+  `zenity` windows are spawned anymore. Clipboard history and diary viewers are
+  single master-detail windows (live filter, full text and actions on the right)
+  with in-window confirmations, file picker for diary export (`.rtf` or plain
+  text, overwrite prompt), and in-window diary/history password unlock; a wrong
+  password shows an inline error without touching the stored file. The web
+  search prompt, converted-clipboard result window (with Copy) and word-learning
+  yes/no question are also native egui windows. Settings gained a slightly
+  roomier typography/spacing theme, a primary Save button, and open-viewer
+  buttons on the "Clipboard and diary" page.
 - Wayland replacements in observation mode take a temporary `EVIOCGRAB`
   only for the bounded replacement transaction (200 ms watchdog), after a
   quiet-window preflight: keys already delivered before the grab are not

@@ -598,40 +598,46 @@ pub(crate) fn handle_app_hotkey(id: &str, config: &Config) -> bool {
     true
 }
 
-/// Show a converted clipboard text in a dialog, without blocking the daemon.
+/// Show a converted clipboard text in a built-in egui window, without blocking the daemon.
 pub(crate) fn show_result_window(text: &str) {
-    // Zenity reads Pango markup in --text, so escape the text.
-    let escaped = markup_escape(text);
-    let shown = match ProcessCommand::new("zenity")
-        .args(["--info", "--title=Retype", &format!("--text={escaped}")])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
-        Ok(child) => {
-            reap_child(child);
-            true
-        }
-        Err(_) => false,
-    };
-    if !shown {
+    let Ok(exe) = std::env::current_exe() else {
         notify_user(text);
+        return;
+    };
+    let fallback = text.to_string();
+    let text = text.to_string();
+    // Write to the child's stdin from a helper thread so a large clipboard
+    // text never blocks the daemon's input loop on a pipe.
+    let spawned = std::thread::Builder::new()
+        .name("retype-text-result".into())
+        .spawn(move || {
+            let mut child = match ProcessCommand::new(exe)
+                .arg("--ui-text")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                Ok(child) => child,
+                Err(_) => {
+                    notify_user(&text);
+                    return;
+                }
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write as _;
+                if stdin.write_all(text.as_bytes()).is_err() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    notify_user(&text);
+                    return;
+                }
+            }
+            reap_child(child);
+        });
+    if spawned.is_err() {
+        notify_user(&fallback);
     }
-}
-
-/// Escape text for a Pango markup attribute.
-fn markup_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            other => out.push(other),
-        }
-    }
-    out
 }
 
 /// Write a secret file that is private from the first byte.
@@ -3666,20 +3672,56 @@ impl WordOffer {
     fn spawn(word: String, language: String, config: &Config) -> Option<Self> {
         let threshold = retype_core::learning::DEFAULT_WORD_THRESHOLD;
         let text = match config.ui_language {
-            retype_config::UiLanguage::Ru => format!(
-                "Слово «{word}» встречалось {threshold} раз. Добавить его в словарь \
-                 раскладки {language}, чтобы автопереключение лучше подходило под ваш стиль?"
-            ),
-            retype_config::UiLanguage::En => format!(
-                "«{word}» was typed {threshold} times. Add it to the {language} \
-                 dictionary so auto-switching better matches your style?"
-            ),
+            retype_config::UiLanguage::Ru => {
+                let lang_name = match language.as_str() {
+                    "ru" => "русской".to_string(),
+                    "en" => "английской".to_string(),
+                    other => format!("«{other}»"),
+                };
+                format!(
+                    "Слово «{word}» встречалось {threshold} раз. Добавить его в словарь \
+                     {lang_name} раскладки, чтобы автопереключение лучше подходило под ваш стиль?"
+                )
+            }
+            retype_config::UiLanguage::En => {
+                let lang_name = match language.as_str() {
+                    "ru" => "Russian".to_string(),
+                    "en" => "English".to_string(),
+                    other => other.to_string(),
+                };
+                format!(
+                    "«{word}» was typed {threshold} times. Add it to the {lang_name} \
+                     dictionary so auto-switching better matches your style?"
+                )
+            }
         };
-        let child = ProcessCommand::new("zenity")
-            .args(["--question", "--title=Retype", &format!("--text={text}")])
-            .stdin(Stdio::null())
+        let Ok(exe) = std::env::current_exe() else {
+            return None;
+        };
+        let mut child = ProcessCommand::new(exe)
+            .arg("--ui-confirm")
+            .env(
+                "RETYPE_UI_LANG",
+                match config.ui_language {
+                    retype_config::UiLanguage::Ru => "ru",
+                    retype_config::UiLanguage::En => "en",
+                },
+            )
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .ok()?;
+        {
+            use std::io::Write as _;
+            if let Some(mut stdin) = child.stdin.take() {
+                if stdin.write_all(text.as_bytes()).is_err() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+            }
+        }
         Some(Self {
             child,
             word,
@@ -5144,13 +5186,6 @@ mod tests {
         // No Ukrainian-specific letters: ambiguous Cyrillic defaults to Russian.
         assert_eq!(text_language("дякую"), Some("ru"));
         assert_eq!(text_language("текст"), Some("ru"));
-    }
-
-    #[test]
-    fn result_markup_is_escaped() {
-        // Zenity reads the text as Pango markup.
-        assert_eq!(markup_escape("a<b>&c"), "a&lt;b&gt;&amp;c");
-        assert_eq!(markup_escape("привет"), "привет");
     }
 
     #[test]

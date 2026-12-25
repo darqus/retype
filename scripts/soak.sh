@@ -152,11 +152,20 @@ rss_max=0
 typed_spaces=0
 : >"$work/expected.txt"
 start=$(date +%s)
+last_tick=$start
+active_secs=0
 index=0
 last_sample=0
 while :; do
     now=$(date +%s)
-    [ $((now - start)) -ge "$seconds" ] && break
+    # Count active typing time only: if the machine suspended, the wall-clock
+    # jump between ticks is far larger than a normal typing tick (>10 s).
+    chunk=$((now - last_tick))
+    if [ "$chunk" -ge 0 ] && [ "$chunk" -le 10 ]; then
+        active_secs=$((active_secs + chunk))
+    fi
+    last_tick=$now
+    [ "$active_secs" -ge "$seconds" ] && break
     if ! kill -0 "$daemon_pid" 2>/dev/null; then
         echo "FAILED: the daemon exited after $((now - start)) s"
         tail -5 "$work/daemon.log"

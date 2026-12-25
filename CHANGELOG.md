@@ -214,6 +214,11 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- CLI argument parsing no longer turns positional words that match subcommand
+  names into subcommands (`retype config get diary` used to run `diary get`).
+  Empty diary/history viewer states (and empty filter results) now show one
+  centered explanation card with buttons to open the matching settings page,
+  refresh, or reset filters, instead of two empty panes.
 - More live multi-word Wayland corruption (`rак`, `gпривет`, `ltа` in `привет rак дела?`):
   - Characters typed after a completed word before the quiet-window flush were
     kept unconverted in the `Deferred` tail (`converted` simply copied the raw

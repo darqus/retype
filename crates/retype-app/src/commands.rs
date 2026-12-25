@@ -146,18 +146,15 @@ pub(crate) fn convert_clipboard(
 
 pub(crate) fn run_search_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
     let config = Config::load(path).unwrap_or_default();
-    let mut text = args.join(" ");
+    let text = args.join(" ");
     if text.trim().is_empty() {
-        let Some(entered) = crate::dialogs::zenity_entry("Search", "") else {
-            return ExitCode::SUCCESS;
-        };
-        text = entered;
+        if crate::dialogs::has_display() {
+            return crate::viewers::run_search_prompt(path);
+        }
+        eprintln!("retype: no search text given and no graphical display");
+        return ExitCode::FAILURE;
     }
-    let text = text.trim();
-    if text.is_empty() {
-        return ExitCode::SUCCESS;
-    }
-    crate::daemon::search_for(Some(text.to_string()), &config.search_url);
+    crate::daemon::search_for(Some(text.trim().to_string()), &config.search_url);
     ExitCode::SUCCESS
 }
 

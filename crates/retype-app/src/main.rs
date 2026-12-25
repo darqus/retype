@@ -20,6 +20,7 @@ mod sound;
 mod text_history;
 mod tray;
 mod update;
+mod viewers;
 mod words;
 
 use commands::*;
@@ -122,7 +123,19 @@ fn main() -> ExitCode {
     unsafe {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
-    let cli = match parse_args(std::env::args().skip(1).collect()) {
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    match raw_args.first().map(String::as_str) {
+        Some("--ui-text") => return viewers::run_ui_text_child(&raw_args[1..]),
+        Some("--ui-confirm") => {
+            return if viewers::run_ui_confirm_child() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::from(1)
+            };
+        }
+        _ => {}
+    }
+    let cli = match parse_args(raw_args) {
         Ok(cli) => cli,
         Err(error) => {
             eprintln!("retype: {error}\n");

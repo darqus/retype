@@ -226,14 +226,17 @@ fn run_settings_window(path: Option<&Path>, section: Option<&str>) -> ExitCode {
         viewport: egui::ViewportBuilder::default()
             .with_title("Retype Settings")
             .with_app_id("retype")
-            .with_inner_size([980.0, 700.0])
-            .with_min_inner_size([760.0, 480.0]),
+            .with_inner_size([1040.0, 740.0])
+            .with_min_inner_size([820.0, 500.0]),
         ..Default::default()
     };
     match eframe::run_native(
         "Retype Settings",
         options,
-        Box::new(|_cc| Ok(Box::new(app))),
+        Box::new(move |cc| {
+            dialogs::apply_style(&cc.egui_ctx);
+            Ok(Box::new(app))
+        }),
     ) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -620,8 +623,7 @@ impl SettingsApp {
     fn bottom_bar(&mut self, ui: &mut egui::Ui) {
         let language = self.config.ui_language;
         ui.horizontal(|ui| {
-            if ui
-                .button(t(language, "Save", "Сохранить"))
+            if dialogs::primary_button(ui, t(language, "Save", "Сохранить"))
                 .on_hover_text("Ctrl+S")
                 .clicked()
             {
@@ -1320,6 +1322,31 @@ impl SettingsApp {
 
     fn page_history(&mut self, ui: &mut egui::Ui) {
         let language = self.config.ui_language;
+        ui.horizontal(|ui| {
+            if dialogs::action_button(
+                ui,
+                t(language, "Open clipboard history", "Открыть историю буфера"),
+            )
+            .clicked()
+            {
+                crate::daemon::spawn_self(&["history", "view"]);
+            }
+            if dialogs::action_button(ui, t(language, "Open diary viewer", "Открыть дневник"))
+                .clicked()
+            {
+                crate::daemon::spawn_self(&["diary", "view"]);
+            }
+        });
+        ui.label(
+            egui::RichText::new(t(
+                language,
+                "Viewers open in their own Retype window. Their settings are below.",
+                "Окна просмотра открываются отдельно внутри Retype. Их настройки — ниже.",
+            ))
+            .small()
+            .color(ui.visuals().weak_text_color()),
+        );
+        ui.separator();
         ui.label(egui::RichText::new(t(language, "Text history", "История текста")).strong());
         for (key, en, ru) in [
             ("clipboard-history", "Clipboard history", "История буфера"),

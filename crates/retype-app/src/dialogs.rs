@@ -1,127 +1,70 @@
-//! Small graphical dialogs drawn with zenity.
+//! Shared graphical helpers for Retype's built-in egui windows.
 //!
-//! The settings window has its own egui UI; these helpers remain for the
-//! history, diary, and search viewers that run as short-lived dialogs.
+//! Every dialog and viewer is drawn by Retype itself (eframe/egui); no
+//! external dialog program such as `zenity` is spawned.
 
-use std::process::{Command, Stdio};
+use eframe::egui;
 
-/// Whether a graphical display is available for the dialogs.
+/// Whether a graphical display is available for windows.
 ///
-/// Without one, GTK can hang instead of failing, so every dialog checks
-/// first and behaves as cancelled.
+/// Without one, winit can fail or hang instead of failing, so callers check
+/// first and fall back to terminal output.
 pub(crate) fn has_display() -> bool {
-    std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some()
+    fn present(key: &str) -> bool {
+        std::env::var_os(key).is_some_and(|value| !value.is_empty())
+    }
+    present("DISPLAY") || present("WAYLAND_DISPLAY")
 }
 
-pub(crate) fn zenity_output(args: &[&str]) -> Option<String> {
-    if !has_display() {
-        return None;
-    }
-    let output = Command::new("zenity")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+/// Apply the common Retype visual theme (dark, readable sizes and spacing).
+pub(crate) fn apply_style(ctx: &egui::Context) {
+    ctx.all_styles_mut(|style| {
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.5));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Heading, egui::FontId::proportional(20.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Monospace, egui::FontId::monospace(13.5));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(12.0));
+        style.spacing.item_spacing = egui::vec2(10.0, 8.0);
+        style.spacing.button_padding = egui::vec2(13.0, 6.0);
+        style.spacing.interact_size.y = 30.0;
+        style.spacing.window_margin = egui::Margin::same(14);
+    });
 }
 
-pub(crate) fn zenity_args(args: &[String]) -> Option<String> {
-    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-    zenity_output(&borrowed)
+/// A prominent action button (accent fill, comfortable minimum width).
+pub(crate) fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let accent = ui.visuals().selection.bg_fill;
+    ui.add(
+        egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
+            .fill(accent)
+            .min_size(egui::vec2(100.0, 30.0)),
+    )
 }
 
-pub(crate) fn zenity_radio(text: &str, items: &[(String, bool)]) -> Option<String> {
-    let mut args = vec![
-        "--list".to_string(),
-        "--radiolist".to_string(),
-        "--title=Retype Settings".to_string(),
-        format!("--text={text}"),
-        "--print-column=2".to_string(),
-        "--column=Selected".to_string(),
-        "--column=Item".to_string(),
-    ];
-    for (item, selected) in items {
-        args.push(if *selected { "TRUE" } else { "FALSE" }.to_string());
-        args.push(item.clone());
-    }
-    zenity_args(&args)
+/// An ordinary action button with a comfortable minimum width.
+pub(crate) fn action_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    ui.add(egui::Button::new(label).min_size(egui::vec2(100.0, 30.0)))
 }
 
-pub(crate) fn zenity_entry(text: &str, value: &str) -> Option<String> {
-    zenity_args(&[
-        "--entry".to_string(),
-        "--title=Retype Settings".to_string(),
-        format!("--text={text}"),
-        format!("--entry-text={value}"),
-    ])
-}
-
-pub(crate) fn zenity_info(text: &str) {
-    if !has_display() {
-        eprintln!("retype: {text}");
-        return;
-    }
-    let _ = Command::new("zenity")
-        .args([
-            "--info",
-            "--title=Retype Settings",
-            &format!("--text={text}"),
-        ])
-        .status();
-}
-
-pub(crate) fn zenity_confirm(text: &str) -> bool {
-    if !has_display() {
-        return false;
-    }
-    Command::new("zenity")
-        .args([
-            "--question",
-            "--title=Retype Settings",
-            &format!("--text={text}"),
-        ])
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-pub(crate) fn zenity_password(text: &str) -> Option<String> {
-    if !has_display() {
-        return None;
-    }
-    let output = Command::new("zenity")
-        .args([
-            "--password",
-            "--title=Retype Settings",
-            &format!("--text={text}"),
-        ])
-        .stdin(Stdio::null())
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let mut password = String::from_utf8_lossy(&output.stdout).into_owned();
-    // Zenity ends the entry with a newline; other whitespace is part of it.
-    if password.ends_with('\n') {
-        password.pop();
-    }
-    if password.ends_with('\r') {
-        password.pop();
-    }
-    Some(password)
-}
-
-pub(crate) fn zenity_file(save: bool, text: &str) -> Option<String> {
-    if !has_display() {
-        return None;
-    }
-    let mut args = vec!["--file-selection".to_string(), format!("--title={text}")];
-    if save {
-        args.push("--save".to_string());
-        args.push("--confirm-overwrite".to_string());
-    }
-    zenity_args(&args)
+/// Soft card frame for grouping a block of related content.
+pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+        .corner_radius(8.0)
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui);
+        });
 }

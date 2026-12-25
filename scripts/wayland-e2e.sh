@@ -62,4 +62,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-timeout 120 cargo test -p retype-testbed --test wayland_uinput_e2e -- --ignored --test-threads=1 --nocapture
+timeout 300 cargo test -p retype-testbed --test wayland_uinput_e2e -- --ignored --test-threads=1 --nocapture
+
+# Optional seeded human-typing simulator suites (no keys reach GNOME: same
+# udev + gnome-shell fd checks run before any uinput event).
+# HUMAN_SIM=fast  -> 9-scenario gate; HUMAN_SIM=multi -> 100-scenario multi-word
+# matrix; HUMAN_SIM=full -> 375-scenario matrix.
+case "${HUMAN_SIM:-}" in
+    "") ;;
+    fast)
+        timeout 900 cargo test -p retype-testbed --test human_sim_matrix human_sim_matrix_layout_switch_fast_gate -- --ignored --test-threads=1 --nocapture
+        ;;
+    multi)
+        timeout 3600 cargo test -p retype-testbed --test human_sim_matrix human_sim_multi_word_matrix -- --ignored --test-threads=1 --nocapture
+        ;;
+    full)
+        timeout 7200 cargo test -p retype-testbed --test human_sim_matrix human_sim_full_matrix -- --ignored --test-threads=1 --nocapture
+        ;;
+esac

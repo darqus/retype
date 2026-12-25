@@ -186,10 +186,16 @@ Current in-development version: 0.1.0.
 - Corrupt or unparseable configuration now fails closed (`auto_switch = false`)
   while keeping the quarantined copy, instead of enabling auto-switch with
   default settings and empty exclusions. Newer schema files are never moved.
-- Wayland replacements in the default observation mode (`owns_input = false`)
-  no longer grab physical keyboards with `EVIOCGRAB` during replacement:
-  `hold_input` is a no-op, replacements run only on quiet input, and injection
-  aborts when user input or physical modifiers are pending.
+- Wayland replacements in observation mode take a temporary `EVIOCGRAB`
+  only for the bounded replacement transaction (200 ms watchdog), after a
+  quiet-window preflight: keys already delivered before the grab are not
+  replayed, while keys captured under the grab are replayed in order after
+  ungrab and never interleave with the synthetic burst. The backend still
+  does not own the input path for its lifetime.
+- `scripts/wayland-e2e-udev.sh install [minutes]` accepts an optional 1–240
+  minute auto-removal timer (default 45), and `scripts/wayland-e2e.sh`
+  supports `HUMAN_SIM=fast|multi|full` seeded human-typing matrices under the
+  same isolation.
 - `scripts/dev-sync.sh` restarts an active systemd user unit through
   `systemctl --user restart` (or with `--systemd`) instead of detaching an
   unsupervised process with `RETYPE_DEBUG=1`; direct fallback finds processes
@@ -197,6 +203,56 @@ Current in-development version: 0.1.0.
   private log under `$XDG_RUNTIME_DIR/retype`.
 
 ### Fixed
+
+- More live multi-word Wayland corruption (`rак`, `gпривет`, `ltа` in `привет rак дела?`):
+  - Characters typed after a completed word before the quiet-window flush were
+    kept unconverted in the `Deferred` tail (`converted` simply copied the raw
+    Latin characters) while the layout still switched to the target group. The
+    next letters of the SAME word were then typed in the new group, splicing a
+    Latin head onto a Cyrillic body (`r` + `ак` = `rак`). At flush time
+    `Deferred::convert_trailing_tail` now positionally maps convertible tail
+    characters into the target layout (preserving only genuinely unmapped
+    characters in place).
+  - Replacement confirmation now waits for XWayland's real `XkbGetState` group
+    to match the target group (XWayland learns it from Mutter's
+    `wl_keyboard.modifiers` when the group is actually applied) in addition to
+    the GNOME extension file, which fires on Shell's early JS
+    `current-source-changed` signal tens of milliseconds before Mutter/XKB.
+    Confirmation also requires a 5 ms stability window and avoids re-sending
+    Super+Space on retry once the source file already shows the target group.
+    Key planning refreshes `self.group` from the real XWayland group instead of
+    the extension file.
+  - `SecuredTarget` now forwards `input_pending` (and `move_caret_right`) to the
+    underlying backend: it previously used the trait's default `false`, which
+    silently disabled every pending-input guard inside `ReplacementExecutor`
+    on BOTH Wayland and X11. On retry-after-skip the stored `Deferred` mirror
+    also stays unmutated (`convert_trailing_tail` runs only on a local copy at
+    the moment of replacement), and new user keys fold into its preserved
+    `tail` via caret movement on the next quiet pause.
+  - Input arriving after `set_layout` or between backspaces no longer rolls the
+    layout back to `previous` mid-word (`DeleteFailed` rollback used to switch
+    back to English and mix the user's next letters across two groups): it now
+    skips cleanly (`Skipped(InputPending)`) with zero backspaces, leaving the
+    target group active. New keys fold into the pending run's tail and it
+    retries on the next quiet pause (bounded to 4 retries).
+  - Backspaces are refused when a physical key was read within the last 10 ms
+    (covering keys in flight between the kernel, uinput and the focused window)
+    or when input is pending right before a burst, and a bounded temporary
+    `EVIOCGRAB` keeps new physical keys from interleaving with the synthetic
+    replacement (including modifier state mirroring for captured keys).
+  - Synthetic uinput output is paced below the kernel evdev per-client buffer
+    (64 events): backspaces go in 4-key chunks and injection pauses 1 ms after
+    at most 16 events, so fast multi-word replacements no longer drop typed
+    characters. Daemon and test evdev readers drain until `EAGAIN` (the crate
+    returns at most 32 events per fetch) to match libinput and avoid ring
+    overflow during fast typing.
+  - Seeded human-typing simulator `human_sim_matrix.rs` models hold times,
+    inter-key intervals, key rollover, merged Shift holds, hesitations and
+    compositor group lag (0–85 ms), running only under verified udev
+    `LIBINPUT_IGNORE_DEVICE` isolation. Production Wayland capture ignores
+    keyboards named `Retype E2E*` unless explicitly listed in
+    `RETYPE_EVDEV_DEVICES`, so a live daemon never reacts to isolated test
+    keyboards.
 
 - Fast multi-word Wayland replacements no longer corrupt text: a latched
   `force_paste` flag (plus non-empty `tail` from inter-word typing before the
@@ -219,9 +275,9 @@ Current in-development version: 0.1.0.
   from capture), and before emitting any key the test asserts
   `LIBINPUT_IGNORE_DEVICE=1` on the udev `event*` node AND scans `gnome-shell`
   open fds to prove it has not opened the device. Added
-  `scripts/wayland-e2e-udev.sh install|remove` (temporary rule + 45 min
-  auto-removal timer). Multi-word profile and 56-phrase serial burst E2E tests
-  added.
+  `scripts/wayland-e2e-udev.sh install|remove` (temporary rule plus a
+  configurable 1–240 minute auto-removal timer, default 45 min). Multi-word
+  profile and 56-phrase serial burst E2E tests added.
 - Post-suspend freeze/non-switching on Wayland: keyboard reader threads no
   longer block forever in `evdev_read` on stale USB/Bluetooth fds — they use
   nonblocking `poll` (500 ms) plus a generation counter, and suspend/resume

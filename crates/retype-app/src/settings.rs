@@ -1676,30 +1676,29 @@ impl SettingsApp {
             ui.horizontal(|ui| {
                 let spacing = ui.spacing().item_spacing.x;
                 let avail = ui.available_width();
-                let field_width = FIELD_WIDTH.min((avail - 160.0).max(120.0));
-                let label_width = (avail - field_width - spacing).max(80.0);
+                let column_width = FIELD_WIDTH.min((avail - 160.0).max(120.0));
+                let label_width = (avail - column_width - spacing).max(80.0);
+                let row_h = ui.spacing().interact_size.y;
                 if !label.is_empty() {
                     row_label(ui, label, label_width);
                 }
-                let response = ui.add(
-                    egui::TextEdit::singleline(buffer)
-                        .hint_text(hint)
-                        .desired_width(field_width),
+                let button_width = 40.0;
+                let field_width = if browse {
+                    (column_width - button_width - spacing).max(80.0)
+                } else {
+                    column_width
+                };
+                let response = ui.add_sized(
+                    egui::vec2(field_width, row_h),
+                    egui::TextEdit::singleline(buffer).hint_text(hint),
                 );
-                if browse {
-                    let rect = response.rect;
-                    let size = egui::vec2(26.0, (rect.height() - 4.0).max(14.0));
-                    let button = egui::Rect::from_min_size(
-                        egui::pos2(rect.right() - size.x - 2.0, rect.top() + 2.0),
-                        size,
-                    );
-                    if ui
-                        .put(button, egui::Button::new("…").small())
+                if browse
+                    && ui
+                        .add_sized(egui::vec2(button_width, row_h), egui::Button::new("…"))
                         .on_hover_text(t(language, "Choose a file", "Выбрать файл"))
                         .clicked()
-                    {
-                        browse_requested = true;
-                    }
+                {
+                    browse_requested = true;
                 }
                 if (response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
                     || response.lost_focus()

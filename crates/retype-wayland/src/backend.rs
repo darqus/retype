@@ -115,6 +115,8 @@ pub struct WaylandInput {
     held: Vec<u16>,
     /// Duplicated keyboard fds, used to grab input during a replacement.
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
+    /// Serializes reader spawning between reopen and the hotplug watcher.
+    reader_spawn_lock: Arc<Mutex<()>>,
     /// Nesting depth of the keyboard grab.
     grab_holds: usize,
     /// Keys held back until the token they ended is decided.
@@ -184,6 +186,7 @@ impl WaylandInput {
         let grab_deadline: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
         start_grab_watchdog(Arc::clone(&grab_fds), Arc::clone(&grab_deadline));
         let opened = Arc::new(Mutex::new(HashSet::new()));
+        let reader_spawn_lock = Arc::new(Mutex::new(()));
         let readers_exhausted = Arc::new(AtomicBool::new(false));
         let reader_config = ReaderConfig {
             allowlist: device_allowlist_from_env().map(Arc::new),
@@ -210,6 +213,7 @@ impl WaylandInput {
             Arc::clone(&opened),
             Arc::clone(&grab_fds),
             Arc::clone(&readers_exhausted),
+            Arc::clone(&reader_spawn_lock),
             watch_config,
         );
 
@@ -271,6 +275,7 @@ impl WaylandInput {
             paste_override: false,
             unreachable_paste: false,
             readers_exhausted,
+            reader_spawn_lock,
             opened,
             sender,
             reader_config,
@@ -319,6 +324,11 @@ impl WaylandInput {
             .reader_generation
             .fetch_add(1, Ordering::SeqCst)
             + 1;
+        // Serialize with the hotplug watcher so it cannot claim devices in
+        // `opened` between our clear() and spawn (which used to log
+        // "reopened 0 keyboard reader(s)" while the watcher spawned them).
+        let spawn_lock = Arc::clone(&self.reader_spawn_lock);
+        let _spawn_guard = spawn_lock.lock().unwrap_or_else(|err| err.into_inner());
         if let Ok(mut open) = self.opened.lock() {
             open.clear();
         }
@@ -331,9 +341,10 @@ impl WaylandInput {
         self.agent_pending.clear();
         self.modifiers = ModifierState::default();
 
-        // Drop anything old reader threads already queued into the channel
-        // before reopening, and again once they have had time to exit so a
-        // pre-suspend key can never interleave with the first post-wake token.
+        // Drop stale pre-resume events ONCE, strictly before starting fresh
+        // readers. Old threads cannot send after the generation bump (they
+        // check it before every send), and events arriving after spawn are
+        // real keys the user types right after wake: keep them.
         self.discard_queued_input();
         let count = spawn_allowed_keyboards(
             &self.sender,
@@ -341,7 +352,6 @@ impl WaylandInput {
             &self.grab_fds,
             &self.reader_config,
         );
-        self.discard_queued_input();
         if count > 0 {
             self.readers_exhausted.store(false, Ordering::Relaxed);
         }
@@ -2073,6 +2083,7 @@ fn watch_keyboards(
     opened: Arc<Mutex<HashSet<PathBuf>>>,
     grab_fds: Arc<Mutex<Vec<OwnedFd>>>,
     readers_exhausted: Arc<AtomicBool>,
+    spawn_lock: Arc<Mutex<()>>,
     config: ReaderConfig,
 ) {
     let _ = thread::Builder::new()
@@ -2087,6 +2098,7 @@ fn watch_keyboards(
                     attempts.clear();
                     seen_generation = current_gen;
                 }
+                let _spawn_guard = spawn_lock.lock().unwrap_or_else(|err| err.into_inner());
                 let found: Vec<(PathBuf, evdev::Device)> = evdev::enumerate()
                     .filter(|(path, device)| is_selected_keyboard(path, device, &config))
                     .collect();

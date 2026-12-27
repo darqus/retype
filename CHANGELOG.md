@@ -214,6 +214,11 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Fixed a resume race between `reopen_keyboards` and the hotplug watcher that
+  made reopen report `reopened 0 keyboard reader(s)` while the watcher spawned
+  them, and dropped freshly typed post-resume keys in a second post-spawn queue
+  drain. Reader spawning is now serialized under one mutex and the raw queue is
+  drained once before spawning; keys arriving after spawn are kept.
 - Slow or missing auto-switch after wake / unlock:
   - The password-heuristic observation branch ran before the key-release check,
     so key releases fed characters into the mirror twice (turning ordinary

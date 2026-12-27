@@ -214,14 +214,20 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
-- Slow or missing auto-switch right after wake / unlock:
-  - `heuristic_secure` survived `agent.reset()` on suspend recovery, and its
-    token observation branch ignored `Enter`/`Tab` terminators. A leftover
-    lock-screen fragment could arm the password guard, then the first plain
-    word after wake only disarmed it without switching (and in a terminal
-    `Enter` did not even disarm it). Resume now explicitly clears the guard,
-    `Enter`/`Tab` also complete observation tokens, and the daemon logs when
-    the guard lifts.
+- Slow or missing auto-switch after wake / unlock:
+  - The password-heuristic observation branch ran before the key-release check,
+    so key releases fed characters into the mirror twice (turning ordinary
+    words into password-like shapes). Releases are ignored now.
+  - `Engine::observe_char` never recorded `last_token`, and the plain word
+    that lifted the heuristic guard returned `None` instead of switching.
+    It now switches immediately via normal detection; `Enter`/`Tab` also
+    complete observation tokens (lifting the guard even when Enter/Tab
+    switching itself is off in non-owned mode).
+  - Quick S3 suspends last ~6 s wall time; the wake clock-jump threshold of
+    >10 s missed them. Lowered to >2 s so even short sleeps reopen readers,
+    clear heuristic state and drop queued lock-screen keys.
+  - `heuristic_secure` also survived `agent.reset()` on suspend recovery.
+    Resume now explicitly clears the guard and the daemon logs when it lifts.
   - Right after `LockedHint` turns false, keys still queued from the lock
     screen were processed into the next token. On unlock transition and on
     resume the daemon now drops queued raw input and resets token state.

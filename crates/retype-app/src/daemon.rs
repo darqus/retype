@@ -2935,6 +2935,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             agent.clear_heuristic_secure();
             deferred = None;
             was_locked = locked_now;
+            eprintln!("retype: session unlocked; cleared queued lock-screen input and token guard");
         } else {
             was_locked = locked_now;
         }
@@ -4501,7 +4502,7 @@ fn clock_jump_detected(wall_dt: Option<Duration>, mono_dt: Duration) -> bool {
     let Some(wall_dt) = wall_dt else {
         return true; // wall clock stepped backwards
     };
-    wall_dt.saturating_sub(mono_dt) > Duration::from_secs(10)
+    wall_dt.saturating_sub(mono_dt) > Duration::from_secs(2)
 }
 
 /// Detect resume and reopen keyboard readers before handling more input.
@@ -5271,6 +5272,11 @@ mod tests {
         assert!(clock_jump_detected(
             Some(Duration::from_secs(4 * 3600)),
             Duration::from_secs(2)
+        ));
+        // Short 6-second suspend/resume (common on quick lid close): still suspend.
+        assert!(clock_jump_detected(
+            Some(Duration::from_millis(6_500)),
+            Duration::from_millis(100)
         ));
         // Normal 10-minute idle without suspend: both clocks moved 10 min.
         assert!(!clock_jump_detected(

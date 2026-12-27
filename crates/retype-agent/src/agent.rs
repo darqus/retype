@@ -446,6 +446,15 @@ impl Agent {
         if self.excluded || self.is_secure() {
             self.script = Script::Unknown;
             if self.heuristic_secure && !self.secure && !self.excluded {
+                // Key releases must never be observed as new characters:
+                // doubling letters corrupts the observed token shape.
+                if !event.pressed {
+                    return AgentAction::None;
+                }
+                if event.ctrl || event.alt || event.meta {
+                    self.engine.reset();
+                    return AgentAction::None;
+                }
                 // Keep observing token shapes: one plain word proves this is
                 // not a password field, and a guard that never lifts would
                 // disable switching for the whole application.
@@ -457,8 +466,32 @@ impl Agent {
                     Key::Backspace => self.engine.observe_backspace(),
                     _ => {}
                 }
-                if self.engine.take_token_shape() == retype_core::engine::TokenShape::PlainWord {
+                let is_boundary =
+                    matches!(event.key, Key::Space | Key::Enter | Key::Tab | Key::Char(_));
+                if is_boundary
+                    && self.engine.take_token_shape() == retype_core::engine::TokenShape::PlainWord
+                {
+                    // Do not swallow the word that proved this field is prose:
+                    // lift the guard and run the plain token plus its boundary
+                    // through normal detection so it switches right away.
+                    let word = self.engine.take_last_token();
                     self.heuristic_secure = false;
+                    self.engine.reset();
+                    if let Some(word) = word.filter(|w| !w.is_empty()) {
+                        for c in word.chars() {
+                            let _ = self.on_key(KeyEvent {
+                                key: Key::Char(c),
+                                pressed: true,
+                                ctrl: false,
+                                alt: false,
+                                shift: false,
+                                meta: false,
+                            });
+                        }
+                        return self.on_key(event);
+                    }
+                } else {
+                    let _ = self.engine.take_token_shape();
                 }
             } else {
                 self.engine.reset();
@@ -1161,14 +1194,12 @@ mod tests {
         let mut agent = Agent::new(ExclusionSet::default());
         assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
         assert!(agent.is_secure());
-        // A normal word proves the field is prose; the space that ends it is
-        // swallowed while the guard lifts.
-        assert_eq!(typed(&mut agent, "ghbdtn "), AgentAction::None);
-        assert!(!agent.is_secure());
+        // A normal word proves the field is prose and switches right away.
         assert!(matches!(
             typed(&mut agent, "ghbdtn "),
             AgentAction::Switch { .. }
         ));
+        assert!(!agent.is_secure());
     }
 
     #[test]
@@ -1214,6 +1245,25 @@ mod tests {
                 typed(&mut agent, "ghbdtn "),
                 AgentAction::Switch { .. }
             ));
+        }
+    }
+
+    #[test]
+    fn wrong_layout_plain_word_lifting_guard_is_switched_not_swallowed() {
+        for terminator in [Key::Space, Key::Char(' ')] {
+            let mut agent = Agent::new(ExclusionSet::default());
+            assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
+            assert!(agent.is_secure());
+            for c in "ghbdtn".chars() {
+                let _ = agent.on_key(press(Key::Char(c)));
+                let _ = agent.on_key(release(Key::Char(c)));
+            }
+            let outcome = agent.on_key(press(terminator));
+            assert!(
+                matches!(outcome, AgentAction::Switch { ref target_language, .. } if target_language == "ru"),
+                "proving plain word must switch immediately (got {outcome:?})"
+            );
+            assert!(!agent.is_secure());
         }
     }
 

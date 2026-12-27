@@ -413,6 +413,7 @@ impl Engine {
         self.last_switch = None;
         if let Some(token) = self.buffer.push(c) {
             self.token_shape = token_shape(&token.core);
+            self.last_token = Some(token.core.clone());
         }
     }
 

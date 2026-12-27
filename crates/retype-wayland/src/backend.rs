@@ -331,17 +331,46 @@ impl WaylandInput {
         self.agent_pending.clear();
         self.modifiers = ModifierState::default();
 
+        // Drop anything old reader threads already queued into the channel
+        // before reopening, and again once they have had time to exit so a
+        // pre-suspend key can never interleave with the first post-wake token.
+        self.discard_queued_input();
         let count = spawn_allowed_keyboards(
             &self.sender,
             &self.opened,
             &self.grab_fds,
             &self.reader_config,
         );
+        self.discard_queued_input();
         if count > 0 {
             self.readers_exhausted.store(false, Ordering::Relaxed);
         }
         eprintln!("retype: reopened {count} keyboard reader(s) (generation {new_gen})");
         count
+    }
+
+    /// Drop raw key events still waiting in the channel or local queues.
+    ///
+    /// Used on session resume and right after the lock screen closes, when
+    /// queued lock-screen keys must never reach the token mirror. Release
+    /// events still clear `held` so a physically released key does not look
+    /// pressed forever.
+    pub fn discard_queued_input(&mut self) {
+        let mut drained = Vec::new();
+        while let Ok(raw) = self.receiver.try_recv() {
+            drained.push(raw);
+        }
+        for raw in drained {
+            if raw.value == 0 {
+                self.held.retain(|code| *code != raw.keycode);
+                self.held_forward.retain(|ev| ev.keycode != raw.keycode);
+                if let Some(tracked) = self.tracked_key(raw.keycode) {
+                    self.update_modifiers(raw.keycode, tracked, false);
+                }
+            }
+        }
+        self.pending.clear();
+        self.agent_pending.clear();
     }
 
     /// Block until the next translated key event.
@@ -1962,6 +1991,9 @@ fn spawn_keyboard(
                             keycode: event.code(),
                             value: event.value(),
                         };
+                        if thread_gen.load(Ordering::Relaxed) != my_generation {
+                            break 'reader;
+                        }
                         thread_last_key_ms.store(mono_ms(), Ordering::Relaxed);
                         if sender.send(key).is_err() {
                             break 'reader;

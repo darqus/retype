@@ -2848,6 +2848,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     let mut auto_switch_last = agent.auto_switch();
     let mut last_wall = SystemTime::now();
     let mut last_mono = Instant::now();
+    let mut was_locked = secure.is_locked();
     let mut power = PowerState::new();
     loop {
         if SHUTDOWN.load(Ordering::Relaxed) {
@@ -2922,6 +2923,20 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
         let shared = auto_switch_state.load(Ordering::Relaxed);
         if shared != agent.auto_switch() {
             agent.set_auto_switch(shared);
+        }
+        let locked_now = secure.is_locked();
+        if was_locked && !locked_now {
+            // The lock screen just closed: keys still sitting in the evdev
+            // channel belong to the password prompt (or buffered wake-up
+            // input), never to the focused application. Drop them and any
+            // heuristic lock armed around unlock so the very first word
+            // typed after unlocking switches normally.
+            input.discard_queued_input();
+            agent.clear_heuristic_secure();
+            deferred = None;
+            was_locked = locked_now;
+        } else {
+            was_locked = locked_now;
         }
         let shared_autocorrect = autocorrect_state.load(Ordering::Relaxed);
         if shared_autocorrect != agent.autocorrect() {
@@ -3125,6 +3140,10 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                 eprintln!(
                     "retype: a password-shaped token marked this field secure; \
                      automatic switching is off until the focus changes"
+                );
+            } else {
+                eprintln!(
+                    "retype: password-shaped token guard lifted; automatic switching active again"
                 );
             }
         }
@@ -4504,6 +4523,7 @@ fn check_resume_and_recover(
     let opened = input.reopen_keyboards();
     *deferred = None;
     reset_agent_to_actual_layout(input, agent);
+    agent.clear_heuristic_secure();
     retype_wayland::layout_group::request_gnome_refresh();
     eprintln!(
         "retype: suspend/resume or clock jump detected; reopened {opened} keyboard device(s) and resynced layout"

@@ -37,6 +37,11 @@ impl SharedSecureInput {
         self.secure.load(Ordering::Relaxed) || self.locked.load(Ordering::Relaxed)
     }
 
+    /// Whether logind reports the session lock screen active right now.
+    pub fn is_locked(&self) -> bool {
+        self.locked.load(Ordering::Relaxed)
+    }
+
     /// True when the focused application is a terminal.
     pub fn is_terminal(&self) -> bool {
         self.terminal.load(Ordering::Relaxed)

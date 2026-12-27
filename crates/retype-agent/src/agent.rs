@@ -172,6 +172,13 @@ impl Agent {
         self.heuristic_secure
     }
 
+    /// Clear the password-shaped-token guard (used on session resume/unlock,
+    /// where the previous token belonged to the lock screen rather than the app).
+    pub fn clear_heuristic_secure(&mut self) {
+        self.heuristic_secure = false;
+        self.engine.reset();
+    }
+
     /// Whether the focused application is excluded.
     pub fn is_excluded(&self) -> bool {
         self.excluded
@@ -445,6 +452,8 @@ impl Agent {
                 match &event.key {
                     Key::Char(c) => self.engine.observe_char(*c),
                     Key::Space => self.engine.observe_char(' '),
+                    Key::Enter => self.engine.observe_char('\n'),
+                    Key::Tab => self.engine.observe_char('\t'),
                     Key::Backspace => self.engine.observe_backspace(),
                     _ => {}
                 }
@@ -1185,6 +1194,39 @@ mod tests {
                 cursor_from_end: None,
             }
         );
+    }
+
+    #[test]
+    fn plain_word_enter_or_tab_clears_heuristic_secure() {
+        for terminator in [Key::Enter, Key::Tab] {
+            let mut agent = Agent::new(ExclusionSet::default());
+            assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
+            assert!(agent.is_secure());
+            for c in "hello".chars() {
+                let _ = agent.on_key(press(Key::Char(c)));
+            }
+            assert_eq!(agent.on_key(press(terminator.clone())), AgentAction::None);
+            assert!(
+                !agent.is_secure(),
+                "plain word + {terminator:?} must lift guard"
+            );
+            assert!(matches!(
+                typed(&mut agent, "ghbdtn "),
+                AgentAction::Switch { .. }
+            ));
+        }
+    }
+
+    #[test]
+    fn clear_heuristic_secure_lets_next_word_switch_immediately() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        assert_eq!(typed(&mut agent, "Passw0rd "), AgentAction::None);
+        assert!(agent.is_secure());
+        agent.clear_heuristic_secure();
+        assert!(matches!(
+            typed(&mut agent, "ghbdtn "),
+            AgentAction::Switch { .. }
+        ));
     }
 
     #[test]

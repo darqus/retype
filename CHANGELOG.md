@@ -214,6 +214,22 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Slow or missing auto-switch right after wake / unlock:
+  - `heuristic_secure` survived `agent.reset()` on suspend recovery, and its
+    token observation branch ignored `Enter`/`Tab` terminators. A leftover
+    lock-screen fragment could arm the password guard, then the first plain
+    word after wake only disarmed it without switching (and in a terminal
+    `Enter` did not even disarm it). Resume now explicitly clears the guard,
+    `Enter`/`Tab` also complete observation tokens, and the daemon logs when
+    the guard lifts.
+  - Right after `LockedHint` turns false, keys still queued from the lock
+    screen were processed into the next token. On unlock transition and on
+    resume the daemon now drops queued raw input and resets token state.
+  - Old-generation evdev readers checked generation only per batch; they now
+    check before every send, and `reopen_keyboards` drains the shared channel
+    before and after spawning fresh readers so pre-sleep events cannot
+    interleave with post-wake keys.
+
 - Button groups in dialogs, modals, empty-state cards and footer bars are now
   consistently right-aligned on one compact row (cancel/discard on the left of
   the group, primary action rightmost): settings `Info`/`Confirm`/`CloseRequest`/

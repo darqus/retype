@@ -574,7 +574,16 @@ fn spawn_consumer(
                 revents: 0,
             },
         ];
+        // Optional simulated compositor stall before each read cycle to model
+        // GNOME Shell frame delays rather than a tight-loop test reader.
+        let consumer_stall_ms = std::env::var("HUMAN_SIM_CONSUMER_STALL_MS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0);
         while !thread_stop.load(Ordering::Relaxed) {
+            if consumer_stall_ms > 0 {
+                thread::sleep(Duration::from_millis(consumer_stall_ms));
+            }
             {
                 thread_state.lock().unwrap().ticks += 1;
             }

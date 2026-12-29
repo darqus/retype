@@ -119,6 +119,10 @@ pub struct WaylandInput {
     reader_spawn_lock: Arc<Mutex<()>>,
     /// Nesting depth of the keyboard grab.
     grab_holds: usize,
+    /// True while replaying captured user keys in short ring-safe chunks.
+    replay_fast: bool,
+    /// Ignore mirror raw input read before this monotonic ms (focus change tail).
+    ignore_raw_until_ms: u64,
     /// Keys held back until the token they ended is decided.
     held_forward: Vec<RawKey>,
     grab_started: Option<Instant>,
@@ -250,6 +254,8 @@ impl WaylandInput {
             held: Vec::new(),
             grab_fds,
             grab_holds: 0,
+            replay_fast: false,
+            ignore_raw_until_ms: 0,
             held_forward: Vec::new(),
             grab_started: None,
             grab_deadline,
@@ -365,6 +371,16 @@ impl WaylandInput {
     /// queued lock-screen keys must never reach the token mirror. Release
     /// events still clear `held` so a physically released key does not look
     /// pressed forever.
+    /// Drop mirror-queued raw keys on a window focus change and ignore
+    /// stragglers arriving from kernel queues for a few ms afterwards.
+    /// Prevents keys typed in window A but read late from being attributed to
+    /// window B and converted there. Mirror bookkeeping only: nothing is
+    /// emitted or suppressed for the application.
+    pub fn suppress_queued_input_after_focus_change(&mut self) {
+        self.ignore_raw_until_ms = mono_ms() + 25;
+        self.discard_queued_input();
+    }
+
     pub fn discard_queued_input(&mut self) {
         let mut drained = Vec::new();
         while let Ok(raw) = self.receiver.try_recv() {
@@ -394,6 +410,9 @@ impl WaylandInput {
                     .recv()
                     .map_err(|_| PlatformError::new("Wayland input: capture stopped"))?,
             };
+            if !self.owns_input && mono_ms() < self.ignore_raw_until_ms {
+                continue;
+            }
             self.track_held(&raw);
             self.forward(&raw)?;
             if std::env::var_os("RETYPE_DEBUG").is_some() {
@@ -475,6 +494,9 @@ impl WaylandInput {
                     }
                 },
             };
+            if !self.owns_input && mono_ms() < self.ignore_raw_until_ms {
+                continue;
+            }
 
             let is_enter_tab = self.owns_input && matches!(raw.keycode, KEY_ENTER | KEY_TAB);
             if !already_forwarded {
@@ -806,58 +828,91 @@ impl WaylandInput {
             self.push_back(before);
             return None;
         }
+        // Anything read by the reader thread between the first drain and
+        // EVIOCGRAB completion was already delivered to compositor clients:
+        // mirror it to the agent via `before`, never replay it a second time.
+        before.extend(self.take_pending());
         Some(before)
     }
 
     /// Release the keyboard and replay keys captured under the grab in order.
     pub fn release_input(&mut self, before: Vec<RawKey>) {
-        let mut during: Vec<RawKey> = Vec::new();
-        while let Some((raw, _)) = self.agent_pending.pop_front() {
-            during.push(raw);
-        }
-        during.extend(self.pending.drain(..));
-        during.extend(self.take_pending());
-        // Replay BEFORE ungrabbing: physical keyboards and our virtual
-        // keyboard are separate evdev fds to the compositor. If we ungrabbed
-        // first, live physical keys would overtake the paced virtual replay
-        // and land in between replayed letters (spaces shifting mid-word).
-        // Keeping the grab until all replayed events are queued on the
-        // virtual device keeps a strict order between both streams.
-        if !during.is_empty() {
-            match self.replay(&during) {
-                Ok(()) => {}
-                Err(error) => eprintln!("retype: could not replay held keys: {error}"),
+        // Replay captured keys while physical keyboards are still grabbed,
+        // then keep the grab for a short quiet window with no new user keys.
+        // Compositor/libinput dispatches ready evdev fds in batches (not by
+        // cross-device timestamp), so ungrabbing while virtual replay events
+        // are still queued lets fresh physical keys overtake them. Waiting for
+        // a 35 ms quiet gap lets the compositor drain the virtual keyboard
+        // completely before physical input flows again. Bounded at 450 ms so
+        // non-stop typing never holds the keyboard (grab watchdog is higher).
+        const QUIET_BEFORE_UNGRAB: Duration = Duration::from_millis(35);
+        const MAX_QUIET_WAIT: Duration = Duration::from_millis(450);
+        let started = Instant::now();
+        let mut last_activity = Instant::now();
+        let mut mirror: Vec<RawKey> = before;
+        loop {
+            let mut batch: Vec<RawKey> = Vec::new();
+            while let Some((raw, _)) = self.agent_pending.pop_front() {
+                batch.push(raw);
             }
+            batch.extend(self.pending.drain(..));
+            batch.extend(self.take_pending());
+            if !batch.is_empty() {
+                mirror.extend(batch.iter().copied());
+                if let Err(error) = self.replay(&batch) {
+                    eprintln!("retype: could not replay held keys: {error}");
+                }
+                last_activity = Instant::now();
+            } else if last_activity.elapsed() >= QUIET_BEFORE_UNGRAB
+                || started.elapsed() >= MAX_QUIET_WAIT
+            {
+                break;
+            }
+            thread::sleep(Duration::from_millis(2));
         }
-        let (keys, over_limit) = merge_held_keys(before, during);
+        let mut last: Vec<RawKey> = Vec::new();
+        while let Some((raw, _)) = self.agent_pending.pop_front() {
+            last.push(raw);
+        }
+        last.extend(self.pending.drain(..));
+        last.extend(self.take_pending());
+        if !last.is_empty() {
+            mirror.extend(last.iter().copied());
+            let _ = self.replay(&last);
+        }
+        self.release_injected();
+        self.ungrab();
+        let (keys, over_limit) = merge_held_keys(Vec::new(), mirror);
         if over_limit {
-            // Dropping them would lose the user's keystrokes: they were
-            // captured and the application never saw them.
             eprintln!(
                 "retype: held-key backlog over the limit; replaying it to avoid losing input"
             );
         }
-        // A captured press whose physical release arrives after ungrab must
-        // not stay down on the virtual keyboard: the next synthetic press of
-        // the same key would be dropped as a repeat. Release everything
-        // replay left pressed while still holding the physical keyboards.
-        self.release_injected();
-        self.ungrab();
-        // Pre-grab keys were already delivered by the compositor; post-grab
-        // keys were replayed above. Both are mirrored to the agent without
-        // forwarding again (observation mode's forward is a no-op).
         self.push_back(keys);
     }
 
     /// Re-emit raw events through the virtual keyboard, preserving order.
     pub fn replay(&mut self, events: &[RawKey]) -> Result<()> {
-        for raw in events {
-            if let Err(error) = self.key(KeyCode(raw.keycode), raw.value) {
-                self.release_injected();
-                return Err(error);
+        self.replay_fast = true;
+        self.injected_events_since_pause = 0;
+        let result = (|| {
+            for (idx, raw) in events.iter().enumerate() {
+                if idx > 0 && idx % 10 == 0 {
+                    // Ring-safe yield only for large backlogs (~30 evdev events).
+                    thread::sleep(Duration::from_millis(3));
+                }
+                // Keep `held` in step so the physical-held release guard never
+                // swallows a release that is part of this very replay batch.
+                self.track_held(raw);
+                self.key(KeyCode(raw.keycode), raw.value)?;
             }
+            Ok(())
+        })();
+        self.replay_fast = false;
+        if result.is_err() {
+            self.release_injected();
         }
-        Ok(())
+        result
     }
 
     /// Pass a captured event on to the compositor when the backend owns input.
@@ -1158,6 +1213,9 @@ impl WaylandInput {
     /// so a fast replacement burst cannot overflow it and drop typed text.
     /// `events` is the exact count `VirtualDevice::emit` will write.
     fn pace_injected(&mut self, events: usize) {
+        if self.replay_fast {
+            return;
+        }
         if self.injected_events_since_pause > 0
             && self.injected_events_since_pause + events > MAX_BURST_EVENTS
         {
@@ -1183,7 +1241,7 @@ impl WaylandInput {
                 .emit(&[release])
                 .map_err(|error| PlatformError::new(format!("uinput: {error}")))?;
         }
-        if should_defer_modifier(true, &self.held, code.code()) {
+        if should_defer_modifier(self.owns_input, &self.held, code.code()) {
             // The physical modifier is already down. A second press changes
             // nothing, and a synthetic release would drop the user's held
             // modifier before the next key. Let the physical events own it.

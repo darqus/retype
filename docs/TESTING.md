@@ -199,7 +199,10 @@ place it creates a fake physical uinput keyboard,
   Every test keyboard is named `Retype E2E*`: production daemons ignore that
   prefix unless `RETYPE_EVDEV_DEVICES` explicitly allowlists the device, and
   each device is verified `LIBINPUT_IGNORE_DEVICE=1` and unopened by
-  `gnome-shell` before any key is emitted.
+  `gnome-shell` before any key is emitted. Optional simulator env knobs:
+  `HUMAN_SIM_FILTER`, `HUMAN_SIM_DEBUG=1`, and `HUMAN_SIM_CONSUMER_STALL_MS=<ms>`
+  (sleeps the consumer thread between cycles to model compositor frame stalls
+  and surface evdev pacing/replay races that a tight-loop reader never triggers).
 - `scripts/settings-smoke.sh <daemon>` opens settings on a private Xvfb server
   with isolated `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR`,
   and `--config`, presses Escape, and exits non-zero if the binary fails, the

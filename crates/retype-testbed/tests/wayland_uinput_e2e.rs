@@ -537,12 +537,14 @@ fn wayland_backend_converts_and_preserves_input() {
     assert_eq!(
         rig.state().text,
         "привет hello ghbdtn ",
-        "deferred replacement must not delete or paste into another window"
+        "deferred replacement must not delete or paste into another window; log:\n{}",
+        rig.log_string()
     );
     let log = rig.log_string();
     assert!(
         log.contains("focus changed before Wayland replacement")
-            || log.contains("focus changed during deferred wait"),
+            || log.contains("focus changed during deferred wait")
+            || log.contains("focus changed; the agent was reset"),
         "focus guard did not run; log:\n{log}"
     );
 

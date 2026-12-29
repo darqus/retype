@@ -214,11 +214,18 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
-- Held keys captured under a replacement's EVIOCGRAB are now replayed (and
-  released) before ungrabbing the physical keyboards. Ungrabbing first let new
-  physical keystrokes overtake the paced virtual replay on a separate evdev
-  fd, shifting spaces/letters into neighbouring positions (e.g. `как дела`
-  -> `к акдела`) during continuous typing.
+- Fixed lost, reordered, or unshifted user keys arriving during a replacement
+  under temporary EVIOCGRAB: `replay` now syncs physical `held` per event (so a
+  stale held snapshot never swallows a release and leaves a key logically down
+  on the virtual keyboard) and `key()` defers modifiers only when `owns_input`
+  is actually true (previously Shift presses during replay were skipped in
+  observation mode, turning `?` into `7`). `release_input` replays captured
+  keys in fast ring-safe chunks while still holding the physical keyboards and
+  waits for a bounded 35 ms quiet gap (max 450 ms) before ungrabbing so the
+  compositor drains the virtual stream before fresh physical input flows on a
+  second evdev fd. On window focus change, queued mirror input and ~25 ms of
+  post-focus stragglers are dropped from the agent mirror so keys typed in
+  window A but read late can never be converted into window B.
 - Fixed lost or scrambled letters (`как` -> `кк`, `дела` -> `едал`) from evdev
   ring overflow on a busy GNOME compositor: pacing of 16 events per 1 ms let
   the 64-event kernel client buffer overflow after just ~4 ms of compositor

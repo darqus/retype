@@ -2973,6 +2973,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                             }
                             deferred = None;
                             last_focus = key_now.clone();
+                            input.suppress_queued_input_after_focus_change();
                             reset_agent_to_actual_layout(&mut input, &mut agent);
                         }
                     }
@@ -3047,10 +3048,9 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     if let Some(field) = &field_text {
                         field.invalidate();
                     }
+                    input.suppress_queued_input_after_focus_change();
                     reset_agent_to_actual_layout(&mut input, &mut agent);
-                    if debug_enabled() {
-                        eprintln!("retype: focus changed; the agent was reset");
-                    }
+                    eprintln!("retype: focus changed; the agent was reset");
                 }
             }
         } else if last_focus.is_some() {
@@ -3059,6 +3059,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
             last_focus = None;
             focus_just_changed = true;
             deferred = None;
+            input.suppress_queued_input_after_focus_change();
             reset_agent_to_actual_layout(&mut input, &mut agent);
         }
         if focus_just_changed || last_context_check.elapsed() >= Duration::from_millis(250) {

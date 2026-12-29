@@ -214,6 +214,11 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Held keys captured under a replacement's EVIOCGRAB are now replayed (and
+  released) before ungrabbing the physical keyboards. Ungrabbing first let new
+  physical keystrokes overtake the paced virtual replay on a separate evdev
+  fd, shifting spaces/letters into neighbouring positions (e.g. `как дела`
+  -> `к акдела`) during continuous typing.
 - Fixed lost or scrambled letters (`как` -> `кк`, `дела` -> `едал`) from evdev
   ring overflow on a busy GNOME compositor: pacing of 16 events per 1 ms let
   the 64-event kernel client buffer overflow after just ~4 ms of compositor

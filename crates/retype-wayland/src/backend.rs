@@ -817,7 +817,12 @@ impl WaylandInput {
         }
         during.extend(self.pending.drain(..));
         during.extend(self.take_pending());
-        self.ungrab();
+        // Replay BEFORE ungrabbing: physical keyboards and our virtual
+        // keyboard are separate evdev fds to the compositor. If we ungrabbed
+        // first, live physical keys would overtake the paced virtual replay
+        // and land in between replayed letters (spaces shifting mid-word).
+        // Keeping the grab until all replayed events are queued on the
+        // virtual device keeps a strict order between both streams.
         if !during.is_empty() {
             match self.replay(&during) {
                 Ok(()) => {}
@@ -832,12 +837,12 @@ impl WaylandInput {
                 "retype: held-key backlog over the limit; replaying it to avoid losing input"
             );
         }
-        // A captured press whose release arrives after ungrab must not stay
-        // down on the virtual keyboard: the next synthetic press of the same
-        // key would be dropped as a repeat by the kernel. Release everything
-        // replay left pressed right away (the physical release still reaches
-        // the compositor after ungrab).
+        // A captured press whose physical release arrives after ungrab must
+        // not stay down on the virtual keyboard: the next synthetic press of
+        // the same key would be dropped as a repeat. Release everything
+        // replay left pressed while still holding the physical keyboards.
         self.release_injected();
+        self.ungrab();
         // Pre-grab keys were already delivered by the compositor; post-grab
         // keys were replayed above. Both are mirrored to the agent without
         // forwarding again (observation mode's forward is a no-op).

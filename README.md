@@ -20,8 +20,8 @@
 
 ---
 
-Type `ghbdtn rfr ltkf` while your keyboard is still in English, and Retype turns
-it into `привет как дела` — without breaking your flow.
+Typed a few words in the wrong layout? Retype spots implausible text, rewrites
+it in the target language, and switches your keyboard — without breaking your flow.
 
 ## Features
 
@@ -30,8 +30,8 @@ it into `привет как дела` — without breaking your flow.
   word boundaries and switches the OS layout.
 - **Manual control & undo:** convert the last word or selection, undo the last
   switch, or pause auto-switching from a hotkey or the tray menu.
-- **Typo & Caps Lock repair:** conservative double-capital (`ПРивет` → `Привет`)
-  and Caps Lock (`пРИВЕТ` → `Привет`) correction, plus cross-layout snippets with
+- **Typo & Caps Lock repair:** conservative double-capital (`WOrd` → `Word`)
+  and Caps Lock (`hELLO` → `Hello`) correction, plus cross-layout snippets with
   a `|` cursor-position marker.
 - **Per-application memory & exclusions:** restore the last layout per app and
   exclude applications by executable, window title, or folder.
@@ -131,8 +131,8 @@ Run `retype --help` for the full list.
 ```sh
 retype --settings [section]          # settings UI (General, Hotkeys, Snippets, ...)
 retype --diagnose                    # diagnose session, layouts, and input access
-retype convert en "ghbdtn"           # convert text from a layout -> "привет"
-retype translit ru "привет"          # transliterate RU <-> EN
+retype case "hELLO"                  # invert case -> "Hello"
+retype snippets list                 # list configured text expansions
 retype snippets add "brb => be right back|"
 retype rules list                    # show conversion rules
 retype config export settings.conf   # portable settings backup
@@ -143,9 +143,9 @@ retype config export settings.conf   # portable settings backup
 Rules are persisted in `config.conf` and evaluated before detection:
 
 ```ini
-rule = внж => deny, exact, sensitive, priority=10
-rule = ы => convert, prefix, insensitive
-rule = Логин: => deny, contains
+rule = API => deny, exact, sensitive, priority=10
+rule = env => convert, prefix, insensitive
+rule = Password: => deny, contains
 ```
 
 - **Match modes:** `exact`, `prefix`, `contains`.

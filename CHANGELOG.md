@@ -214,6 +214,14 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Fixed lost or scrambled letters (`как` -> `кк`, `дела` -> `едал`) from evdev
+  ring overflow on a busy GNOME compositor: pacing of 16 events per 1 ms let
+  the 64-event kernel client buffer overflow after just ~4 ms of compositor
+  lag (`SYN_DROPPED` dropped key events mid-word; test consumers drained in a
+  tight loop and never reproduced it). Pacing is now at most 8 events per
+  18 ms (~0.45 events/ms, tolerating >120 ms of compositor stall; unit-tested),
+  and the per-replacement grab watchdog moved from 200 ms to 1.5 s so paced
+  replacements of long words finish atomically before ungrab.
 - Fixed a resume race between `reopen_keyboards` and the hotplug watcher that
   made reopen report `reopened 0 keyboard reader(s)` while the watcher spawned
   them, and dropped freshly typed post-resume keys in a second post-spawn queue

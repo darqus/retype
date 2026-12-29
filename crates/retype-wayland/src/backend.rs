@@ -1153,12 +1153,10 @@ impl WaylandInput {
     /// so a fast replacement burst cannot overflow it and drop typed text.
     /// `events` is the exact count `VirtualDevice::emit` will write.
     fn pace_injected(&mut self, events: usize) {
-        const MAX_BURST_EVENTS: usize = 16;
-        const PAUSE: Duration = Duration::from_millis(1);
         if self.injected_events_since_pause > 0
             && self.injected_events_since_pause + events > MAX_BURST_EVENTS
         {
-            thread::sleep(PAUSE);
+            thread::sleep(Duration::from_millis(INJECT_PAUSE_MS));
             self.injected_events_since_pause = 0;
         }
         self.injected_events_since_pause += events;
@@ -1670,7 +1668,16 @@ const EVIOCGRAB: libc::c_ulong = 0x4004_4590;
 ///
 /// The watchdog thread releases the grab at this point even if the
 /// replacement is stuck, so the keyboard is never blocked for long.
-const GRAB_DEADLINE: Duration = Duration::from_millis(200);
+const GRAB_DEADLINE: Duration = Duration::from_millis(1500);
+
+/// Max evdev events (including SYN_REPORT) per pacing window and pause length.
+///
+/// The kernel evdev per-client ring holds 64 events. At 16 events per 1 ms a
+/// compositor stall longer than 4 ms overflowed it and GNOME dropped letters
+/// via SYN_DROPPED. With 8 events per 18 ms (~0.44 events/ms) even a 120 ms
+/// compositor stall queues at most ~56 events and stays below 64.
+const MAX_BURST_EVENTS: usize = 8;
+const INJECT_PAUSE_MS: u64 = 18;
 
 /// Release a keyboard grab that outlived its deadline.
 ///
@@ -2180,6 +2187,36 @@ fn create_virtual_keyboard(codes: &[u16], name: &str) -> Result<VirtualDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn injection_rate_survives_120ms_compositor_stall() {
+        // Simulate compositor not reading for `stall_ms` while we emit back-to-back
+        // key events of `per_key` evdev events (4 = press, SYN, release, SYN).
+        for per_key in [4usize, 6, 8] {
+            for stall_ms in [50u64, 100, 120] {
+                let mut t_ms = 0.0f64;
+                let mut in_window = 0usize;
+                let mut total_emitted = 0usize;
+                while t_ms < stall_ms as f64 {
+                    if in_window > 0 && in_window + per_key > MAX_BURST_EVENTS {
+                        t_ms += INJECT_PAUSE_MS as f64;
+                        in_window = 0;
+                        if t_ms >= stall_ms as f64 {
+                            break;
+                        }
+                    }
+                    in_window += per_key;
+                    total_emitted += per_key;
+                    t_ms += 0.05; // uinput write syscall cost (~50 us)
+                }
+                assert!(
+                    total_emitted <= 64,
+                    "evdev ring of 64 overflows after {stall_ms}ms stall with {per_key}-event keys: emitted {total_emitted}"
+                );
+            }
+        }
+        assert!(GRAB_DEADLINE >= Duration::from_millis(1500));
+    }
 
     /// Russian `е` shares the English `t` keycode; it is the letter from the
     /// report that a replacement dropped.

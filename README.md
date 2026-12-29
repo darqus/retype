@@ -115,7 +115,7 @@ frequency and load; re-run the benchmark before comparing.
   be inspected, requested, or revoked with
   `retype input-access status|rules|request|revoke`, or with
   `packaging/linux/retype-input-access.sh install|uninstall|status`.
-- Replacements grab the keyboards only for their bounded transaction (200 ms
+- Replacements grab the keyboards only for their bounded transaction (1.5 s
   watchdog); the backend does not own the input path for its lifetime.
 - The optional GNOME Shell extension in
   `packaging/gnome-shell/retype-layout@retype` shares the exact per-window

@@ -177,7 +177,12 @@ pub fn is_token_terminator(c: char) -> bool {
 }
 
 fn starts_token(c: char) -> bool {
-    c.is_alphanumeric() || c == '_'
+    // Any non-whitespace character can begin a token: on another layout a
+    // punctuation key may be a letter (`э` = `'`, `ж` = `;`, `ю` = `.`). Keeping
+    // every non-whitespace char in `raw` guarantees the typed/backspace count
+    // matches the field exactly; `core` still trims edges for detection and
+    // `raw_with_surroundings` handles surrounding punctuation.
+    !c.is_whitespace()
 }
 
 #[cfg(test)]
@@ -276,10 +281,16 @@ mod tests {
     }
 
     #[test]
-    fn leading_punctuation_is_ignored() {
+    fn leading_punctuation_kept_in_raw_for_exact_backspace_count() {
+        // A leading symbol may be a letter key in the other layout (`, ` = `б`,
+        // `'` = `э`): `raw` keeps it so backspace counts match the field, while
+        // `core` trims it for detection.
         let mut buffer = TokenBuffer::default();
         assert!(buffer.push(',').is_none());
-        assert!(buffer.push(' ').is_none());
+        let token = buffer.push(' ').unwrap();
+        assert_eq!(token.raw, ",");
+        assert!(token.core.is_empty());
+        assert!(!token.is_usable());
         assert!(buffer.is_empty());
     }
 
@@ -371,9 +382,11 @@ mod tests {
     }
 
     #[test]
-    fn punctuation_only_produces_nothing() {
+    fn punctuation_only_has_empty_unusable_core() {
         let mut buffer = TokenBuffer::default();
-        assert!(feed(&mut buffer, "---").is_none());
+        let token = feed(&mut buffer, "--- ").unwrap();
+        assert!(token.core.is_empty());
+        assert!(!token.is_usable());
         assert!(buffer.is_empty());
     }
 }

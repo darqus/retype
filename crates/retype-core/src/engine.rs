@@ -658,20 +658,54 @@ impl Engine {
         // the real word (`hf,jnftn` is `работает`) instead of a letters-only
         // approximation. Digits and real symbols survive the mapping, so the
         // detector still sees them and stays conservative.
-        let Some(converted) =
+        let Some(core_converted) =
             self.pair
                 .convert_from(&token.core, &active_id, ConversionMode::Strict)
         else {
             return EngineAction::None;
         };
-        if converted == token.core {
+        // Edge keys such as `.` (`ю`) or `'` (`э`) are letters in the target
+        // layout: if Strict-mapping the whole raw token turns them into letters
+        // and forms a known target word, convert and replace the full raw
+        // token (typed count matches the field); never glue raw punctuation.
+        let full_converted = self
+            .pair
+            .convert_from(&token.raw, &active_id, ConversionMode::Strict);
+        let target_lang_str = self
+            .pair
+            .layout(&target_id)
+            .map(|l| l.language.clone())
+            .unwrap_or_else(|| target_lang.to_string());
+        let use_full = full_converted.as_ref().is_some_and(|full| {
+            full.chars().all(char::is_alphabetic)
+                && full.chars().count() > core_converted.chars().count()
+                && self.detector.knows_core(full, &target_lang_str)
+        });
+        let converted = if use_full {
+            full_converted.unwrap_or(core_converted)
+        } else {
+            core_converted
+        };
+        if converted.is_empty() || (!use_full && converted == token.core) {
             return EngineAction::None;
         }
 
-        let decision =
-            self.detector
-                .decide(&token.core, &converted, active_lang, target_lang, is_final);
+        let decision = self.detector.decide(
+            if use_full { &token.raw } else { &token.core },
+            &converted,
+            active_lang,
+            target_lang,
+            is_final,
+        );
         if matches!(decision, Decision::Switch { .. }) {
+            if use_full {
+                return self.commit(
+                    target_id,
+                    format!("{}{suffix}", token.raw),
+                    format!("{converted}{suffix}"),
+                    !is_final,
+                );
+            }
             // The strict conversion already replaced internal punctuation
             // with the letters it stands for in the target layout.
             let converted_core = converted.clone();
@@ -995,6 +1029,37 @@ fn replace_core(raw: &str, core: &str, replacement: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn leading_dot_key_maps_to_yu_and_replaces_full_raw() {
+        let mut engine = Engine::default_ru_en();
+        for c in ".u".chars() {
+            let _ = engine.on_char(c);
+        }
+        let action = engine.on_char(' ');
+        assert!(
+            matches!(action, EngineAction::Switch { ref typed, ref converted, .. } if typed == ".u " && converted == "юг "),
+            "expected .u -> юг with exact raw count, got {action:?}"
+        );
+    }
+
+    #[test]
+    fn leading_apostrophe_russian_e_maps_word_and_backspace_count() {
+        let mut engine = Engine::default_ru_en();
+        for c in "'nj".chars() {
+            let _ = engine.on_char(c);
+        }
+        let action = engine.on_char(' ');
+        match action {
+            EngineAction::Switch {
+                typed, converted, ..
+            } => {
+                assert_eq!(typed, "'nj ", "backspace count must cover field characters");
+                assert_eq!(converted, "это ", "leading ' is Russian э here");
+            }
+            other => panic!("expected switch for leading apostrophe token, got {other:?}"),
+        }
+    }
     use crate::detect::Detector;
     use crate::layout::default_pair;
     use crate::rules::{MatchMode, Rule, RuleAction, RuleSet};

@@ -214,6 +214,27 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Fixed lost spaces/letters and cascading corruption on words with letter-bearing
+  symbol keys (Russian `э` on `'` etc.):
+  - Virtual-keyboard release guard suppressed `key(0)` releases for any physically
+    held key (`held`), not only modifiers. When a virtual Space/letter press stayed
+    DOWN in kernel input state, kernel input core dropped the next press of that
+    code as redundant state while returning Ok from `emit`, silently swallowing
+    spaces (`какдела`, `worldworld`) and breaking subsequent text. Physical-held
+    release suppression now applies only to modifiers; non-modifier keys always
+    receive their paired release.
+  - `TokenBuffer::starts_token` dropped leading non-alphanumeric chars from
+    `token.raw`, so a word starting with a punctuation key (`э`=`'`, `ж`=`;`) had a
+    shorter mirror than the field and left leftover symbols behind. `raw` now keeps
+    every non-whitespace character (exact backspace count), and `Engine::evaluate`
+    uses full Strict token mapping for detection/replacement when edge symbols map
+    to target letters forming a known model word (via new `Detector::knows_core`,
+    which checks both curated core words and full dictionary). Added missing common
+    Russian words `это` and `юг` to `ru.txt` core list.
+  - Extended the simulator's key table with letter-bearing punctuation keys and
+    added regression multi-word phrases (`это на проде`, `ждать на холод`,
+    `юг и север`); matrix is now 160 scenarios (all green both default and with
+    20 ms consumer stalls on the new phrase set).
 - Paste-mode stability and modifier-aware idle window:
   - Quiet-window deadline in `next_key_timeout` now resets on modifier events
     (e.g. pressing Shift for the next `?`/`&` symbol inside the 120 ms window),

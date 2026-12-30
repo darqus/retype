@@ -78,6 +78,15 @@ const KEYS: &[(u16, char, char, char, char)] = &[
     (48, 'b', 'B', 'и', 'И'),
     (49, 'n', 'N', 'т', 'Т'),
     (50, 'm', 'M', 'ь', 'Ь'),
+    // Letter-bearing punctuation keys: Russian `э`, `ж`, `х`, `ъ`, `ё` live on
+    // EN `'` `;` `[` `]` and backtick — words can start with them.
+    (40, '\'', '"', 'э', 'Э'),
+    (39, ';', ':', 'ж', 'Ж'),
+    (26, '[', '{', 'х', 'Х'),
+    (27, ']', '}', 'ъ', 'Ъ'),
+    (41, '`', '~', 'ё', 'Ё'),
+    (51, ',', '<', 'б', 'Б'),
+    (52, '.', '>', 'ю', 'Ю'),
 ];
 
 struct Rng(u64);
@@ -1359,6 +1368,9 @@ fn multi_catalog() -> Vec<(usize, &'static str, &'static str)> {
         (0, "Ghbdtn rfr ltkf ", "Привет как дела "),
         (1, "руддщ цщкдв ", "hello world "),
         (1, "руддщ цщкдв цщкдв ", "hello world world "),
+        (0, "'nj yf ghjlt ", "это на проде "),
+        (0, ";lfnm yf [jkjl ", "ждать на холод "),
+        (0, ".u b ctdth ", "юг и север "),
     ]
 }
 

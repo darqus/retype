@@ -122,6 +122,13 @@ impl Detector {
             .is_some_and(|model| model.has_word(word))
     }
 
+    /// Whether either the curated core word list or the full dictionary knows `word`.
+    pub fn knows_core(&self, word: &str, language: &str) -> bool {
+        self.lang_index(language)
+            .and_then(|index| self.models.get(index))
+            .is_some_and(|model| model.has_core_word(word) || model.has_word(word))
+    }
+
     /// Add a word to the dictionary of one language.
     ///
     /// Learned words are extended entries, not curated core words, so short

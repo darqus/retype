@@ -1233,9 +1233,12 @@ impl WaylandInput {
     }
 
     fn key(&mut self, code: KeyCode, value: i32) -> Result<()> {
-        if value == 0 && self.held.contains(&code.code()) {
-            // Never emit a release for a key the user is physically holding:
-            // it would drop their Shift/Ctrl in the target application.
+        if value == 0 && is_modifier(code.code()) && self.held.contains(&code.code()) {
+            // Never emit a release for a physically held modifier: it would
+            // drop the user's Shift/Ctrl. Non-modifier keys (Space, letters)
+            // pressed on the virtual device MUST get their release: if a
+            // virtual key stays DOWN in kernel state, input core ignores the
+            // next press of that code as redundant, silently eating spaces.
             return Ok(());
         }
         if needs_press_cycle(self.owns_input, &self.held, code.code()) && value == 1 {

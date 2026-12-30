@@ -472,7 +472,7 @@ impl WaylandInput {
 
     /// Next translated key, or `None` when `timeout` expires first.
     pub fn next_key_timeout(&mut self, timeout: Duration) -> Result<Option<KeyEvent>> {
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
         loop {
             self.check_grab_watchdog();
             let (raw, already_forwarded) = match self.agent_pending.pop_front() {
@@ -494,6 +494,13 @@ impl WaylandInput {
                     }
                 },
             };
+            // Every physical key event — including modifier presses/releases
+            // such as Shift while composing the next character — resets the
+            // quiet deadline. Otherwise a user pressing Shift inside the 120 ms
+            // window gets a replacement started underneath the Shift chord.
+            if !already_forwarded {
+                deadline = Instant::now() + timeout;
+            }
             if !self.owns_input && mono_ms() < self.ignore_raw_until_ms {
                 continue;
             }

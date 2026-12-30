@@ -214,6 +214,19 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- Paste-mode stability and modifier-aware idle window:
+  - Quiet-window deadline in `next_key_timeout` now resets on modifier events
+    (e.g. pressing Shift for the next `?`/`&` symbol inside the 120 ms window),
+    so a replacement no longer starts underneath a Shift chord and swallows its
+    trailing symbol into replay.
+  - Paste replacements now also hold physical keyboards for the bounded
+    transaction (`paste_text` already waits synchronously for the target's
+    `ReadSignal`), preventing mid-backspace `DeleteFailed` rollbacks from
+    racing live physical typing; held keys replay after the post-paste switch
+    to the target layout, in the same group as normal post-switch typing.
+  - Fixed a test-only keycode constant typo in `human_sim_matrix.rs` (`KEY_7`
+    was `7` = `KEY_6` instead of Linux `8`), which made the `&` case type `^`
+    and expect `?`/`&` inconsistently.
 - Fixed lost, reordered, or unshifted user keys arriving during a replacement
   under temporary EVIOCGRAB: `replay` now syncs physical `held` per event (so a
   stale held snapshot never swallows a release and leaves a key logically down

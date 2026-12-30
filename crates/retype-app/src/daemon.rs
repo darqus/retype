@@ -4603,7 +4603,7 @@ pub(crate) fn apply_switch_wayland(
         );
     }
     if debug_text_enabled() {
-        eprintln!("retype: typed={typed:?} converted={converted:?}");
+        eprintln!("retype: typed={typed:?} converted={converted:?} tail={tail:?}");
     }
     let preserve_tail = config.injection == InjectionMode::LayoutSwitch && !tail.is_empty();
     let Some((typed_span, converted_span)) = (if preserve_tail {
@@ -4627,13 +4627,12 @@ pub(crate) fn apply_switch_wayland(
     };
     capture_pause.store(text_history::now_ms() + 2500, Ordering::Relaxed);
     let layout_before = input.active_layout().map(|layout| layout.id).ok();
-    // Direct typing is synchronous, so the input can be held for the whole
-    // transaction and replayed afterwards. A paste is not held: its target
-    // reads the clipboard asynchronously.
-    let hold = match config.injection {
-        InjectionMode::LayoutSwitch => input.hold_input(),
-        InjectionMode::Paste => None,
-    };
+    // Hold the physical keyboards for the bounded transaction (both direct
+    // typing and paste: paste_text waits for the target's ReadSignal before
+    // returning), so new physical keys cannot interleave with backspaces or
+    // trigger a mid-delete rollback that races with the user's own typing.
+    // Held keys are replayed before the post-paste layout switch below.
+    let hold = input.hold_input();
     let started = Instant::now();
     // Shift the caret left over the unconverted tail so backspaces and direct
     // retype touch ONLY the converted prefix, then restore caret position.
@@ -4673,15 +4672,11 @@ pub(crate) fn apply_switch_wayland(
     // Never keep an injected key pressed after the transaction.
     input.release_injected();
     let elapsed = started.elapsed();
-    if let Some(before) = hold {
-        input.release_input(before);
-    }
-    if debug_enabled() {
-        eprintln!("retype: outcome: {outcome:?} in {} us", elapsed.as_micros());
-    }
     if outcome == ReplacementOutcome::Replaced && config.injection == InjectionMode::Paste {
         // Paste mode does not switch the layout in the executor, but the next
         // word should be typed in the layout the text was converted to.
+        // Switch BEFORE replaying keys held during the paste so they land in
+        // the same target group as normal post-switch physical typing.
         if let Some(layout) = group_for_language(input, &target_language) {
             if let Err(error) = input.switch_layout(&layout) {
                 if debug_enabled() {
@@ -4689,6 +4684,12 @@ pub(crate) fn apply_switch_wayland(
                 }
             }
         }
+    }
+    if let Some(before) = hold {
+        input.release_input(before);
+    }
+    if debug_enabled() {
+        eprintln!("retype: outcome: {outcome:?} in {} us", elapsed.as_micros());
     }
     let layout_after = input.active_layout().map(|layout| layout.id).ok();
     let layout_changed = matches!((&layout_before, &layout_after), (Some(a), Some(b)) if a != b);

@@ -270,6 +270,20 @@ enum Action {
     DeleteData,
 }
 
+/// Which update job is running in the background on the Updates page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateJob {
+    Check,
+    Download,
+}
+
+/// Result of an update job, sent from its worker thread to the UI thread.
+#[derive(Clone, Debug)]
+enum UpdateUiEvent {
+    Check(Result<retype_update::UpdateStatus, String>),
+    Download(Result<retype_update::DownloadOutcome, String>),
+}
+
 /// What a chosen file is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FileTarget {
@@ -354,6 +368,12 @@ struct SettingsApp {
     focus_hotkey: bool,
     /// Set once the window may really close.
     allow_close: bool,
+    /// Background update check/download worker channel.
+    update_tx: std::sync::mpsc::Sender<UpdateUiEvent>,
+    update_rx: std::sync::mpsc::Receiver<UpdateUiEvent>,
+    update_job: Option<UpdateJob>,
+    /// Last completed update job, rendered inline on the Updates page.
+    update_event: Option<UpdateUiEvent>,
 }
 
 impl SettingsApp {
@@ -363,6 +383,7 @@ impl SettingsApp {
             .into_iter()
             .map(|layout| (layout.id, layout.name))
             .collect();
+        let (update_tx, update_rx) = std::sync::mpsc::channel();
         Self {
             original: config.clone(),
             config,
@@ -385,6 +406,10 @@ impl SettingsApp {
             editing_hotkey: None,
             focus_hotkey: false,
             allow_close: false,
+            update_tx,
+            update_rx,
+            update_job: None,
+            update_event: None,
         }
     }
 
@@ -1510,6 +1535,173 @@ impl SettingsApp {
             });
     }
 
+    /// Collect finished update jobs from the worker thread.
+    fn poll_update_job(&mut self) {
+        let mut latest = None;
+        while let Ok(event) = self.update_rx.try_recv() {
+            latest = Some(event);
+        }
+        if let Some(event) = latest {
+            self.update_job = None;
+            self.update_event = Some(event);
+        }
+    }
+
+    /// Check the manifest in a background thread, using the current (possibly
+    /// unsaved) form values so the toggle and URL/key edits apply immediately.
+    fn start_update_check(&mut self) {
+        if self.update_job.is_some() {
+            return;
+        }
+        let config = self.config.clone();
+        let tx = self.update_tx.clone();
+        self.update_event = None;
+        self.update_job = Some(UpdateJob::Check);
+        let spawned = std::thread::Builder::new()
+            .name("retype-settings-update-check".into())
+            .spawn(move || {
+                let result = retype_update::check_for_update(&config, VERSION);
+                let _ = tx.send(UpdateUiEvent::Check(result));
+            });
+        if spawned.is_err() {
+            self.update_job = None;
+            self.update_event = Some(UpdateUiEvent::Check(Err(
+                "cannot start the update check thread".to_string(),
+            )));
+        }
+    }
+
+    /// Download and verify the package in a background thread. Never installs.
+    fn start_update_download(&mut self) {
+        if self.update_job.is_some() {
+            return;
+        }
+        let config = self.config.clone();
+        let tx = self.update_tx.clone();
+        self.update_event = None;
+        self.update_job = Some(UpdateJob::Download);
+        let spawned = std::thread::Builder::new()
+            .name("retype-settings-update-download".into())
+            .spawn(move || {
+                let result = retype_update::check_and_download(&config, VERSION, None);
+                let _ = tx.send(UpdateUiEvent::Download(result));
+            });
+        if spawned.is_err() {
+            self.update_job = None;
+            self.update_event = Some(UpdateUiEvent::Download(Err(
+                "cannot start the download thread".to_string(),
+            )));
+        }
+    }
+
+    /// Render the result of the latest check/download job.
+    fn show_update_event(&mut self, ui: &mut egui::Ui, language: UiLanguage) {
+        let Some(event) = self.update_event.clone() else {
+            return;
+        };
+        ui.add_space(6.0);
+        match event {
+            UpdateUiEvent::Check(Ok(retype_update::UpdateStatus::Disabled))
+            | UpdateUiEvent::Download(Ok(retype_update::DownloadOutcome::Disabled)) => {
+                ui.label(
+                    egui::RichText::new(t(
+                        language,
+                        "Update checks are off, so no network request was made. Turn on \
+                         “Check for updates” above (and save for the tray/daemon), then try again.",
+                        "Проверка обновлений выключена, поэтому запросов к сети не было. Включи \
+                         «Проверять обновления» выше (и сохрани для трея/демона), затем повтори.",
+                    ))
+                    .color(ui.visuals().warn_fg_color),
+                );
+            }
+            UpdateUiEvent::Check(Ok(retype_update::UpdateStatus::UpToDate))
+            | UpdateUiEvent::Download(Ok(retype_update::DownloadOutcome::UpToDate)) => {
+                ui.label(
+                    egui::RichText::new(t(
+                        language,
+                        "Retype is up to date.",
+                        "Установлена последняя версия Retype.",
+                    ))
+                    .strong(),
+                );
+            }
+            UpdateUiEvent::Check(Ok(retype_update::UpdateStatus::Available(manifest))) => {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {}",
+                        t(language, "Update available:", "Доступно обновление:"),
+                        manifest.version
+                    ))
+                    .strong(),
+                );
+                ui.label(manifest.url);
+                ui.label(t(
+                    language,
+                    "Press “Download and verify” to fetch the package and check its \
+                     SHA-256 against the signed manifest. Nothing is installed automatically.",
+                    "Нажми «Скачать и проверить», чтобы загрузить пакет и сверить SHA-256 с \
+                     подписанным манифестом. Автоматической установки нет.",
+                ));
+            }
+            UpdateUiEvent::Download(Ok(retype_update::DownloadOutcome::Downloaded {
+                version,
+                path,
+            })) => {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {version}",
+                        t(
+                            language,
+                            "Downloaded and verified (SHA-256 OK):",
+                            "Скачано и проверено (SHA-256 совпал):"
+                        )
+                    ))
+                    .strong(),
+                );
+                ui.label(path.display().to_string());
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(t(language, "Open folder", "Открыть папку"))
+                        .clicked()
+                    {
+                        retype_update::reveal_in_file_manager(&path);
+                    }
+                });
+                ui.label(t(
+                    language,
+                    "Install the package manually with your package manager or OS installer.",
+                    "Установи пакет вручную менеджером пакетов или штатным установщиком.",
+                ));
+            }
+            UpdateUiEvent::Check(Err(error)) => {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {error}",
+                        t(
+                            language,
+                            "Update check failed:",
+                            "Ошибка проверки обновлений:"
+                        )
+                    ))
+                    .color(ui.visuals().error_fg_color),
+                );
+            }
+            UpdateUiEvent::Download(Err(error)) => {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {error}",
+                        t(
+                            language,
+                            "Download or verification failed:",
+                            "Ошибка скачивания или проверки:"
+                        )
+                    ))
+                    .color(ui.visuals().error_fg_color),
+                );
+            }
+        }
+    }
+
     fn page_updates(&mut self, ui: &mut egui::Ui) {
         let language = self.config.ui_language;
         checkbox(
@@ -1540,10 +1732,53 @@ impl SettingsApp {
         );
         ui.separator();
         ui.label(format!("Retype {VERSION} (build {BUILD})"));
+        ui.add_space(6.0);
+
+        let busy = self.update_job;
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    busy.is_none(),
+                    egui::Button::new(t(language, "Check now", "Проверить сейчас")),
+                )
+                .clicked()
+            {
+                self.start_update_check();
+            }
+            if ui
+                .add_enabled(
+                    busy.is_none(),
+                    egui::Button::new(t(language, "Download and verify", "Скачать и проверить")),
+                )
+                .clicked()
+            {
+                self.start_update_download();
+            }
+            if let Some(job) = busy {
+                ui.spinner();
+                ui.label(match job {
+                    UpdateJob::Check => t(language, "Checking…", "Проверка…"),
+                    UpdateJob::Download => t(
+                        language,
+                        "Downloading and verifying SHA-256…",
+                        "Скачивание и проверка SHA-256…",
+                    ),
+                });
+            }
+        });
+        self.show_update_event(ui, language);
+
+        ui.add_space(8.0);
         ui.label(t(
             language,
-            "Updates are checked and installed manually:\n  retype update check\n  retype update verify <manifest> <file>\n  then install the package with your package manager.",
-            "Обновления проверяются и ставятся вручную:\n  retype update check\n  retype update verify <manifest> <file>\n  затем установи пакет менеджером пакетов.",
+            "Updates are never installed automatically. The CLI offers the same steps:\n  \
+             retype update check\n  retype update download [directory]\n  \
+             retype update verify <manifest> <file>\n\
+             Then install the downloaded package manually.",
+            "Обновления никогда не устанавливаются автоматически. В CLI есть те же шаги:\n  \
+             retype update check\n  retype update download [каталог]\n  \
+             retype update verify <манифест> <файл>\n\
+             Затем установи скачанный пакет вручную.",
         ));
     }
 
@@ -1921,6 +2156,11 @@ impl SettingsApp {
 impl eframe::App for SettingsApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.poll_update_job();
+        if self.update_job.is_some() {
+            // Background threads cannot wake egui themselves; poll periodically.
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
         if ctx.input(|input| input.viewport().close_requested()) && !self.allow_close {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.request_close(&ctx);

@@ -58,6 +58,12 @@ unsafe fn run_inner() -> Result<(), String> {
     );
     class_addMethod(
         delegate_class,
+        selector("checkUpdates:"),
+        on_check_updates as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
         selector("quit:"),
         on_quit as *const c_void,
         types,
@@ -109,6 +115,19 @@ unsafe fn run_inner() -> Result<(), String> {
     msg1_obj(undo, selector("setTarget:"), delegate);
     msg1_obj(menu, selector("addItem:"), undo);
 
+    let updates = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Check for updates"),
+            selector("checkUpdates:"),
+            string(""),
+        )
+    };
+    msg1_obj(updates, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), updates);
+
     let quit = {
         let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
         send(
@@ -133,6 +152,10 @@ unsafe extern "C" fn on_toggle(_this: Id, _cmd: Sel, _sender: Id) {
 
 unsafe extern "C" fn on_undo(_this: Id, _cmd: Sel, _sender: Id) {
     crate::backend::send_hotkey("undo-conversion");
+}
+
+unsafe extern "C" fn on_check_updates(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("update-check");
 }
 
 unsafe extern "C" fn on_quit(_this: Id, _cmd: Sel, _sender: Id) {

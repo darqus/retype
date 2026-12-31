@@ -126,6 +126,8 @@ mod app {
             )
             .into());
         }
+        // Startup check only; off unless `update-check = true`, no timer.
+        retype_update::spawn_auto_check(env!("CARGO_PKG_VERSION"), None);
         let mut capture = MacosKeyCapture::start()?;
         for (id, keycode, ctrl, alt, shift, meta) in configured_hotkeys(&config) {
             if let Err(error) = capture.register_hotkey(&id, keycode, ctrl, alt, shift, meta) {
@@ -196,6 +198,12 @@ mod app {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
                 InputEvent::Hotkey(id) => {
+                    if id == "update-check" {
+                        // Explicit menu bar click: the check runs off the input
+                        // thread and only downloads after a user confirmation.
+                        retype_update::spawn_manual_check(env!("CARGO_PKG_VERSION"), None);
+                        continue;
+                    }
                     if let Some(tool) = SelectionTool::from_hotkey(&id) {
                         let selection = platform.selected_text();
                         let from = platform
@@ -447,6 +455,15 @@ fn main() {
                 }
             }
         }
+        Some("update") => {
+            let code =
+                retype_update::run_update_command(&args[1..], None, env!("CARGO_PKG_VERSION"));
+            if code == std::process::ExitCode::SUCCESS {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
         Some("config") => run_config(&args[1..]),
         Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
             Ok(location) => {
@@ -560,6 +577,8 @@ USAGE:
     retype-mac case <text>
     retype-mac number <number|N-M>
     retype-mac config list|get <key>|set <key> <value>
+    retype-mac update check|download [dir]|verify <manifest> <file>
+    retype-mac update keygen <key-file>|sign <manifest> <key-file>
     retype-mac --autostart-enable   start at login
     retype-mac --autostart-disable  remove the login entry
     retype-mac --autostart-status   print the login entry state

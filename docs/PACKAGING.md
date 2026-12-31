@@ -104,3 +104,58 @@ current state.
 
 The version comes from `Cargo.toml` (`workspace.package.version`). Update the
 macOS `Info.plist` version fields when releasing.
+
+## Update manifests
+
+Each target publishes its own signed manifest on GitHub Releases:
+
+- `update-linux-x86_64.txt`
+- `update-windows-x86_64.txt`
+- `update-macos-aarch64.txt`
+
+The names use Rust's `std::env::consts::OS` and `ARCH`, matching the default URL
+`https://github.com/darqus/retype/releases/latest/download/update-<os>-<arch>.txt`.
+Upload the manifest as a release asset so the `latest/download/` redirect works.
+A user can override the location with `update-url` (URL or local path).
+
+Manifest format (`signature` must be the last line; unknown keys are rejected):
+
+```text
+version = 0.2.0
+url = https://github.com/darqus/retype/releases/download/v0.2.0/retype_0.2.0_amd64.deb
+sha256 = <lowercase or uppercase hex SHA-256 of that file>
+signature = <hex Ed25519 signature of every byte before the signature line>
+```
+
+Signing key workflow (release maintainer machine):
+
+```sh
+# Once: generate a private key (hex PKCS#8, chmod 0600 on Unix) and print the public key.
+cargo run --release -p retype-app -- update keygen ~/.config/retype/update-signing.key
+
+# Embed the public key into release builds (or set `update-key` in a fork).
+RETYPE_UPDATE_KEY=<public key hex> cargo build --release -p retype-app
+
+# For each package/target: write version/url/sha256, then sign.
+retype update sign manifest.txt ~/.config/retype/update-signing.key \
+  > update-linux-x86_64.txt
+```
+
+The private key parser also accepts the 83-byte PKCS#8 document produced by
+earlier `ring`-based builds and a raw 32-byte seed, so existing keys keep
+working. `RETYPE_UPDATE_KEY` is tracked by `crates/retype-update/build.rs`; its
+precedence is `update-key` setting → `RETYPE_UPDATE_KEY` → built-in project key.
+
+Runtime behavior:
+
+- Checks are off by default (`update-check = false` → zero network requests,
+  including manual checks and downloads).
+- When enabled, checks run once at startup and on explicit request only (no
+  periodic timer).
+- Downloads happen only after an explicit click/command and require a valid
+  manifest signature; the package is fetched to `<data dir>/updates/` via a
+  `.part` file, SHA-256-compared with the signed manifest, and renamed into
+  place. Retype never installs or executes the package.
+- Linux packages declare a dependency on `curl`; Windows uses `curl.exe`; macOS
+  uses the system `/usr/bin/curl`. All invocations restrict protocols to
+  `http,https`, set connect/total timeouts, and cap response/package sizes.

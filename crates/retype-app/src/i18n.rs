@@ -22,6 +22,7 @@ pub enum Msg {
     AboutDescription,
     License,
     CheckUpdates,
+    DownloadUpdate,
     ConfigPath,
     DataPath,
     Search,
@@ -65,6 +66,8 @@ pub fn tr(language: UiLanguage, message: Msg) -> &'static str {
         (Ru, Msg::License) => "Лицензия MIT",
         (En, Msg::CheckUpdates) => "Check for updates",
         (Ru, Msg::CheckUpdates) => "Проверить обновления",
+        (En, Msg::DownloadUpdate) => "Download update",
+        (Ru, Msg::DownloadUpdate) => "Скачать обновление",
         (En, Msg::ConfigPath) => "Settings",
         (Ru, Msg::ConfigPath) => "Настройки",
         (En, Msg::DataPath) => "Data",
@@ -110,7 +113,7 @@ pub fn auto_switch_state(language: UiLanguage, active: bool) -> &'static str {
 mod tests {
     use super::*;
 
-    const ALL: [Msg; 21] = [
+    const ALL: [Msg; 22] = [
         Msg::Layout,
         Msg::AutoSwitch,
         Msg::AutoSwitchOn,
@@ -128,6 +131,7 @@ mod tests {
         Msg::AboutDescription,
         Msg::License,
         Msg::CheckUpdates,
+        Msg::DownloadUpdate,
         Msg::ConfigPath,
         Msg::DataPath,
         Msg::Search,

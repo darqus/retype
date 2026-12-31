@@ -66,7 +66,7 @@ retype \- keyboard layout switcher
 \fBlayouts\fR \fIlist\fR
 .br
 .B retype
-\fBupdate\fR \fIcheck|verify <manifest> <file>|keygen <key-file>|sign <manifest> <key-file>\fR
+\fBupdate\fR \fIcheck|download [directory]|verify <manifest> <file>|keygen <key-file>|sign <manifest> <key-file>\fR
 .br
 .B retype
 \fBdata\fR \fIstatus|delete\fR
@@ -164,9 +164,16 @@ Re-read the configuration in the running daemon.
 .B layouts list
 List built-in and user layout definitions.
 .TP
-.B update \fIcheck|verify|keygen|sign\fR
-Check the signed update manifest, verify a downloaded package, or manage
-signing keys.
+.B update \fIcheck|download [directory]|verify|keygen|sign\fR
+Check the signed update manifest, download and SHA-256-verify a newer package,
+verify a downloaded package, or manage signing keys. Update checks are off by
+default (\fBupdate-check = false\fR): \fIcheck\fR and \fIdownload\fR make no
+network request and print how to enable them instead. When enabled, the default
+manifest URL is
+https://github.com/darqus/retype/releases/latest/download/update-linux-<arch>.txt
+(override with \fBupdate-url\fR). \fIdownload\fR never installs the package: it
+saves the verified file under the data directory's \fIupdates/\fR folder for
+manual installation.
 .TP
 .B data \fIstatus|delete\fR
 Inspect or delete all local Retype data.
@@ -293,7 +300,8 @@ keyboard). Mostly for isolated tests that pair it with a LIBINPUT_IGNORE_DEVICE
 udev rule.
 .TP
 .B RETYPE_UPDATE_KEY
-Public Ed25519 key embedded at build time for update verification.
+Public Ed25519 key (32 bytes hex) embedded at build time for update
+verification; the \fBupdate-key\fR setting takes precedence when set.
 .TP
 .B XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME, XDG_RUNTIME_DIR
 Standard directories for configuration, data, cache, and runtime files.

@@ -65,7 +65,7 @@ Section: utils
 Priority: optional
 Architecture: $ARCH
 Maintainer: Retype maintainers <retype@example.invalid>
-Depends: libc6, libgcc-s1
+Depends: libc6, libgcc-s1, curl
 Description: keyboard layout switcher
  Fixes words typed in the wrong layout and switches the keyboard layout.
  Works on X11, and on Wayland through explicit evdev/uinput input access.

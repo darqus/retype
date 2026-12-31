@@ -1,0 +1,20 @@
+[package]
+name = "retype-update"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Cross-platform signed update checks for Retype"
+build = "build.rs"
+
+[dependencies]
+retype-config = { path = "../retype-config" }
+ed25519-dalek = { version = "2.2", features = ["pkcs8"] }
+sha2 = "0.10"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security_Cryptography",
+    "Win32_UI_WindowsAndMessaging",
+] }

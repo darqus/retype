@@ -17,6 +17,7 @@ retype-core = { path = "../retype-core" }
 retype-linux = { path = "../retype-linux" }
 retype-platform = { path = "../retype-platform" }
 retype-startup = { path = "../retype-startup" }
+retype-update = { path = "../retype-update" }
 retype-wayland = { path = "../retype-wayland" }
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 futures-lite = "2"

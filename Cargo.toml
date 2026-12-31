@@ -12,6 +12,7 @@ members = [
     "crates/retype-macos",
     "crates/retype-platform",
     "crates/retype-startup",
+    "crates/retype-update",
     "crates/retype-wayland",
     "crates/retype-windows",
 ]

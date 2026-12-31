@@ -19,7 +19,6 @@ mod settings;
 mod sound;
 mod text_history;
 mod tray;
-mod update;
 mod viewers;
 mod words;
 
@@ -202,7 +201,9 @@ fn main() -> ExitCode {
         Command::InputAccess => run_input_access_command(&cli.positionals),
         Command::Layout => run_layout_command(&cli.positionals),
         Command::Layouts => run_layouts_command(&cli.positionals),
-        Command::Update => run_update_command(&cli.positionals, cli.config_path.as_deref()),
+        Command::Update => {
+            retype_update::run_update_command(&cli.positionals, cli.config_path.as_deref(), VERSION)
+        }
         Command::Reload => {
             if retype_startup::instance::send_command("reload") {
                 ExitCode::SUCCESS
@@ -450,9 +451,11 @@ USAGE:
     retype layout next|<id>       switch the running daemon's layout
     retype reload                 re-read the configuration in the running daemon
     retype layouts list           list built-in and user layout definitions
-    retype update check|verify <manifest> <file>
-                                  check the signed update manifest or verify a
-                                  downloaded package
+    retype update check           check the signed update manifest (needs
+                                  update-check = true; no network when disabled)
+    retype update download [dir]  download the newer package and verify SHA-256
+    retype update verify <manifest> <file>
+                                  verify a manifest signature and package hash
     retype update keygen <key-file>
                                   generate an Ed25519 signing key
     retype update sign <manifest> <key-file>
@@ -734,13 +737,13 @@ mod tests {
     #[test]
     fn update_key_is_embedded_or_configured() {
         let mut config = Config::default();
-        assert_eq!(update_key(&config).unwrap().len(), 32);
+        assert_eq!(retype_update::update_key(&config).unwrap().len(), 32);
         config.update_key = "00".repeat(32);
-        assert_eq!(update_key(&config).unwrap().len(), 32);
+        assert_eq!(retype_update::update_key(&config).unwrap().len(), 32);
         config.update_key = "not hex".into();
-        assert!(update_key(&config).is_err());
+        assert!(retype_update::update_key(&config).is_err());
         config.update_key = "00".repeat(31);
-        assert!(update_key(&config).is_err());
+        assert!(retype_update::update_key(&config).is_err());
     }
 
     #[test]

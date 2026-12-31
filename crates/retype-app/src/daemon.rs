@@ -5,7 +5,7 @@
 
 use super::{
     commands::{confirm, convert_clipboard},
-    dictionaries, field_text, input_access, secure_input, sound, text_history, tray, update, BUILD,
+    dictionaries, field_text, input_access, secure_input, sound, text_history, tray, BUILD,
     VERSION,
 };
 use retype_agent::SelectionTool;
@@ -64,6 +64,8 @@ pub(crate) enum IpcCommand {
     Reload,
     /// Check for a newer version in the background.
     UpdateCheck,
+    /// Check and download a newer package after an explicit user click.
+    UpdateDownload,
     /// Open the settings window as a child of the running daemon, optionally
     /// at a section.
     Settings(Option<String>),
@@ -277,223 +279,6 @@ pub(crate) fn record_selection(
     true
 }
 
-/// Read an update manifest from a local path or an http(s) URL.
-pub(crate) fn fetch_update_text(url: &str) -> Result<String, String> {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        let output = ProcessCommand::new("curl")
-            .args(["-fsSL", url])
-            .output()
-            .map_err(|error| format!("cannot run curl: {error}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "cannot fetch {url}: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        std::fs::read_to_string(url).map_err(|error| format!("{url}: {error}"))
-    }
-}
-
-/// The 32-byte update public key.
-///
-/// The embedded project key is used unless the `update-key` setting overrides
-/// it (for testing a fork's own key, for example).
-pub(crate) fn update_key(config: &Config) -> Result<Vec<u8>, String> {
-    let configured = config.update_key.trim();
-    let text = if configured.is_empty() {
-        update::PUBLIC_KEY
-    } else {
-        configured
-    };
-    let key = update::decode_hex(text)?;
-    if key.len() != 32 {
-        return Err("the update key must be 32 bytes of hex (Ed25519 public key)".into());
-    }
-    Ok(key)
-}
-
-/// What an update check found.
-pub(crate) enum UpdateStatus {
-    /// Update checks are disabled in the configuration.
-    Disabled,
-    UpToDate,
-    /// A newer signed version is available.
-    Available {
-        version: String,
-        url: String,
-    },
-}
-
-/// Check the signed update manifest for a newer version.
-pub(crate) fn check_for_update(config: &Config) -> Result<UpdateStatus, String> {
-    if !config.update_check {
-        return Ok(UpdateStatus::Disabled);
-    }
-    if config.update_url.trim().is_empty() {
-        return Err("`update-url` is empty".into());
-    }
-    let text = fetch_update_text(config.update_url.trim())?;
-    let manifest = update::Manifest::parse(&text)
-        .map_err(|error| format!("invalid update manifest: {error}"))?;
-    manifest.verify(&update_key(config)?)?;
-    if update::is_newer(&manifest.version, VERSION) {
-        Ok(UpdateStatus::Available {
-            version: manifest.version,
-            url: manifest.url,
-        })
-    } else {
-        Ok(UpdateStatus::UpToDate)
-    }
-}
-
-/// Check for an update in the background and notify the user.
-pub(crate) fn spawn_update_check(config: &Config) {
-    if !config.update_check {
-        return;
-    }
-    let config = config.clone();
-    let _ = std::thread::Builder::new()
-        .name("retype-update".into())
-        .spawn(move || match check_for_update(&config) {
-            Ok(UpdateStatus::Available { version, url }) => {
-                notify_user(&format!("Retype {version} is available: {url}"));
-            }
-            Ok(UpdateStatus::Disabled | UpdateStatus::UpToDate) => {}
-            Err(error) => eprintln!("retype: update check failed: {error}"),
-        });
-}
-
-/// `retype update check|verify`
-pub(crate) fn run_update_command(args: &[String], path: Option<&std::path::Path>) -> ExitCode {
-    let config = Config::load(path).unwrap_or_default();
-    match args.first().map(String::as_str) {
-        Some("check") | None => {
-            match check_for_update(&config) {
-                Ok(UpdateStatus::Disabled) => {
-                    println!("update checks are disabled (set `update-check = true`)")
-                }
-                Ok(UpdateStatus::UpToDate) => println!("up to date ({VERSION})"),
-                Ok(UpdateStatus::Available { version, url }) => {
-                    println!("update available: {VERSION} -> {version} ({url})");
-                    println!(
-                        "after downloading, verify it with `retype update verify <manifest> <file>`"
-                    );
-                }
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    return ExitCode::FAILURE;
-                }
-            }
-            ExitCode::SUCCESS
-        }
-        Some("verify") => {
-            let (Some(manifest_path), Some(file)) = (args.get(1), args.get(2)) else {
-                eprintln!("retype: `update verify` needs a manifest path and a downloaded file");
-                return ExitCode::FAILURE;
-            };
-            let text = match std::fs::read_to_string(manifest_path) {
-                Ok(text) => text,
-                Err(error) => {
-                    eprintln!("retype: {manifest_path}: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let manifest = match update::Manifest::parse(&text) {
-                Ok(manifest) => manifest,
-                Err(error) => {
-                    eprintln!("retype: invalid update manifest: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let key = match update_key(&config) {
-                Ok(key) => key,
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            if let Err(error) = manifest.verify(&key) {
-                eprintln!("retype: {error}");
-                return ExitCode::FAILURE;
-            }
-            let digest = match update::file_sha256(std::path::Path::new(file)) {
-                Ok(digest) => digest,
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            if digest != manifest.sha256 {
-                eprintln!("retype: checksum mismatch: the file is not the signed package");
-                return ExitCode::FAILURE;
-            }
-            println!(
-                "verified: {file} matches {} {}",
-                manifest.version, manifest.sha256
-            );
-            ExitCode::SUCCESS
-        }
-        Some("keygen") => {
-            let Some(key_path) = args.get(1) else {
-                eprintln!("retype: `update keygen` needs a path for the private key");
-                return ExitCode::FAILURE;
-            };
-            let (public, private) = match update::generate_keypair() {
-                Ok(pair) => pair,
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let written = write_secret_file(key_path, &format!("{private}\n"));
-            if let Err(error) = written {
-                eprintln!("retype: {key_path}: {error}");
-                return ExitCode::FAILURE;
-            }
-            println!("private key: {key_path} (keep it off this machine's backups)");
-            println!("public key:  {public}");
-            println!("embed it with RETYPE_UPDATE_KEY at build time or set `update-key`");
-            ExitCode::SUCCESS
-        }
-        Some("sign") => {
-            let (Some(manifest_path), Some(key_path)) = (args.get(1), args.get(2)) else {
-                eprintln!("retype: `update sign` needs a manifest path and a key file");
-                return ExitCode::FAILURE;
-            };
-            let text = match std::fs::read_to_string(manifest_path) {
-                Ok(text) => text,
-                Err(error) => {
-                    eprintln!("retype: {manifest_path}: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            let key = match std::fs::read_to_string(key_path) {
-                Ok(key) => key,
-                Err(error) => {
-                    eprintln!("retype: {key_path}: {error}");
-                    return ExitCode::FAILURE;
-                }
-            };
-            match update::sign_manifest(&text, &key) {
-                Ok(signed) => {
-                    print!("{signed}");
-                    ExitCode::SUCCESS
-                }
-                Err(error) => {
-                    eprintln!("retype: {error}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        Some(other) => {
-            eprintln!("retype: unknown update action `{other}`");
-            ExitCode::FAILURE
-        }
-    }
-}
-
 /// List the built-in and user layout definitions.
 pub(crate) fn run_layouts_command(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
@@ -641,23 +426,6 @@ pub(crate) fn show_result_window(text: &str) {
     }
 }
 
-/// Write a secret file that is private from the first byte.
-///
-/// Writing and then chmodding would leave the key readable by others for a
-/// moment when the directory is not private.
-fn write_secret_file(path: &str, text: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
-
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options.open(path)?.write_all(text.as_bytes())
-}
-
 /// Expansion text of an enabled snippet, without the cursor marker.
 fn snippet_replacement(config: &Config, trigger: &str) -> Option<String> {
     config
@@ -730,6 +498,7 @@ pub(crate) fn parse_ipc_command(line: &str) -> Option<IpcCommand> {
         "restart" => return Some(IpcCommand::Restart),
         "reload" => return Some(IpcCommand::Reload),
         "update-check" => return Some(IpcCommand::UpdateCheck),
+        "update-download" => return Some(IpcCommand::UpdateDownload),
         "settings" => return Some(IpcCommand::Settings(None)),
         _ => {}
     }
@@ -1134,7 +903,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     install_shutdown_handlers();
     let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
-    spawn_update_check(&config);
+    retype_update::spawn_auto_check(VERSION, config_path.map(std::path::Path::to_path_buf));
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut hotkey_exclusions = exclusions.clone();
     let mut agent =
@@ -1327,7 +1096,14 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                         return Ok(());
                     }
                     IpcCommand::Settings(section) => open_settings_window(section.as_deref()),
-                    IpcCommand::UpdateCheck => spawn_update_check(&config),
+                    IpcCommand::UpdateCheck => retype_update::spawn_manual_check(
+                        VERSION,
+                        config_path.map(std::path::Path::to_path_buf),
+                    ),
+                    IpcCommand::UpdateDownload => retype_update::spawn_manual_download(
+                        VERSION,
+                        config_path.map(std::path::Path::to_path_buf),
+                    ),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);
                         apply_reloaded_config(
@@ -1927,7 +1703,7 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
     install_shutdown_handlers();
     let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
-    spawn_update_check(&config);
+    retype_update::spawn_auto_check(VERSION, config_path.map(std::path::Path::to_path_buf));
 
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
@@ -2039,7 +1815,14 @@ pub(crate) fn run_portal(config_path: Option<&std::path::Path>) -> Result<(), Bo
                         return Ok(());
                     }
                     IpcCommand::Settings(section) => open_settings_window(section.as_deref()),
-                    IpcCommand::UpdateCheck => spawn_update_check(&config),
+                    IpcCommand::UpdateCheck => retype_update::spawn_manual_check(
+                        VERSION,
+                        config_path.map(std::path::Path::to_path_buf),
+                    ),
+                    IpcCommand::UpdateDownload => retype_update::spawn_manual_download(
+                        VERSION,
+                        config_path.map(std::path::Path::to_path_buf),
+                    ),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);
                         apply_reloaded_config(
@@ -2714,7 +2497,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     install_shutdown_handlers();
     let mut config = load_runtime_config(config_path);
     configure_sounds(&config);
-    spawn_update_check(&config);
+    retype_update::spawn_auto_check(VERSION, config_path.map(std::path::Path::to_path_buf));
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut context_exclusions = exclusions.clone();
     let mut agent =
@@ -2897,7 +2680,14 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         return Ok(());
                     }
                     IpcCommand::Settings(section) => open_settings_window(section.as_deref()),
-                    IpcCommand::UpdateCheck => spawn_update_check(&config),
+                    IpcCommand::UpdateCheck => retype_update::spawn_manual_check(
+                        VERSION,
+                        config_path.map(std::path::Path::to_path_buf),
+                    ),
+                    IpcCommand::UpdateDownload => retype_update::spawn_manual_download(
+                        VERSION,
+                        config_path.map(std::path::Path::to_path_buf),
+                    ),
                     IpcCommand::Reload => {
                         config = load_runtime_config(config_path);
                         apply_reloaded_config(

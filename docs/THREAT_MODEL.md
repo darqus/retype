@@ -91,8 +91,11 @@ sandbox can still access host devices according to normal OS permissions.
 ## Out of scope
 
 This project does not protect against account compromise, cloud synchronization
-by a third party, or malicious operating-system updates. Signed update
-manifests can be checked (`retype update verify`) against the embedded Ed25519
-project key (or one the user configures), and a package hash is verified too,
-but signed installers and an automatic updater are separate release
-requirements and are not implemented.
+by a third party, or malicious operating-system updates. On Linux, Windows, and
+macOS, update checks are opt-in (`update-check = false` makes no network
+requests) and verify Ed25519-signed manifests against the embedded project key
+or one the user configures; downloading requires an explicit click or command
+and checks the package SHA-256 against the signed manifest before exposing it.
+There is no silent automatic installer: the OS opens the verified file's folder
+for manual installation, and signed installers/notarization remain separate
+release requirements.

@@ -138,6 +138,52 @@ retype rules list                    # show conversion rules
 retype config export settings.conf   # portable settings backup
 ```
 
+## Updates
+
+Update checks are **off by default** (`update-check = false`): no network request
+is made at startup, from the tray/menu bar, from Settings → Updates, or by
+`retype update check` / `retype update download`. A disabled check prints how to
+enable it instead.
+
+When enabled (`retype config set update-check true`), Retype checks the signed
+manifest once at startup and on explicit request — there is no background timer.
+On all three platforms the manifest is an Ed25519-signed text file:
+
+```text
+version = 0.2.0
+url = https://github.com/darqus/retype/releases/latest/download/retype_0.2.0_amd64.deb
+sha256 = <hex SHA-256 of the package>
+signature = <hex Ed25519 signature of the lines above>
+```
+
+The default manifest URL is
+`https://github.com/darqus/retype/releases/latest/download/update-<os>-<arch>.txt`
+(for example `update-linux-x86_64.txt`); `update-url` overrides it with another
+URL or a local path. The verification key is `update-key` when set, otherwise
+the build-time `RETYPE_UPDATE_KEY`, otherwise the built-in project key.
+
+```sh
+retype update check                # check the signed manifest (opt-in network)
+retype update download [dir]       # download + verify SHA-256, never install
+retype update verify <manifest> <file>   # verify a manifest signature and file hash
+retype update keygen <key-file>    # create an Ed25519 signing key (0600 on Unix)
+retype update sign <manifest> <key-file>
+```
+
+Downloading happens only after an explicit click or command: **Download and
+verify** in Settings → Updates, **Download update** in the Linux tray, **Check
+for updates** in the Windows tray / macOS menu bar (which asks before
+downloading), or `retype update download`. The package is fetched into the data
+directory's `updates/` folder via `.part` temporary files, checked against the
+manifest's `sha256`, and only then placed under its final name; Retype never
+runs or installs it. Use the revealed folder (Linux `xdg-open`, Windows Explorer
+`/select`, macOS Finder `-R`) and install the package manually with your package
+manager or OS installer.
+
+Network access uses the system `curl` (`curl.exe` on Windows) with connect/total
+timeouts, `http`/`https`-only protocol restrictions, and size limits. The
+manifest signature is checked before any download is offered.
+
 ## Conversion rules
 
 Rules are persisted in `config.conf` and evaluated before detection:
@@ -245,6 +291,7 @@ crates/
 ├── retype-agent        # shared decisions: Agent, replacement, exclusions
 ├── retype-config       # shared settings and platform config paths
 ├── retype-startup      # shared autostart (desktop file, LaunchAgent, registry)
+├── retype-update       # shared signed update checks, downloads, dialogs
 ├── retype-platform     # platform traits and shared types
 ├── retype-linux        # X11 backend, Wayland detection
 ├── retype-wayland      # privileged evdev/uinput backend, GlobalShortcuts

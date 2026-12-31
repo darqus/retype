@@ -104,6 +104,8 @@ mod app {
         if let Err(error) = retype_windows::start_tray() {
             eprintln!("retype: tray unavailable: {error}");
         }
+        // Startup check only; off unless `update-check = true`, no timer.
+        retype_update::spawn_auto_check(env!("CARGO_PKG_VERSION"), None);
         let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
         agent.set_rules(RuleSet::new(
             config
@@ -179,6 +181,12 @@ mod app {
                         // the tray and manual actions available.
                         agent.set_auto_switch(false);
                         eprintln!("retype: automatic switching is off");
+                        continue;
+                    }
+                    if id == "update-check" {
+                        // Explicit tray click: the check runs off the input
+                        // thread and only downloads after a user confirmation.
+                        retype_update::spawn_manual_check(env!("CARGO_PKG_VERSION"), None);
                         continue;
                     }
                     if let Some(tool) = SelectionTool::from_hotkey(&id) {
@@ -395,6 +403,15 @@ fn main() {
                 }
             }
         }
+        Some("update") => {
+            let code =
+                retype_update::run_update_command(&args[1..], None, env!("CARGO_PKG_VERSION"));
+            if code == std::process::ExitCode::SUCCESS {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
         Some("config") => run_config(&args[1..]),
         Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
             Ok(location) => {
@@ -508,6 +525,8 @@ USAGE:
     retype-win case <text>
     retype-win number <number|N-M>
     retype-win config list|get <key>|set <key> <value>
+    retype-win update check|download [dir]|verify <manifest> <file>
+    retype-win update keygen <key-file>|sign <manifest> <key-file>
     retype-win --autostart-enable   start at login
     retype-win --autostart-disable  remove the login entry
     retype-win --autostart-status   print the login entry state

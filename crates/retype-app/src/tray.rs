@@ -296,6 +296,17 @@ impl ksni::Tray for RetypeTray {
                 ..Default::default()
             }
             .into(),
+            StandardItem {
+                label: i18n::tr(self.language, Msg::DownloadUpdate).into(),
+                icon_name: "emblem-downloads".into(),
+                activate: Box::new(|_| {
+                    // Only after this explicit click does the daemon download
+                    // and verify the package; it never installs it.
+                    command("update-download");
+                }),
+                ..Default::default()
+            }
+            .into(),
             MenuItem::Separator,
             StandardItem {
                 label: i18n::tr(self.language, Msg::Quit).into(),

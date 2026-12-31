@@ -36,7 +36,7 @@ jobs:
       - name: Install the test harness
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xterm xdotool x11-xkb-utils at-spi2-core dbus
+          sudo apt-get install -y xvfb xterm xdotool x11-xkb-utils libxkbcommon-x11-0 at-spi2-core dbus
       - run: cargo build -p retype-app -p retype-testbed
       - name: Packaging unit verification
         run: |

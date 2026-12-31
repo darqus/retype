@@ -214,6 +214,12 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- X11 connection fallback to Linux abstract sockets (`connect_x11` in
+  `retype-linux`): `x11rb` only tried `/tmp/.X11-unix/Xn` and then TCP, failing
+  with `Connection refused` (and crashing the Wayland backend at startup with
+  start-limit-hit) when XWayland's filesystem socket node was unlinked while
+  the server still listened on its abstract socket. Mirrors libX11's fallback
+  with proper Xauthority lookup.
 - Fixed lost spaces/letters and cascading corruption on words with letter-bearing
   symbol keys (Russian `э` on `'` etc.):
   - Virtual-keyboard release guard suppressed `key(0)` releases for any physically

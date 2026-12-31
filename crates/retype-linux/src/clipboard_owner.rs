@@ -188,7 +188,7 @@ struct ClipboardOwner {
 
 impl ClipboardOwner {
     fn connect() -> Result<Self> {
-        let (conn, screen) = x11rb::connect(None).map_err(xerr)?;
+        let (conn, screen) = crate::x11::connect_x11().map_err(xerr)?;
         let root = conn.setup().roots[screen].root;
         let window = conn.generate_id().map_err(xerr)?;
         conn.create_window(

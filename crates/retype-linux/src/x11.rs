@@ -331,6 +331,61 @@ impl X11Keymap {
     }
 }
 
+/// Connect to X11 with a Linux abstract-socket fallback like libX11.
+///
+/// If XWayland's filesystem node `/tmp/.X11-unix/Xn` was unlinked while the
+/// server is still alive on its inherited listen fds, its abstract socket
+/// `@/tmp/.X11-unix/Xn` still accepts connections. Plain `x11rb::connect` only
+/// tries the filesystem path and then TCP (which fails with ECONNREFUSED).
+pub(crate) fn connect_x11(
+) -> std::result::Result<(RustConnection, usize), x11rb::errors::ConnectError> {
+    match x11rb::connect(None) {
+        Ok(conn) => Ok(conn),
+        Err(first_err) => {
+            #[cfg(target_os = "linux")]
+            if let Some(conn) = connect_x11_abstract() {
+                return Ok(conn);
+            }
+            Err(first_err)
+        }
+    }
+}
+
+/// Parse local `DISPLAY` into `(display number, screen)`; only local unix displays.
+#[cfg(target_os = "linux")]
+fn local_display_index(dpy: &str) -> Option<(u16, usize)> {
+    let (host, rest) = dpy.split_once(':')?;
+    if !host.is_empty() && host != "unix" {
+        return None;
+    }
+    let mut parts = rest.split('.');
+    let num: u16 = parts.next()?.parse().ok()?;
+    let screen: usize = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+    Some((num, screen))
+}
+
+#[cfg(target_os = "linux")]
+fn connect_x11_abstract() -> Option<(RustConnection, usize)> {
+    use std::os::linux::net::SocketAddrExt;
+    use std::os::unix::net::{SocketAddr, UnixStream};
+    use x11rb::rust_connection::DefaultStream;
+
+    let dpy = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
+    let (num, screen) = local_display_index(&dpy)?;
+    let name = format!("/tmp/.X11-unix/X{num}");
+    let addr = SocketAddr::from_abstract_name(name.as_bytes()).ok()?;
+    let unix = UnixStream::connect_addr(&addr).ok()?;
+    let (stream, peer) = DefaultStream::from_unix_stream(unix).ok()?;
+    let (auth_name, auth_data) =
+        x11rb::reexports::x11rb_protocol::xauth::get_auth(peer.0, &peer.1, num)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+    RustConnection::connect_to_stream_with_auth_info(stream, screen, auth_name, auth_data)
+        .ok()
+        .map(|c| (c, screen))
+}
+
 fn xerr(error: impl std::fmt::Display) -> PlatformError {
     PlatformError::new(error.to_string())
 }
@@ -401,7 +456,7 @@ struct Atoms {
 impl X11Platform {
     /// Connect to the display in `$DISPLAY`.
     pub fn connect() -> Result<Self> {
-        let (conn, screen_num) = x11rb::connect(None).map_err(xerr)?;
+        let (conn, screen_num) = connect_x11().map_err(xerr)?;
         let root = conn.setup().roots[screen_num].root;
 
         if conn
@@ -2281,7 +2336,7 @@ pub fn spawn_foreground_cache() -> std::sync::Arc<std::sync::Mutex<AppContext>> 
     let _ = std::thread::Builder::new()
         .name("retype-x11-fg-cache".into())
         .spawn(move || loop {
-            if let Ok((conn, screen)) = x11rb::connect(None) {
+            if let Ok((conn, screen)) = connect_x11() {
                 let root = conn.setup().roots[screen].root;
                 let intern = |name: &[u8]| -> Option<Atom> {
                     conn.intern_atom(false, name)
@@ -2349,6 +2404,16 @@ pub fn spawn_foreground_cache() -> std::sync::Arc<std::sync::Mutex<AppContext>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn local_display_parser_accepts_only_local_unix_displays() {
+        assert_eq!(local_display_index(":0"), Some((0, 0)));
+        assert_eq!(local_display_index(":1.2"), Some((1, 2)));
+        assert_eq!(local_display_index("unix:0"), Some((0, 0)));
+        assert_eq!(local_display_index("localhost:0"), None);
+        assert_eq!(local_display_index("bad"), None);
+    }
 
     #[test]
     fn the_indicator_name_reports_layout_and_state() {

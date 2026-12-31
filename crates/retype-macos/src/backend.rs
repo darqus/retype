@@ -66,6 +66,7 @@ struct HotkeyBinding {
 }
 
 const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+const K_AX_ERROR_FAILURE: AXError = -25200;
 const K_CG_HID_EVENT_TAP: CGEventTapLocation = 0;
 const K_CG_SESSION_EVENT_TAP: CGEventTapLocation = 1;
 const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
@@ -151,13 +152,6 @@ unsafe extern "C" {
         encoding: u32,
         external: bool,
     ) -> CFStringRef;
-    static kAXFocusedApplicationAttribute: CFStringRef;
-    static kAXFocusedWindowAttribute: CFStringRef;
-    static kAXFocusedUIElementAttribute: CFStringRef;
-    static kAXTitleAttribute: CFStringRef;
-    static kAXRoleAttribute: CFStringRef;
-    static kAXValueAttribute: CFStringRef;
-    static kAXSelectedTextAttribute: CFStringRef;
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -270,8 +264,7 @@ impl MacosPlatform {
             let element = element_value as AXUIElementRef;
 
             let mut role_value: CFTypeRef = std::ptr::null();
-            let role_error =
-                AXUIElementCopyAttributeValue(element, kAXRoleAttribute, &mut role_value);
+            let role_error = copy_attribute(element, "AXRole", &mut role_value);
             let role = if role_error == 0
                 && !role_value.is_null()
                 && CFGetTypeID(role_value) == CFStringGetTypeID()
@@ -285,7 +278,7 @@ impl MacosPlatform {
             }
 
             let mut settable: Boolean = 0;
-            let error = AXUIElementIsAttributeSettable(element, kAXValueAttribute, &mut settable);
+            let error = is_attribute_settable(element, "AXValue", &mut settable);
             CFRelease(element_value);
             if error != 0 {
                 return None;
@@ -307,8 +300,7 @@ impl MacosPlatform {
             let element_value = focused_ui_element()?;
             let element = element_value as AXUIElementRef;
             let mut text_value: CFTypeRef = std::ptr::null();
-            let error =
-                AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute, &mut text_value);
+            let error = copy_attribute(element, "AXSelectedText", &mut text_value);
             let text = if error == 0
                 && !text_value.is_null()
                 && CFGetTypeID(text_value) == CFStringGetTypeID()
@@ -346,11 +338,7 @@ impl MacosPlatform {
                 CFRelease(element_value);
                 return Err(PlatformError::new("macOS: cannot create the text"));
             }
-            let error = AXUIElementSetAttributeValue(
-                element,
-                kAXSelectedTextAttribute,
-                string as CFTypeRef,
-            );
+            let error = set_attribute(element, "AXSelectedText", string as CFTypeRef);
             CFRelease(string);
             CFRelease(element_value);
             if error != 0 {
@@ -363,6 +351,63 @@ impl MacosPlatform {
     }
 }
 
+/// Create the CoreFoundation string for an accessibility attribute name.
+///
+/// The `kAX*Attribute` constants in the macOS headers are C macros expanding
+/// to `CFSTR("...")`, so there are no exported symbols to link against. The
+/// caller owns the returned string and must release it.
+unsafe fn attribute_name(name: &str) -> CFStringRef {
+    let bytes = name.as_bytes();
+    CFStringCreateWithBytes(
+        std::ptr::null(),
+        bytes.as_ptr(),
+        bytes.len() as isize,
+        K_CF_STRING_ENCODING_UTF8,
+        false,
+    )
+}
+
+/// `AXUIElementCopyAttributeValue` with a Rust string attribute name.
+unsafe fn copy_attribute(
+    element: AXUIElementRef,
+    attribute: &str,
+    value: *mut CFTypeRef,
+) -> AXError {
+    let name = attribute_name(attribute);
+    if name.is_null() {
+        return K_AX_ERROR_FAILURE;
+    }
+    let error = AXUIElementCopyAttributeValue(element, name, value);
+    CFRelease(name);
+    error
+}
+
+/// `AXUIElementIsAttributeSettable` with a Rust string attribute name.
+unsafe fn is_attribute_settable(
+    element: AXUIElementRef,
+    attribute: &str,
+    settable: *mut Boolean,
+) -> AXError {
+    let name = attribute_name(attribute);
+    if name.is_null() {
+        return K_AX_ERROR_FAILURE;
+    }
+    let error = AXUIElementIsAttributeSettable(element, name, settable);
+    CFRelease(name);
+    error
+}
+
+/// `AXUIElementSetAttributeValue` with a Rust string attribute name.
+unsafe fn set_attribute(element: AXUIElementRef, attribute: &str, value: CFTypeRef) -> AXError {
+    let name = attribute_name(attribute);
+    if name.is_null() {
+        return K_AX_ERROR_FAILURE;
+    }
+    let error = AXUIElementSetAttributeValue(element, name, value);
+    CFRelease(name);
+    error
+}
+
 /// Focused accessible element, owned by the caller.
 unsafe fn focused_ui_element() -> Option<CFTypeRef> {
     let system = AXUIElementCreateSystemWide();
@@ -370,7 +415,7 @@ unsafe fn focused_ui_element() -> Option<CFTypeRef> {
         return None;
     }
     let mut element: CFTypeRef = std::ptr::null();
-    let error = AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute, &mut element);
+    let error = copy_attribute(system, "AXFocusedUIElement", &mut element);
     CFRelease(system);
     if error != 0 || element.is_null() || CFGetTypeID(element) != AXUIElementGetTypeID() {
         if !element.is_null() {
@@ -493,11 +538,7 @@ impl AppContextProvider for MacosPlatform {
                 return Ok(AppContext::default());
             }
             let mut app_value: CFTypeRef = std::ptr::null();
-            let error = AXUIElementCopyAttributeValue(
-                system,
-                kAXFocusedApplicationAttribute,
-                &mut app_value,
-            );
+            let error = copy_attribute(system, "AXFocusedApplication", &mut app_value);
             CFRelease(system);
             if error != 0 || app_value.is_null() || CFGetTypeID(app_value) != AXUIElementGetTypeID()
             {
@@ -512,14 +553,12 @@ impl AppContextProvider for MacosPlatform {
             let _ = AXUIElementGetPid(app, &mut pid);
 
             let mut window_value: CFTypeRef = std::ptr::null();
-            let _ =
-                AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &mut window_value);
+            let _ = copy_attribute(app, "AXFocusedWindow", &mut window_value);
             let window_title =
                 if !window_value.is_null() && CFGetTypeID(window_value) == AXUIElementGetTypeID() {
                     let window = window_value as AXUIElementRef;
                     let mut title_value: CFTypeRef = std::ptr::null();
-                    let title_error =
-                        AXUIElementCopyAttributeValue(window, kAXTitleAttribute, &mut title_value);
+                    let title_error = copy_attribute(window, "AXTitle", &mut title_value);
                     let title = if title_error == 0
                         && !title_value.is_null()
                         && CFGetTypeID(title_value) == CFStringGetTypeID()

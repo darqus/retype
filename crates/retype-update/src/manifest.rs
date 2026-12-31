@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 /// The matching private key is kept by the maintainer, never in this
 /// repository. A user can override it with the `update-key` setting; release
 /// builds can embed a key with the `RETYPE_UPDATE_KEY` build-time variable.
-pub const PUBLIC_KEY: &str = "020b2f1c604ba714a57370b2cbc8a33a3d5e983b1f54fe592938add959b7077b";
+pub const PUBLIC_KEY: &str = "d21bad72991f72073a4fdc50d9aeadb4bef3d153749679afb1e0da6f5920feb4";
 
 /// A parsed and (optionally) verified update manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]

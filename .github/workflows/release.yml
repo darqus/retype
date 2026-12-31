@@ -1,0 +1,178 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Build the Debian package
+        env:
+          RETYPE_UPDATE_KEY: ${{ secrets.RETYPE_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+          packaging/linux/build-deb.sh
+          mkdir -p dist
+          cp "$(scripts/target-dir.sh)/deb/retype_${version}_amd64.deb" dist/
+      - name: Sign the Linux update manifest
+        env:
+          RETYPE_UPDATE_SIGNING_KEY: ${{ secrets.RETYPE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RETYPE_UPDATE_SIGNING_KEY:-}" ]; then
+            echo "::error::repository secret RETYPE_UPDATE_SIGNING_KEY is not set"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update-signing.key"
+          ( umask 077; printf '%s\n' "$RETYPE_UPDATE_SIGNING_KEY" > "$key" )
+          trap 'rm -f "$key"' EXIT
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          target_dir=$(scripts/target-dir.sh)
+          package="dist/retype_${version}_amd64.deb"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/retype_${version}_amd64.deb"
+          scripts/release-manifest.sh linux-x86_64 "$version" "$url" "$package" "$key" \
+            dist/update-linux-x86_64.txt "$target_dir/release/retype"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p retype-app-windows --all-targets -- -D warnings
+      - name: Build the Windows binary
+        env:
+          RETYPE_UPDATE_KEY: ${{ secrets.RETYPE_UPDATE_KEY }}
+        run: cargo build --release -p retype-app-windows
+      - name: Build the Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          choco install innosetup --no-progress -y
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"$' | Select-Object -First 1).Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "ISCC.exe" }
+          & $iscc "/DAppVersion=$version" "packaging\windows\retype.iss"
+          if (-not (Test-Path "dist\retype-$version-setup.exe")) {
+            throw "installer was not produced"
+          }
+      - name: Sign the Windows update manifest
+        shell: bash
+        env:
+          RETYPE_UPDATE_SIGNING_KEY: ${{ secrets.RETYPE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RETYPE_UPDATE_SIGNING_KEY:-}" ]; then
+            echo "::error::repository secret RETYPE_UPDATE_SIGNING_KEY is not set"
+            exit 1
+          fi
+          temp_dir="$(cygpath -u "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")"
+          key="$temp_dir/update-signing.key"
+          ( umask 077; printf '%s\n' "$RETYPE_UPDATE_SIGNING_KEY" > "$key" )
+          trap 'rm -f "$key"' EXIT
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          target_dir="$(scripts/target-dir.sh)"
+          target_dir="$(cygpath -u "$target_dir" 2>/dev/null || echo "$target_dir")"
+          package="dist/retype-${version}-setup.exe"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/retype-${version}-setup.exe"
+          scripts/release-manifest.sh windows-x86_64 "$version" "$url" "$package" "$key" \
+            dist/update-windows-x86_64.txt "$target_dir/release/retype-win.exe"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy -p retype-app-macos --all-targets -- -D warnings
+      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-update -p retype-macos
+      - name: Build and archive the macOS app
+        env:
+          RETYPE_UPDATE_KEY: ${{ secrets.RETYPE_UPDATE_KEY }}
+        run: |
+          set -euo pipefail
+          packaging/macos/make-app.sh
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          mkdir -p dist
+          ditto -c -k --keepParent dist/Retype.app "dist/Retype-${version}.zip"
+      - name: Sign the macOS update manifest
+        env:
+          RETYPE_UPDATE_SIGNING_KEY: ${{ secrets.RETYPE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RETYPE_UPDATE_SIGNING_KEY:-}" ]; then
+            echo "::error::repository secret RETYPE_UPDATE_SIGNING_KEY is not set"
+            exit 1
+          fi
+          key="$RUNNER_TEMP/update-signing.key"
+          ( umask 077; printf '%s\n' "$RETYPE_UPDATE_SIGNING_KEY" > "$key" )
+          trap 'rm -f "$key"' EXIT
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          case "$(uname -m)" in
+            arm64|aarch64) arch=aarch64 ;;
+            x86_64) arch=x86_64 ;;
+            *) echo "::error::unsupported macOS architecture: $(uname -m)"; exit 1 ;;
+          esac
+          package="dist/Retype-${version}.zip"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Retype-${version}.zip"
+          scripts/release-manifest.sh "macos-${arch}" "$version" "$url" "$package" "$key" \
+            "dist/update-macos-${arch}.txt" "dist/Retype.app/Contents/MacOS/retype-mac"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: List release assets
+        run: ls -l dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Retype ${{ github.ref_name }}
+          files: dist/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true

@@ -4,9 +4,12 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.1.0] - 2026-12-31
 
-Current in-development version: 0.1.0.
+First public release. Linux (X11 and opt-in Wayland) is the primary platform;
+the Windows and macOS shells are experimental: they share the tested Rust core
+and update mechanism but still need real-hardware runtime testing, and their
+installers are unsigned (macOS is not notarized).
 
 ### Added
 
@@ -139,6 +142,11 @@ Current in-development version: 0.1.0.
 - Autostart on Linux, macOS, and Windows; single-instance guard; IPC commands
   for layout switching, reload, restart, settings, and quit.
 - Signed update manifests: check, verify, key generation, and signing.
+- Shared `retype-update` crate for Linux, Windows, and macOS: opt-in startup or
+  manual checks against Ed25519-signed manifests, explicit download with
+  SHA-256 verification (never auto-installed), Settings → Updates controls, and
+  tray/menu bar entries. Tag-driven release workflow, manifest signing script,
+  and per-platform manifests (`update-<os>-<arch>.txt`).
 - Packaging: Debian package, macOS app bundle, Windows installer, systemd user
   unit, and the optional GNOME Shell layout bridge; man page.
 - Isolated Wayland uinput end-to-end test (`scripts/wayland-e2e.sh`) that runs

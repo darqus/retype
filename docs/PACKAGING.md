@@ -102,8 +102,59 @@ current state.
 
 ## Versioning
 
-The version comes from `Cargo.toml` (`workspace.package.version`). Update the
-macOS `Info.plist` version fields when releasing.
+The version comes from `Cargo.toml` (`workspace.package.version`).
+`packaging/macos/make-app.sh` copies it into the app's `Info.plist` version
+fields (`RETYPE_VERSION` overrides it).
+
+## Releasing
+
+Pushing a tag `v<version>` runs `.github/workflows/release.yml`:
+
+- **Linux** runs formatting, Clippy, and workspace tests, builds
+  `retype_<version>_amd64.deb` with `packaging/linux/build-deb.sh`, and signs
+  `update-linux-x86_64.txt`.
+- **Windows** checks and builds `retype-app-windows`, compiles
+  `packaging/windows/retype.iss` with Inno Setup into
+  `retype-<version>-setup.exe`, and signs `update-windows-x86_64.txt`.
+- **macOS** checks and tests the macOS crates, builds and archives
+  `Retype.app` as `Retype-<version>.zip`, and signs
+  `update-macos-<arch>.txt` (typically `update-macos-aarch64.txt` on Apple
+  Silicon runners).
+- **Release** collects every artifact and manifest and publishes them on the
+  GitHub Release for that tag.
+
+The tag must match the `Cargo.toml` version (`v0.1.0` for `0.1.0`); the Linux
+job fails otherwise.
+
+Required repository secret:
+
+- `RETYPE_UPDATE_SIGNING_KEY` — contents of the private Ed25519 key file
+  produced by `retype update keygen` (hex PKCS#8). The matching public key is
+  embedded in `crates/retype-update/src/manifest.rs` as `PUBLIC_KEY`; the key
+  is never committed. To rotate the key: generate a new one, put it in this
+  secret, and replace `PUBLIC_KEY` with the printed public key.
+
+Optional repository secret:
+
+- `RETYPE_UPDATE_KEY` — overrides `PUBLIC_KEY` at build time if you want to
+  sign with a key without changing the source. When unset the embedded key is
+  used.
+
+A manifest can also be produced locally after building a package:
+
+```sh
+scripts/release-manifest.sh \
+  linux-x86_64 0.1.0 \
+  https://github.com/darqus/retype/releases/download/v0.1.0/retype_0.1.0_amd64.deb \
+  target/deb/retype_0.1.0_amd64.deb \
+  ~/.config/retype/update-signing.key \
+  dist/update-linux-x86_64.txt \
+  target/release/retype
+```
+
+The script hashes the package with `sha256sum`/`shasum`/`openssl`, writes the
+unsigned `version`/`url`/`sha256` manifest to a private temporary file, and
+signs it with the release binary (`update sign`).
 
 ## Update manifests
 
@@ -111,7 +162,7 @@ Each target publishes its own signed manifest on GitHub Releases:
 
 - `update-linux-x86_64.txt`
 - `update-windows-x86_64.txt`
-- `update-macos-aarch64.txt`
+- `update-macos-aarch64.txt` (or `update-macos-x86_64.txt` on an Intel runner)
 
 The names use Rust's `std::env::consts::OS` and `ARCH`, matching the default URL
 `https://github.com/darqus/retype/releases/latest/download/update-<os>-<arch>.txt`.

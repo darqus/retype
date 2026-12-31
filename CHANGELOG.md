@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-31
+
+### Fixed
+
+- Early auto-switch commits on the final character when the converted token is
+  a known dictionary word of four or more characters and the active-layout
+  prefix cannot start any word, so `Пдщифд` becomes `Global` without waiting
+  for Space; short words and all-caps abbreviations still wait for a boundary.
+
 ## [0.1.0] - 2026-12-31
 
 First public release. Linux (X11 and opt-in Wayland) is the primary platform;
@@ -18,10 +27,6 @@ installers are unsigned (macOS is not notarized).
 
 ### Fixed
 
-- Early auto-switch commits on the final character when the converted token is
-  a known dictionary word of four or more characters and the active-layout
-  prefix cannot start any word, so `Пдщифд` becomes `Global` without waiting
-  for Space; short words and all-caps abbreviations still wait for a boundary.
 - Wayland early auto-switch no longer drops a replacement when the
   triggering key is still physically held; the run is deferred to the idle
   flush instead of being reset.

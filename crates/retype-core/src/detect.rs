@@ -204,8 +204,10 @@ impl Detector {
             return Decision::None;
         }
 
-        let original = self.models[active].score(typed);
-        let candidate = self.models[target].score(converted);
+        let active_model = &self.models[active];
+        let target_model = &self.models[target];
+        let original = active_model.score(typed);
+        let candidate = target_model.score(converted);
 
         if candidate < self.config.candidate_min_score {
             return Decision::None;
@@ -215,12 +217,13 @@ impl Detector {
         }
 
         let margin = candidate - original;
-        let required_margin =
-            if self.models[target].has_word(converted) && !self.models[active].has_word(typed) {
-                self.config.known_word_margin
-            } else {
-                self.config.switch_margin
-            };
+        let target_known = target_model.has_word(converted);
+        let active_known = active_model.has_word(typed);
+        let required_margin = if target_known && !active_known {
+            self.config.known_word_margin
+        } else {
+            self.config.switch_margin
+        };
         if margin < required_margin {
             return Decision::None;
         }
@@ -229,8 +232,17 @@ impl Detector {
             if typed_len < self.config.early_min_len || margin < self.config.early_margin {
                 return Decision::None;
             }
-            let strong = self.models[active].has_forbidden_prefix(typed)
-                || original <= self.config.early_original_max_score;
+            let strong = active_model.has_forbidden_prefix(typed)
+                || original <= self.config.early_original_max_score
+                // A complete dictionary word in the target layout whose
+                // active-layout prefix cannot start any word: the last
+                // character is the end of the word even without Space. Short
+                // words and all-caps abbreviations wait for a boundary.
+                || (target_known
+                    && !active_known
+                    && converted.chars().count() >= 4
+                    && !typed.chars().all(char::is_uppercase)
+                    && !active_model.has_prefix(typed));
             if !strong {
                 return Decision::None;
             }
@@ -695,6 +707,25 @@ mod tests {
     #[test]
     fn no_early_switch_without_candidate_confidence() {
         assert_eq!(decide("ghbd", "en", "ru", false), Decision::None);
+    }
+
+    #[test]
+    fn early_switch_for_a_known_converted_word_without_active_prefix() {
+        let detector = Detector::with_extra_words(["global".to_string()], std::iter::empty());
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+        // `Пдщифд` -> `Global`; the Russian prefix cannot start a word, so
+        // the final letter is enough without waiting for Space.
+        assert_eq!(
+            detector.decide("Пдщифд", "Global", ru, en, false),
+            Decision::Switch { target: en }
+        );
+        // A valid active-layout prefix is not switched even when a shorter
+        // conversion happens to be a known target word.
+        let detector = Detector::with_extra_words(["ddt".to_string()], ["ввести".to_string()]);
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+        assert_eq!(detector.decide("вве", "ddt", ru, en, false), Decision::None);
     }
 
     #[test]

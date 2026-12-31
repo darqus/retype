@@ -1694,6 +1694,31 @@ mod tests {
     }
 
     #[test]
+    fn known_converted_word_switches_early_on_the_final_character() {
+        let detector = Detector::with_extra_words(["global".to_string()], std::iter::empty());
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        engine.set_early_switch(true);
+
+        for c in "Пдщиф".chars() {
+            assert_eq!(
+                engine.on_char(c),
+                EngineAction::None,
+                "switched before the final letter at {c:?}"
+            );
+        }
+        assert_eq!(
+            engine.on_char('д'),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "Пдщифд".into(),
+                converted: "Global".into(),
+                early: true,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
     fn a_hopeless_prefix_switches_before_the_word_ends() {
         let mut engine = Engine::default_ru_en();
         engine.set_early_switch(true);

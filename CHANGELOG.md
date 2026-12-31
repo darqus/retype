@@ -18,6 +18,10 @@ installers are unsigned (macOS is not notarized).
 
 ### Fixed
 
+- Early auto-switch commits on the final character when the converted token is
+  a known dictionary word of four or more characters and the active-layout
+  prefix cannot start any word, so `Пдщифд` becomes `Global` without waiting
+  for Space; short words and all-caps abbreviations still wait for a boundary.
 - Wayland early auto-switch no longer drops a replacement when the
   triggering key is still physically held; the run is deferred to the idle
   flush instead of being reset.

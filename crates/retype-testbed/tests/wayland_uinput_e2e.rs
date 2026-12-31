@@ -198,7 +198,7 @@ impl Rig {
         // Hard gate before a single key is ever sent: prove libinput/GNOME
         // cannot see or open this test keyboard.
         assert_invisible_to_gnome(&phys_path);
-        let _probe = evdev::Device::open(&phys_path).expect("open created physical device");
+        let _probe = open_input_device(&phys_path, "created physical device");
 
         let pre_vkbd = evdev::enumerate()
             .filter(|(_, d)| d.name() == Some(TEST_VKBD_NAME))
@@ -350,8 +350,8 @@ impl Rig {
             thread::sleep(Duration::from_millis(50));
         };
         assert_invisible_to_gnome(&vkbd_path);
-        let phys_dev = evdev::Device::open(&self.phys_path).expect("open phys for consumer");
-        let vkbd_dev = evdev::Device::open(&vkbd_path).expect("open Retype vkbd for consumer");
+        let phys_dev = open_input_device(&self.phys_path, "physical device for consumer");
+        let vkbd_dev = open_input_device(&vkbd_path, "Retype virtual keyboard for consumer");
 
         let state = Arc::new(Mutex::new(SimState {
             text: String::new(),
@@ -683,6 +683,25 @@ fn event_node_of(device: &mut VirtualDevice) -> PathBuf {
             syspath.display()
         );
         thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Open an evdev node after the CI chmod loop has had a moment to relax its
+/// permissions. Local isolated runs are usually already accessible; GitHub
+/// runners create uinput nodes root-only for a short window.
+fn open_input_device(path: &Path, what: &str) -> evdev::Device {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match evdev::Device::open(path) {
+            Ok(device) => return device,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::PermissionDenied
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => panic!("open {what} at {}: {error}", path.display()),
+        }
     }
 }
 

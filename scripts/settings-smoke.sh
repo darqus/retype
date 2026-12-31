@@ -61,15 +61,23 @@ fi
 
 # Focus the window and send XTEST Escape: XSendEvent (`--window`) is ignored
 # by winit/egui here, and bare Xvfb has no WM to give input focus.
-xdotool windowfocus "$wid" >/dev/null 2>&1 || true
-sleep 0.2
-xdotool key Escape >/dev/null 2>&1 || true
-for _ in $(seq 1 50); do
-    kill -0 "$settings_pid" 2>/dev/null || break
-    sleep 0.1
+# CI runners can be slow to map/focus the window, so retry the key delivery.
+for attempt in $(seq 1 5); do
+    xdotool windowactivate --sync "$wid" >/dev/null 2>&1 || true
+    xdotool windowfocus "$wid" >/dev/null 2>&1 || true
+    sleep 0.2
+    xdotool key --clearmodifiers Escape >/dev/null 2>&1 || true
+    for _ in $(seq 1 20); do
+        kill -0 "$settings_pid" 2>/dev/null || break 2
+        sleep 0.1
+    done
 done
 if kill -0 "$settings_pid" 2>/dev/null; then
     echo "FAIL: settings window did not close on Escape" >&2
+    echo "--- settings log ---" >&2
+    cat "$work/settings.log" >&2 || true
+    echo "--- xwininfo ---" >&2
+    xwininfo -id "$wid" >&2 || true
     exit 1
 fi
 wait "$settings_pid" || { cat "$work/settings.log" >&2; exit 1; }

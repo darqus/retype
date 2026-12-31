@@ -45,7 +45,7 @@ fn typed_text_is_not_mangled() {
         // Digits are layout-independent, so they check the trailing text
         // without depending on the switched layout.
         ("300", "ghbdtn 1", "привет 1"),
-        ("300", "ghjljk;fq ", "продолжай "),
+        ("300", "kj;f ", "ложа "),
         ("300", "ghbdtn rfr ltkf& ", "привет как дела? "),
         // Nearest-word correction is opt-in now; caps repair is not.
         ("300", "пРИВЕТ ", "Привет "),

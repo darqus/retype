@@ -2353,11 +2353,7 @@ pub fn spawn_foreground_cache() -> std::sync::Arc<std::sync::Mutex<AppContext>> 
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     continue;
                 };
-                'conn: loop {
-                    let active_prop = match get_window_property(&conn, root, active_atom) {
-                        Ok(prop) => prop,
-                        Err(_) => break 'conn,
-                    };
+                while let Ok(active_prop) = get_window_property(&conn, root, active_atom) {
                     let window = active_prop
                         .and_then(|value| first_window(&value))
                         .unwrap_or(root);

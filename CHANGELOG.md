@@ -12,6 +12,14 @@ Current in-development version: 0.1.0.
 
 - An unbound Pause key switches to the other layout, like the original's
   layout key; a configured chord for Pause still wins.
+
+### Fixed
+
+- Wayland early auto-switch no longer drops a replacement when the
+  triggering key is still physically held; the run is deferred to the idle
+  flush instead of being reset.
+- `early-switch` is applied on Wayland config reload, so toggling it in the
+  config takes effect without restarting the daemon.
 - `retype-testbed key <evdev-code>...` sends raw keys through a virtual
   keyboard, so Pause and other special keys can be exercised in tests.
 - Scroll Lock is a supported hotkey key (`scrolllock`, also as

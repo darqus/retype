@@ -2698,6 +2698,14 @@ pub(crate) fn debug_text_enabled() -> bool {
     std::env::var_os("RETYPE_DEBUG_TEXT").is_some()
 }
 
+/// Early decisions are safe on Wayland only in direct layout-switch mode with
+/// the exact per-window layout source.
+fn wayland_early_switch_enabled(config: &Config) -> bool {
+    config.early_switch
+        && config.injection == InjectionMode::LayoutSwitch
+        && retype_wayland::layout_group::exact_source_available()
+}
+
 pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn Error>> {
     let Some(instance) = claim_instance()? else {
         return Ok(());
@@ -2836,11 +2844,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
 
     // Early decisions need the layout to change before the next key, and the
     // switch is only confirmed with the exact layout from the Shell extension.
-    agent.set_early_switch(
-        config.early_switch
-            && config.injection == InjectionMode::LayoutSwitch
-            && retype_wayland::layout_group::exact_source_available(),
-    );
+    agent.set_early_switch(wayland_early_switch_enabled(&config));
     let mut last_context_check = Instant::now() - Duration::from_secs(1);
     let mut last_focus: Option<(u64, String, u32)> = None;
     let mut last_field_focus: Option<(Option<u32>, Option<PathBuf>, Option<String>)> = None;
@@ -2903,6 +2907,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                             &autocorrect_state,
                             &sound_state,
                         );
+                        agent.set_early_switch(wayland_early_switch_enabled(&config));
                         context_exclusions =
                             ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
                         if debug_enabled() {
@@ -3496,19 +3501,39 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                     &capture_pause,
                     field_text.as_ref(),
                     PendingSwitch {
-                        target_language,
-                        typed,
-                        converted,
+                        target_language: target_language.clone(),
+                        typed: typed.clone(),
+                        converted: converted.clone(),
                         cursor_from_end,
                         expected_window: wayland_window_id(),
                         tail: String::new(),
                         final_language: None,
                     },
                 );
-                if applied.is_err() {
-                    // The text was not replaced: resync mirror and undo to
-                    // what the compositor actually runs and shows.
-                    reset_agent_to_actual_layout(&mut input, &mut agent);
+                match applied {
+                    Ok(()) => {}
+                    Err(SwitchFailure::Untouched) => {
+                        // The triggering key can still be physically held, which
+                        // makes the immediate grab refuse the transaction. Defer
+                        // to the idle flush: it applies right after the key is
+                        // released, before the next character.
+                        deferred = Some(
+                            Deferred::new(
+                                target_language,
+                                &typed,
+                                &converted,
+                                cursor_from_end,
+                                true,
+                            )
+                            .with_window_id(wayland_window_id()),
+                        );
+                    }
+                    Err(SwitchFailure::Dirty) => {
+                        // The text was not replaced and the field state is not
+                        // trustworthy: resync mirror and undo to what the
+                        // compositor actually runs and shows.
+                        reset_agent_to_actual_layout(&mut input, &mut agent);
+                    }
                 }
             } else {
                 // Do not inject at every boundary: keep the raw span and its

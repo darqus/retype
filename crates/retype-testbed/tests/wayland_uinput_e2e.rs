@@ -58,6 +58,7 @@ const KEYS: &[(u16, char, char, char, char)] = &[
     (36, 'j', 'J', 'о', 'О'),
     (37, 'k', 'K', 'л', 'Л'),
     (38, 'l', 'L', 'д', 'Д'),
+    (39, ';', ':', 'ж', 'Ж'),
     (44, 'z', 'Z', 'я', 'Я'),
     (45, 'x', 'X', 'ч', 'Ч'),
     (46, 'c', 'C', 'с', 'С'),
@@ -97,10 +98,24 @@ struct Rig {
 
 impl Rig {
     fn new(injection: &str, auto_switch: bool) -> Self {
-        Self::with_profile(injection, auto_switch, false)
+        Self::with_options(injection, auto_switch, false, false, None)
     }
 
     fn with_profile(injection: &str, auto_switch: bool, user_profile: bool) -> Self {
+        Self::with_options(injection, auto_switch, user_profile, false, None)
+    }
+
+    fn with_early_word(injection: &str, auto_switch: bool, russian_word: &str) -> Self {
+        Self::with_options(injection, auto_switch, false, true, Some(russian_word))
+    }
+
+    fn with_options(
+        injection: &str,
+        auto_switch: bool,
+        user_profile: bool,
+        early_switch: bool,
+        russian_word: Option<&str>,
+    ) -> Self {
         assert!(
             std::env::var_os("CI").is_some()
                 || std::env::var_os("RETYPE_WAYLAND_E2E_ISOLATED").is_some(),
@@ -130,7 +145,19 @@ impl Rig {
         fs::create_dir_all(work.join("home")).unwrap();
 
         let cfg = work.join("config.conf");
-        write_config(&cfg, injection, auto_switch, user_profile);
+        let russian_dictionary = russian_word.map(|word| {
+            let path = work.join("russian-early.dic");
+            fs::write(&path, format!("1\n{word}\n")).expect("write temporary Russian dictionary");
+            path
+        });
+        write_config(
+            &cfg,
+            injection,
+            auto_switch,
+            user_profile,
+            early_switch,
+            russian_dictionary.as_deref(),
+        );
 
         let (display, xvfb) = start_xvfb();
 
@@ -579,12 +606,41 @@ fn wayland_backend_converts_and_preserves_input() {
     rig.stop_daemon_gracefully();
 }
 
-fn write_config(path: &Path, injection: &str, auto_switch: bool, user_profile: bool) {
+#[test]
+#[ignore = "needs /dev/uinput, Xvfb and dbus-run-session; run scripts/wayland-e2e.sh"]
+fn wayland_early_switch_replaces_word_before_terminator() {
+    let mut rig = Rig::with_early_word("layout-switch", true, "продолжай");
+    rig.start_consumer();
+    thread::sleep(Duration::from_millis(300));
+
+    rig.type_text("ghjljk;fq", 30);
+    rig.wait_for_text("продолжай", Duration::from_secs(8));
+    assert_eq!(
+        rig.group(),
+        1,
+        "early replacement should leave the Russian layout active"
+    );
+
+    rig.stop_consumer();
+    rig.stop_daemon_gracefully();
+}
+
+fn write_config(
+    path: &Path,
+    injection: &str,
+    auto_switch: bool,
+    user_profile: bool,
+    early_switch: bool,
+    dictionary_ru: Option<&Path>,
+) {
     let (autocorrect, shift_switch, alt_tap_undo) = if user_profile {
         ("true", "true", "true")
     } else {
         ("false", "false", "false")
     };
+    let dictionary_line = dictionary_ru
+        .map(|path| format!("dictionary-ru = {}\n", path.display()))
+        .unwrap_or_default();
     let text = format!(
         "version = 1\n\
          auto-switch = {auto_switch}\n\
@@ -597,7 +653,8 @@ fn write_config(path: &Path, injection: &str, auto_switch: bool, user_profile: b
          shift-switch = {shift_switch}\n\
          alt-tap-undo = {alt_tap_undo}\n\
          arrow-undo = false\n\
-         early-switch = false\n\
+         early-switch = {early_switch}\n\
+         {dictionary_line}\
          unreachable-paste = false\n\
          injection = {injection}\n\
          layout-switch = super-space\n\

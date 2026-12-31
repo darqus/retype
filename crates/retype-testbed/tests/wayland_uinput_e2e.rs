@@ -694,6 +694,7 @@ fn assert_invisible_to_gnome(node: &Path) {
     // Properties for our KERNEL=="event*" rule live on the event node itself.
     let input_sys = resolved;
     let _ = Command::new("udevadm").arg("settle").status();
+    let gnome_running = has_gnome_shell();
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut ignored_by_udev = false;
     let mut last_props;
@@ -710,16 +711,17 @@ fn assert_invisible_to_gnome(node: &Path) {
             ignored_by_udev = true;
             break;
         }
-        if Instant::now() >= deadline {
+        // Headless CI runners have no GNOME compositor to protect. Do not wait
+        // 5 seconds per device for a rule that is intentionally not installed.
+        if !gnome_running || Instant::now() >= deadline {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
 
-    // CI runners are usually headless and do not run GNOME; on those systems
-    // the ignore rule is defense-in-depth and may not be installed. When the
-    // rule is missing, require that no gnome-shell process is present instead.
-    if !ignored_by_udev && !has_gnome_shell() {
+    // The ignore rule is defense-in-depth on GNOME desktops. On headless
+    // runners without gnome-shell there is no compositor to leak keys into.
+    if !ignored_by_udev && !gnome_running {
         eprintln!(
             "retype-testbed: udev isolation rule not visible for {}; \
              continuing because gnome-shell is not running",

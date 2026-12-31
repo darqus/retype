@@ -1410,3 +1410,36 @@ fn human_sim_multi_word_matrix() {
     // 5 phrases x 5 tempos x 4 lags = 100 scenarios.
     run_scenarios(scenarios);
 }
+
+#[test]
+#[ignore = "run with scripts/wayland-e2e-udev.sh install and RETYPE_WAYLAND_E2E_ISOLATED=1"]
+fn human_sim_known_word_tail_keeps_layout() {
+    // Typing a valid Russian word after an English conversion used to
+    // transliterate it as wrong-layout input (`еще` -> `tot`) and leave the
+    // English layout active. It must stay as typed and restore Russian.
+    let mut scenarios = Vec::new();
+    // A long pause after the first word commits its switch to English before
+    // the second word starts, so erratic pacing is not part of this keep-tail
+    // scenario.
+    for (ti, tempo) in [Tempo::Normal, Tempo::Fast, Tempo::Burst]
+        .into_iter()
+        .enumerate()
+    {
+        for (li, lag_ms) in [0u64, 25, 85].into_iter().enumerate() {
+            let idx = ti * 3 + li;
+            scenarios.push(Scenario {
+                label: format!("known-tail-{ti}-{li}"),
+                start_group: 1,
+                typed: "руддщ еще ".to_string(),
+                expected: "hello еще ".to_string(),
+                tempo,
+                lag_ms,
+                paste_read_lag_ms: 0,
+                injection: "layout-switch",
+                user_profile: idx % 2 == 0,
+                seed: 91_000 + (idx as u64).wrapping_mul(4_099),
+            });
+        }
+    }
+    run_scenarios(scenarios);
+}

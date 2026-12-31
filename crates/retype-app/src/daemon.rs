@@ -15,6 +15,7 @@ use retype_agent::{
 };
 use retype_config::suggestions::Suggestions;
 use retype_config::Config;
+use retype_core::detect::Detector;
 use retype_core::layout::{ConversionMode, Layout, LayoutPair};
 use retype_core::learning::Suggestion;
 use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
@@ -1538,6 +1539,7 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
                                 cursor_from_end,
                                 expected_window: None,
                                 tail: String::new(),
+                                final_language: None,
                             },
                         );
                     if !applied {
@@ -2329,7 +2331,7 @@ pub(crate) fn flush_x11_deferred(
         );
     }
     let mut attempt = pending;
-    attempt.convert_trailing_tail(agent.pair());
+    let _ = attempt.convert_trailing_tail(agent.pair(), agent.detector());
     let applied = apply_switch(
         platform,
         guard,
@@ -2343,6 +2345,7 @@ pub(crate) fn flush_x11_deferred(
             cursor_from_end: attempt.cursor_from_end,
             expected_window: attempt.window_id,
             tail: attempt.tail.clone(),
+            final_language: None,
         },
     );
     if !applied {
@@ -3499,6 +3502,7 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
                         cursor_from_end,
                         expected_window: wayland_window_id(),
                         tail: String::new(),
+                        final_language: None,
                     },
                 );
                 if applied.is_err() {
@@ -4038,17 +4042,30 @@ impl Deferred {
     /// already marked for switching (`r`, `lt`), not foreign text: leaving
     /// them Latin while switching group made `r` + `ак` = `rак`. Runs at
     /// quiet time when no further `apply` will inspect raw `converted`.
-    pub(crate) fn convert_trailing_tail(&mut self, pair: &retype_core::layout::LayoutPair) {
+    pub(crate) fn convert_trailing_tail(
+        &mut self,
+        pair: &retype_core::layout::LayoutPair,
+        detector: &Detector,
+    ) -> bool {
         if self.tail.is_empty() || !self.valid {
-            return;
+            return false;
         }
-        let Some(from_id) = pair.other(&self.target_language).map(|l| l.id.clone()) else {
-            return;
+        let Some(from) = pair.other(&self.target_language) else {
+            return false;
         };
+        let from_id = from.id.clone();
         // Only when `tail` is the literal suffix of `converted` (the common
         // sealed pass-through case); otherwise keep the caret-preserving path.
         if self.converted.strip_suffix(&self.tail).is_none() {
-            return;
+            return false;
+        }
+        // A tail made only of words the old layout knows was already accepted
+        // by the engine as real text (`еще` after an English word). Translating
+        // it as wrong-layout keys would replace it with `tot`. Keep it in place
+        // and leave it as the unconverted tail so the caller restores its
+        // layout after replacing the prefix.
+        if tail_is_known_words(&self.tail, detector, &from.language) {
+            return true;
         }
         // Map old-group key characters into the target layout; characters
         // that do not belong to the old layout map (Cyrillic letters typed
@@ -4069,7 +4086,33 @@ impl Deferred {
         next_converted.push_str(&mapped);
         self.converted = next_converted;
         self.tail.clear();
+        false
     }
+}
+
+/// Whether every alphabetic token in `tail` is a curated word of `language`.
+///
+/// The full Hunspell dictionary lists abbreviations such as `rf` (radio
+/// frequency), which are common wrong-layout sequences (`rf` -> `ка`), so
+/// only the curated core words count as deliberately typed text here.
+fn tail_is_known_words(tail: &str, detector: &Detector, language: &str) -> bool {
+    let mut has_word = false;
+    let mut token = String::new();
+    let mut all_known = true;
+    for c in tail.chars() {
+        if c.is_alphabetic() {
+            token.push(c);
+        } else if !token.is_empty() {
+            has_word = true;
+            all_known &= detector.has_core_word(&token, language);
+            token.clear();
+        }
+    }
+    if !token.is_empty() {
+        has_word = true;
+        all_known &= detector.has_core_word(&token, language);
+    }
+    has_word && all_known
 }
 
 /// Detects a double click of the left mouse button.
@@ -4275,9 +4318,17 @@ pub(crate) fn flush_deferred(
     // attempt copy: if this flush bails out (or retries on new input), the
     // stored `pending` must keep mirroring raw field characters exactly.
     let mut attempt = pending.clone();
-    attempt.convert_trailing_tail(agent.pair());
+    let preserved_tail = attempt.convert_trailing_tail(agent.pair(), agent.detector());
     let target_language = attempt.target_language.clone();
-    let attempt_resume = (!attempt.tail.is_empty()).then(|| {
+    let restore_language = preserved_tail
+        .then(|| {
+            agent
+                .pair()
+                .other(&attempt.target_language)
+                .map(|layout| layout.language.clone())
+        })
+        .flatten();
+    let attempt_resume = (!preserved_tail && !attempt.tail.is_empty()).then(|| {
         Deferred::resume(target_language.clone(), attempt.tail.clone())
             .with_window_id(attempt.window_id)
     });
@@ -4294,6 +4345,7 @@ pub(crate) fn flush_deferred(
             cursor_from_end: attempt.cursor_from_end,
             expected_window: attempt.window_id,
             tail: attempt.tail,
+            final_language: restore_language.clone(),
         },
     );
     match applied {
@@ -4301,7 +4353,11 @@ pub(crate) fn flush_deferred(
             // Polling the compositor before this replacement may have put the
             // source language back into the agent. The successful switch is the
             // authoritative state for the text that follows.
-            agent.set_active_layout(&target_language);
+            if let Some(language) = restore_language.as_deref() {
+                agent.set_active_layout(language);
+            } else {
+                agent.set_active_layout(&target_language);
+            }
             *deferred = attempt_resume;
         }
         Err(SwitchFailure::Untouched) if pending.retries < 4 => {
@@ -4473,6 +4529,8 @@ pub(crate) struct PendingSwitch {
     expected_window: Option<u64>,
     /// Unconverted trailing text already in the field (preserved in place).
     tail: String,
+    /// Layout to leave active after the replacement instead of the target.
+    final_language: Option<String>,
 }
 
 fn cached_exe_path(pid: u32) -> Option<std::path::PathBuf> {
@@ -4564,6 +4622,7 @@ pub(crate) fn apply_switch_wayland(
         cursor_from_end,
         expected_window,
         tail,
+        final_language,
     } = switch;
     if let Some(expected) = expected_window {
         if wayland_window_id() != Some(expected) {
@@ -4632,7 +4691,7 @@ pub(crate) fn apply_switch_wayland(
     // returning), so new physical keys cannot interleave with backspaces or
     // trigger a mid-delete rollback that races with the user's own typing.
     // Held keys are replayed before the post-paste layout switch below.
-    let hold = input.hold_input();
+    let mut hold = input.hold_input();
     let started = Instant::now();
     // Shift the caret left over the unconverted tail so backspaces and direct
     // retype touch ONLY the converted prefix, then restore caret position.
@@ -4641,17 +4700,26 @@ pub(crate) fn apply_switch_wayland(
     let mut caret_shifted = false;
     if preserve_tail {
         if let Err(error) = input.switch_layout(&target_layout) {
+            if let Some(before) = hold.take() {
+                input.release_input(before);
+            }
             eprintln!("retype: could not switch layout before tail shift: {error}");
             return Err(SwitchFailure::Untouched);
         }
         if let Err(error) = input.move_caret_left(tail_graphemes) {
-            eprintln!("retype: could not move caret over tail before replacement: {error}");
             let _ = input.move_caret_right(tail_graphemes);
+            if let Some(before) = hold.take() {
+                input.release_input(before);
+            }
+            eprintln!("retype: could not move caret over tail before replacement: {error}");
             return Err(SwitchFailure::Untouched);
         }
         caret_shifted = true;
         if input.pending_text_input() {
             let _ = input.move_caret_right(tail_graphemes);
+            if let Some(before) = hold.take() {
+                input.release_input(before);
+            }
             eprintln!("retype: input pending after tail shift; replacement skipped");
             return Err(SwitchFailure::Untouched);
         }
@@ -4672,12 +4740,14 @@ pub(crate) fn apply_switch_wayland(
     // Never keep an injected key pressed after the transaction.
     input.release_injected();
     let elapsed = started.elapsed();
-    if outcome == ReplacementOutcome::Replaced && config.injection == InjectionMode::Paste {
-        // Paste mode does not switch the layout in the executor, but the next
-        // word should be typed in the layout the text was converted to.
-        // Switch BEFORE replaying keys held during the paste so they land in
-        // the same target group as normal post-switch physical typing.
-        if let Some(layout) = group_for_language(input, &target_language) {
+    if outcome == ReplacementOutcome::Replaced
+        && (config.injection == InjectionMode::Paste || final_language.is_some())
+    {
+        // Paste mode does not switch the layout in the executor, and a
+        // preserved tail may be in the old layout. Switch BEFORE replaying
+        // keys held during the transaction so they land in the final group.
+        let wanted = final_language.as_deref().unwrap_or(&target_language);
+        if let Some(layout) = group_for_language(input, wanted) {
             if let Err(error) = input.switch_layout(&layout) {
                 if debug_enabled() {
                     eprintln!("retype: could not switch layout after paste: {error}");
@@ -4685,7 +4755,7 @@ pub(crate) fn apply_switch_wayland(
             }
         }
     }
-    if let Some(before) = hold {
+    if let Some(before) = hold.take() {
         input.release_input(before);
     }
     if debug_enabled() {
@@ -4722,6 +4792,7 @@ pub(crate) fn apply_switch(
         cursor_from_end,
         expected_window,
         tail: _,
+        final_language: _,
     } = switch;
     if let Some(expected) = expected_window {
         if u64::from(platform.active_window_xid()) != expected {
@@ -5019,7 +5090,8 @@ mod tests {
         assert!(pending.extend_after_seal('f'));
         assert!(pending.extend_after_seal(' '));
         assert_eq!(pending.tail, "rf ");
-        pending.convert_trailing_tail(test_agent().pair());
+        let agent = test_agent();
+        assert!(!pending.convert_trailing_tail(agent.pair(), agent.detector()));
         assert_eq!(pending.raw, "ghbdtn rf ");
         assert_eq!(pending.converted, "привет ка ");
         assert!(pending.tail.is_empty());
@@ -5030,10 +5102,26 @@ mod tests {
         let mut pending = Deferred::new("ru".into(), "ghbdtn ", "привет ", None, true);
         assert!(pending.extend_after_seal('r'));
         assert!(pending.extend_after_seal('а'));
-        pending.convert_trailing_tail(test_agent().pair());
+        let agent = test_agent();
+        assert!(!pending.convert_trailing_tail(agent.pair(), agent.detector()));
         assert_eq!(pending.raw, "ghbdtn rа");
         assert_eq!(pending.converted, "привет ка");
         assert!(pending.tail.is_empty());
+    }
+
+    #[test]
+    fn known_word_tail_keeps_its_layout_after_a_switch() {
+        let agent = test_agent();
+        let mut pending = Deferred::new("en".into(), "руддщ ", "hello ", None, true);
+        for c in "еще ".chars() {
+            assert!(pending.extend_after_seal(c));
+        }
+        assert!(pending.convert_trailing_tail(agent.pair(), agent.detector()));
+        assert_eq!(pending.raw, "руддщ еще ");
+        assert_eq!(pending.converted, "hello еще ");
+        assert_eq!(pending.tail, "еще ");
+        assert!(agent.detector().has_core_word("еще", "ru"));
+        assert!(!agent.detector().has_core_word("rf", "en"));
     }
 
     #[test]

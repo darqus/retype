@@ -214,6 +214,16 @@ Current in-development version: 0.1.0.
 
 ### Fixed
 
+- A valid word typed after a pending layout switch (`еще` after an English
+  conversion) is no longer transliterated as wrong-layout input (`tot`): the
+  deferred tail keeps a curated core word of the old layout in place and
+  restores that layout after replacing the converted prefix. Hunspell
+  abbreviations such as `rf` are still converted (`rf` -> `ка`), because they
+  are ordinary wrong-layout input. A deferred tail replacement
+  aborted before deletion now also releases its temporary input grab and
+  replays captured keys instead of leaking them to the watchdog.
+- Added human-simulator regression `human_sim_known_word_tail_keeps_layout`
+  (`руддщ еще ` -> `hello еще ` across normal, fast and burst tempos).
 - X11 connection fallback to Linux abstract sockets (`connect_x11` in
   `retype-linux`): `x11rb` only tried `/tmp/.X11-unix/Xn` and then TCP, failing
   with `Connection refused` (and crashing the Wayland backend at startup with

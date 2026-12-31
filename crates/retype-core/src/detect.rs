@@ -122,6 +122,14 @@ impl Detector {
             .is_some_and(|model| model.has_word(word))
     }
 
+    /// Whether the curated bundled model file (not Hunspell or user
+    /// dictionaries) contains `word`.
+    pub fn has_core_word(&self, word: &str, language: &str) -> bool {
+        self.lang_index(language)
+            .and_then(|index| self.models.get(index))
+            .is_some_and(|model| model.has_core_word(word))
+    }
+
     /// Whether either the curated core word list or the full dictionary knows `word`.
     pub fn knows_core(&self, word: &str, language: &str) -> bool {
         self.lang_index(language)

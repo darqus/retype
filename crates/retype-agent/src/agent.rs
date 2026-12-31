@@ -395,6 +395,11 @@ impl Agent {
         self.engine.pair()
     }
 
+    /// The detector with its active dictionaries.
+    pub fn detector(&self) -> &Detector {
+        self.engine.detector()
+    }
+
     /// Whether Escape would undo the last switch right now.
     pub fn can_undo(&self) -> bool {
         self.engine.can_undo()

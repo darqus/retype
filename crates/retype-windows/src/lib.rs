@@ -22,4 +22,4 @@ pub use capture::{
     WindowsKeyCapture, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,
 };
 #[cfg(windows)]
-pub use tray::start as start_tray;
+pub use tray::{send_command, start as start_tray};

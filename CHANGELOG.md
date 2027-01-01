@@ -18,6 +18,20 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Running Windows and macOS agents accept live control commands: Windows uses
+  `WM_COPYDATA` to the tray window, macOS uses the instance Unix socket, and
+  both support `reload`, `restart`, and `switch-layout <next|layout-id|language>`.
+  The shared settings window now applies saved config to a running agent and
+  can restart it on all platforms.
+- The active `--config` path is remembered by `retype-desktop` and passed to
+  spawned settings/history/diary/search windows and to update checks.
+  Windows GUI child processes use `CREATE_NO_WINDOW` to avoid console flashes.
+- Windows and macOS shells expose the remaining platform-neutral CLI commands:
+  `verify`, `layouts`, `suggestions`, `words`, `reload`, `restart`, `layout`,
+  `config reset`, and `sound import`; `save-selection` is wired as a hotkey.
+- The shared settings window's restart action now works on Windows and macOS
+  through the new control channel.
+
 - New shared `retype-desktop` crate used by Linux, Windows, and macOS:
   egui settings window, clipboard history and diary storage/encryption/CLI,
   history/diary/search viewers, i18n, and the shared system clipboard helper.
@@ -53,6 +67,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Windows and macOS shells now reset the agent mirror to the real active
+  layout whenever a replacement returns a non-`Replaced` outcome (for example
+  `Skipped(InputPending)` during fast typing), matching the Linux invariant.
+- Fixed update checks on Windows/macOS using the default config path instead
+  of the agent's `--config` path.
 - macOS event tap now consumes registered hotkeys (active tap instead of
   listen-only), handles modifier changes through `kCGEventFlagsChanged`
   (Shift/Ctrl/Alt/Command/Caps Lock), maps special keys before Unicode text

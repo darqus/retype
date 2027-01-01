@@ -242,39 +242,39 @@ unsafe fn run_inner() -> Result<(), String> {
 }
 
 unsafe extern "C" fn on_toggle(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("toggle-auto-switch");
+    crate::backend::send_action("toggle-auto-switch");
 }
 
 unsafe extern "C" fn on_undo(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("undo-conversion");
+    crate::backend::send_action("undo-conversion");
 }
 
 unsafe extern "C" fn on_convert(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("convert-last-word");
+    crate::backend::send_action("convert-last-word");
 }
 
 unsafe extern "C" fn on_switch_layout(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("switch-layout");
+    crate::backend::send_action("switch-layout");
 }
 
 unsafe extern "C" fn on_settings(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("open-settings");
+    crate::backend::send_action("open-settings");
 }
 
 unsafe extern "C" fn on_history(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("clipboard-history");
+    crate::backend::send_action("clipboard-history");
 }
 
 unsafe extern "C" fn on_diary(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("open-diary");
+    crate::backend::send_action("open-diary");
 }
 
 unsafe extern "C" fn on_check_updates(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("update-check");
+    crate::backend::send_action("update-check");
 }
 
 unsafe extern "C" fn on_quit(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_hotkey("quit");
+    crate::backend::send_action("quit");
     std::process::exit(0);
 }
 

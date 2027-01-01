@@ -23,4 +23,5 @@ ring = "0.17"
 retype-startup = { path = "../retype-startup" }
 
 [target.'cfg(windows)'.dependencies]
+retype-windows = { path = "../retype-windows" }
 windows-sys = { workspace = true, features = ["Win32_System_Time"] }

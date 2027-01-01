@@ -16,4 +16,4 @@ mod backend;
 pub mod menu_bar;
 
 #[cfg(target_os = "macos")]
-pub use backend::{MacosKeyCapture, MacosPlatform};
+pub use backend::{send_action, MacosKeyCapture, MacosPlatform};

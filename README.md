@@ -118,9 +118,12 @@ cargo build --release -p retype-app-windows
 An Inno Setup script is provided at `packaging/windows/retype.iss`. The binary
 supports `run`, `--diagnose`, `--config <path>`, text tools, `config`,
 `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`, `search`,
-`update`, `data`, `--settings`, autostart, and the tray/hotkey agent. The
-Windows shell is verified by the Windows-target test suite and Wine runtime
-checks, but is not yet runtime-tested on real Windows hardware.
+`verify`, `layouts`, `suggestions`, `words`, `update`, `data`, `--settings`,
+`reload`, `restart`, `layout`, autostart, and the tray/hotkey agent. Settings
+saved in the shared window can be reloaded into a running agent; restarting the
+agent is also available from the settings window. The Windows shell is verified
+by the Windows-target test suite and Wine runtime checks, but is not yet
+runtime-tested on real Windows hardware.
 
 ### macOS (build from source)
 
@@ -133,7 +136,8 @@ On first launch, grant **Accessibility** and **Input Monitoring** in System
 Settings → Privacy & Security. `retype-mac --diagnose` reports their state.
 The binary supports `run`, `--diagnose`, `--config <path>`, text tools,
 `config`, `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`,
-`search`, `update`, `data`, `--settings`, autostart, and the menu bar/hotkey
+`search`, `verify`, `layouts`, `suggestions`, `words`, `update`, `data`,
+`--settings`, `reload`, `restart`, `layout`, autostart, and the menu bar/hotkey
 agent. The macOS shell is cross-built and cross-Clippy checked, and its pure
 key/layout tables are tested on Linux, but it has not yet been runtime-tested on
 real macOS hardware.

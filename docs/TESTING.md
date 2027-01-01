@@ -98,21 +98,39 @@ machine. Manual matrix on Windows:
     - Restart as administrator opens UAC and keeps the current agent running on
       cancel
     - Quit exits the process
-    - Shared desktop CLI: `retype-win --settings`, `history list|view`,
-      `diary list|view`, and `data status` work
-11. Hotkeys (none are bound by default):
+    - Shared desktop CLI:
+      - `retype-win --settings`, `history list|view`,
+        `diary list|view`, and `data status` work
+      - `retype-win verify` prints `verified <N> words, 0 failures`
+      - `retype-win layouts list`, `suggestions list`, `words list` work
+      - `retype-win sound import switch <wav>` and `retype-win config reset`
+        work
+11. Live control of the running agent:
+    - with the agent running in the background, `retype-win reload` exits 0 and
+      the agent logs `retype: configuration reloaded`
+    - changing a non-restart setting and running `retype-win reload` applies it
+    - `retype-win layout next` and `retype-win layout <id>` switch layout
+    - `retype-win restart` starts a new agent; a later `retype-win reload` still
+      exits 0
+    - saving in `retype-win --settings` applies the config; the restart prompt
+      starts a new agent
+    - child windows (`--settings`, `history view`, `diary view`) and update
+      checks use the same custom `--config <path>` as the agent
+12. Hotkeys (none are bound by default):
     - configure e.g. `retype-win config set hotkey-toggle-auto-switch ctrl-alt-super-k`
     - pressing the chord toggles auto-switch and does not type the chord key
     - configure `undo-conversion` and `convert-last-word`; check they do not
       corrupt the pending token
-12. Selection tools:
+13. Selection tools:
     - select text in Notepad, use a configured `case-selection` or
       `transliterate-selection` hotkey; check the selection is replaced and
       no modifier chord leaks into the text
-13. Elevated target:
+    - use `save-selection` with an enabled diary and check the text appears in
+      `retype-win diary list`
+14. Elevated target:
     - open an elevated Notepad
     - expected: a warning that Retype must run elevated
-14. Sound:
+15. Sound:
     - `retype-win sound preview click` plays the click (or system beep)
     - automatic switch plays the configured `switch` sound
 
@@ -164,7 +182,14 @@ testing is still required. Manual matrix:
    - `retype-mac history list` / `history view` work
    - `retype-mac diary list` / `diary view` work
    - `retype-mac data status` lists the config/data/cache directories
-10. `retype-mac --version`, `--help`, and `--config <path> ...` work as on
+   - `retype-mac verify`, `layouts list`, `suggestions list`, `words list`,
+     `sound import`, `config reset` work
+10. Live control of the running agent:
+    - `retype-mac reload` logs `retype: configuration reloaded`
+    - `retype-mac layout next` / `retype-mac layout <id>` switches layout
+    - `retype-mac restart` starts a fresh agent
+    - child windows and update checks inherit a custom `--config <path>`
+11. `retype-mac --version`, `--help`, and `--config <path> ...` work as on
     Windows.
 
 ## Linux

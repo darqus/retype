@@ -138,6 +138,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    retype_desktop::set_config_path(cli.config_path.as_deref());
 
     match cli.command {
         Command::Run => {

@@ -5,11 +5,12 @@
 //! Linux, Windows, and macOS shells drive the same code so their settings,
 //! history, and diary behavior stays identical.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
+pub mod cli;
 pub mod clipboard;
 pub mod dialogs;
 pub mod i18n;
@@ -63,13 +64,15 @@ pub fn spawn_self(args: &[&str]) {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
-    if let Ok(mut child) = Command::new(exe)
+    let mut command = Command::new(exe);
+    append_config_args(&mut command);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    {
+        .stderr(Stdio::null());
+    hide_console(&mut command);
+    if let Ok(mut child) = command.spawn() {
         let _ = std::thread::Builder::new()
             .name("retype-child-reap".into())
             .spawn(move || {
@@ -78,13 +81,54 @@ pub fn spawn_self(args: &[&str]) {
     }
 }
 
-/// Send a control command to a running daemon when the platform has IPC.
+/// The config file this process was started with, shared by child windows.
+fn config_path_slot() -> &'static Mutex<Option<PathBuf>> {
+    static SLOT: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+/// Remember the `--config` path so spawned settings/viewer processes use it.
+pub fn set_config_path(path: Option<&Path>) {
+    if let Ok(mut slot) = config_path_slot().lock() {
+        *slot = path.map(Path::to_path_buf);
+    }
+}
+
+/// Config path remembered for this process, if any.
+pub fn saved_config_path() -> Option<PathBuf> {
+    config_path_slot().lock().ok().and_then(|slot| slot.clone())
+}
+
+fn append_config_args(command: &mut Command) {
+    if let Some(path) = saved_config_path() {
+        command.arg("--config").arg(path);
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hide_console(_command: &mut Command) {}
+
+/// Send a control command to the running agent.
+///
+/// Linux and macOS use the instance socket; Windows posts `WM_COPYDATA` to
+/// the tray window. Returns false when no agent is listening.
 pub fn send_daemon_command(command: &str) -> bool {
     #[cfg(unix)]
     {
         retype_startup::instance::send_command(command)
     }
-    #[cfg(not(unix))]
+    #[cfg(target_os = "windows")]
+    {
+        retype_windows::send_command(command)
+    }
+    #[cfg(not(any(unix, target_os = "windows")))]
     {
         let _ = command;
         false
@@ -97,12 +141,14 @@ pub fn open_settings_window(section: Option<&str>) {
         return;
     };
     let mut command = Command::new(exe);
+    append_config_args(&mut command);
     command
         .arg("--settings")
         .env("RETYPE_SETTINGS_DIRECT", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    hide_console(&mut command);
     if let Some(section) = section {
         command.env("RETYPE_SETTINGS_SECTION", section);
     }

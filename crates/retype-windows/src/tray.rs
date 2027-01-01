@@ -10,21 +10,25 @@ use std::thread;
 
 use retype_platform::{InputEvent, PlatformError, Result};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
-    SetForegroundWindow, TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_STRING, MSG,
-    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP,
-    WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    FindWindowW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostQuitMessage,
+    RegisterClassW, SendMessageTimeoutW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
+    IDI_APPLICATION, MF_STRING, MSG, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
+    WNDCLASSW,
 };
 
 use crate::capture::SENDER;
 
 const TRAY_ID: u32 = 1;
+/// `dwData` marker for control commands sent to the tray window.
+const COMMAND_MAGIC: usize = 0x5245_5459;
 const TRAY_CALLBACK: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 1;
 const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
@@ -36,6 +40,43 @@ const MENU_SWITCH: usize = 7;
 const MENU_SETTINGS: usize = 8;
 const MENU_HISTORY: usize = 9;
 const MENU_DIARY: usize = 10;
+
+/// Send a control command (`reload`, `restart`, `switch-layout ...`) to the
+/// running agent's tray window.
+pub fn send_command(command: &str) -> bool {
+    if command.is_empty() || command.contains('\0') {
+        return false;
+    }
+    let class = wide("RetypeTrayWindow");
+    let title = wide("Retype");
+    // SAFETY: both pointers are NUL-terminated UTF-16 strings that outlive
+    // the call.
+    let window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+    if window.is_null() {
+        return false;
+    }
+    let bytes = command.as_bytes();
+    let data = COPYDATASTRUCT {
+        dwData: COMMAND_MAGIC,
+        cbData: bytes.len() as u32,
+        lpData: bytes.as_ptr() as *mut std::ffi::c_void,
+    };
+    let mut result = 0usize;
+    // SAFETY: the destination window belongs to this session, and `data`
+    // points to a live byte slice for the synchronous message call.
+    let sent = unsafe {
+        SendMessageTimeoutW(
+            window,
+            WM_COPYDATA,
+            0,
+            &data as *const COPYDATASTRUCT as isize,
+            SMTO_ABORTIFHUNG,
+            1000,
+            &mut result,
+        )
+    };
+    sent != 0
+}
 
 /// Start the tray on a background thread.
 pub fn start() -> Result<()> {
@@ -132,6 +173,19 @@ unsafe extern "system" fn window_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
+        WM_COPYDATA => {
+            let data = &*(lparam as *const COPYDATASTRUCT);
+            if data.dwData == COMMAND_MAGIC && !data.lpData.is_null() && data.cbData > 0 {
+                let bytes =
+                    std::slice::from_raw_parts(data.lpData as *const u8, data.cbData as usize);
+                let command = String::from_utf8_lossy(bytes);
+                let command = command.trim_end_matches('\0').trim();
+                if !command.is_empty() {
+                    send_action(command);
+                }
+            }
+            1
+        }
         TRAY_CALLBACK => {
             match (lparam as u32) & 0xffff {
                 WM_LBUTTONUP => send_action("toggle-auto-switch"),

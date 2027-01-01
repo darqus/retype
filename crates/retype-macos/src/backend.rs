@@ -1060,9 +1060,9 @@ unsafe extern "C" fn tap_callback(
     event
 }
 
-/// Send a hotkey action to the agent. Used by the menu bar.
-pub(crate) fn send_hotkey(id: &str) {
-    send_event(InputEvent::Hotkey(id.to_string()));
+/// Send an action id to the agent. Used by the menu bar and IPC listener.
+pub fn send_action(id: &str) -> bool {
+    send_event(InputEvent::Hotkey(id.to_string()))
 }
 
 fn send_event(event: InputEvent) -> bool {

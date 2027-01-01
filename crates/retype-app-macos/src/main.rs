@@ -25,7 +25,7 @@ mod app {
     use retype_macos::{MacosKeyCapture, MacosPlatform};
     use retype_platform::{
         AppContextProvider, Clipboard as _, HotkeyChord, HotkeyKey, InputEvent, Key, KeyCapture,
-        LayoutController, SecureInputProvider, TextInjector,
+        LayoutController, PlatformError, SecureInputProvider, TextInjector,
     };
     use retype_sound as sound;
     use retype_startup::instance::{InstanceError, InstanceGuard};
@@ -160,6 +160,11 @@ mod app {
 
     fn configure_agent(agent: &mut Agent, config: &Config, pair: &LayoutPair) {
         agent.set_pair(pair.clone());
+        agent.set_exclusions(ExclusionSet::new(
+            config.exclusions.clone(),
+            config.hard_exclusions,
+        ));
+        agent.set_auto_switch(config.auto_switch);
         agent.set_rules(RuleSet::new(
             config
                 .rules
@@ -233,6 +238,7 @@ mod app {
         "open-settings",
         "clipboard-history",
         "open-diary",
+        "save-selection",
     ];
 
     pub fn diagnose(config_path: Option<&Path>) -> Result<(), Box<dyn Error>> {
@@ -333,9 +339,9 @@ mod app {
             }
             Err(error) => return Err(error.into()),
         };
-        let config = load_config(config_path);
+        let mut config = load_config(config_path);
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
-        let pair = pair_for_config(&config);
+        let mut pair = pair_for_config(&config);
         configure_transliteration(&config);
         configure_sounds(&config);
         let mut agent = install_agent(&config, exclusions, &pair);
@@ -366,8 +372,30 @@ mod app {
             .into());
         }
         // Startup check only; off unless `update-check = true`, no timer.
-        retype_update::spawn_auto_check(VERSION, None);
+        retype_update::spawn_auto_check(VERSION, config_path.map(Path::to_path_buf));
         let mut capture = MacosKeyCapture::start()?;
+        #[cfg(unix)]
+        if let Some(listener) = instance.command_listener() {
+            let _ = std::thread::Builder::new()
+                .name("retype-mac-ipc".into())
+                .spawn(move || {
+                    use std::io::{BufRead, BufReader};
+                    let _ = listener.set_nonblocking(false);
+                    for stream in listener.incoming() {
+                        let Ok(mut stream) = stream else {
+                            continue;
+                        };
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(1)));
+                        let mut line = String::new();
+                        if BufReader::new(&mut stream).read_line(&mut line).is_ok() {
+                            let command = line.trim();
+                            if !command.is_empty() {
+                                retype_macos::send_action(command);
+                            }
+                        }
+                    }
+                });
+        }
         for (id, keycode, ctrl, alt, shift, meta) in configured_hotkeys(&config) {
             if let Err(error) = capture.register_hotkey(&id, keycode, ctrl, alt, shift, meta) {
                 eprintln!("retype: hotkey `{id}` is unavailable: {error}");
@@ -398,6 +426,7 @@ mod app {
         let mut last_context_check = Instant::now() - Duration::from_secs(1);
         let mut editable = true;
         let mut layout_memory = LayoutMemory::default();
+        let mut restart_agent = false;
         let mut diary = text_history::load_diary();
         text_history::configure_diary(&mut diary, &config);
         let mut diary_capture = text_history::DiaryCapture::default();
@@ -429,7 +458,28 @@ mod app {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
                 InputEvent::Hotkey(id) => {
-                    match handle_hotkey(&id, &mut platform, &mut agent, &config, &pair)? {
+                    if id == "reload" || id == "reload-config" {
+                        reload_runtime_config(
+                            config_path,
+                            &mut config,
+                            &mut pair,
+                            &mut agent,
+                            &mut diary,
+                        );
+                        continue;
+                    }
+                    if id == "restart" || id == "restart-agent" {
+                        restart_agent = true;
+                        break;
+                    }
+                    match handle_hotkey(
+                        &id,
+                        &mut platform,
+                        &mut agent,
+                        &config,
+                        &pair,
+                        config_path,
+                    )? {
                         HotkeyOutcome::Continue => continue,
                         HotkeyOutcome::Quit => break,
                     }
@@ -493,13 +543,18 @@ mod app {
                     converted,
                     cursor_from_end,
                     ..
-                } => apply(
-                    &mut platform,
-                    target_language,
-                    typed,
-                    converted,
-                    *cursor_from_end,
-                )?,
+                } => {
+                    let outcome = apply(
+                        &mut platform,
+                        target_language,
+                        typed,
+                        converted,
+                        *cursor_from_end,
+                    )?;
+                    if outcome != ReplacementOutcome::Replaced {
+                        reset_agent_to_actual(&mut platform, &mut agent);
+                    }
+                }
                 AgentAction::SwitchLayout { target_language } => {
                     if let Some(layout) = platform
                         .layouts()?
@@ -532,7 +587,48 @@ mod app {
 
         drop(capture);
         drop(instance);
+        if restart_agent {
+            retype_desktop::spawn_self(&["run"]);
+        }
         Ok(())
+    }
+
+    fn reload_runtime_config(
+        config_path: Option<&Path>,
+        config: &mut Config,
+        pair: &mut LayoutPair,
+        agent: &mut Agent,
+        diary: &mut retype_core::diary::Diary,
+    ) {
+        let previous = config.clone();
+        let fresh = load_config(config_path);
+        *pair = pair_for_config(&fresh);
+        configure_transliteration(&fresh);
+        configure_sounds(&fresh);
+        configure_agent(agent, &fresh, pair);
+        text_history::configure_diary(diary, &fresh);
+        let needs_restart = fresh.hotkeys != previous.hotkeys
+            || fresh.layout_a != previous.layout_a
+            || fresh.layout_b != previous.layout_b
+            || fresh.dictionary_en != previous.dictionary_en
+            || fresh.dictionary_ru != previous.dictionary_ru
+            || fresh.dictionary_extra != previous.dictionary_extra;
+        *config = fresh;
+        eprintln!("retype: configuration reloaded");
+        if needs_restart {
+            eprintln!("retype: restart Retype to apply hotkey, layout, or dictionary changes");
+        }
+    }
+
+    fn reset_agent_to_actual(platform: &mut MacosPlatform, agent: &mut Agent) {
+        let language = platform
+            .active_layout()
+            .ok()
+            .and_then(|layout| layout.language);
+        agent.reset();
+        if let Some(language) = language {
+            agent.set_active_layout(&language);
+        }
     }
 
     fn restore_app_layout(
@@ -583,7 +679,17 @@ mod app {
             .and_then(|active| layouts.iter().position(|layout| layout.id == active.id))
             .map(|index| (index + 1) % layouts.len())
             .unwrap_or(0);
-        let layout = &layouts[next];
+        switch_to_layout_id(platform, agent, &layouts[next].id);
+    }
+
+    fn switch_to_layout_id(platform: &mut MacosPlatform, agent: &mut Agent, id: &str) {
+        let Ok(layouts) = platform.layouts() else {
+            return;
+        };
+        let Some(layout) = layouts.into_iter().find(|layout| layout.id == id) else {
+            eprintln!("retype: no layout with id `{id}`");
+            return;
+        };
         match platform.set_layout(&layout.id) {
             Ok(()) => {
                 if let Some(language) = &layout.language {
@@ -597,12 +703,34 @@ mod app {
         }
     }
 
+    fn switch_to_layout(platform: &mut MacosPlatform, agent: &mut Agent, target: &str) {
+        if target == "next" {
+            switch_to_next_layout(platform, agent);
+            return;
+        }
+        let layouts = platform.layouts().unwrap_or_default();
+        let id = layouts
+            .iter()
+            .find(|layout| layout.id == target)
+            .or_else(|| {
+                layouts
+                    .iter()
+                    .find(|layout| layout.language.as_deref() == Some(target))
+            })
+            .map(|layout| layout.id.clone());
+        match id {
+            Some(id) => switch_to_layout_id(platform, agent, &id),
+            None => eprintln!("retype: unknown layout `{target}`"),
+        }
+    }
+
     fn handle_hotkey(
         id: &str,
         platform: &mut MacosPlatform,
         agent: &mut Agent,
         config: &Config,
         pair: &LayoutPair,
+        config_path: Option<&Path>,
     ) -> Result<HotkeyOutcome, Box<dyn Error>> {
         // A hotkey modifier must not be mistaken for a bare modifier tap.
         agent.on_hotkey_chord();
@@ -620,12 +748,53 @@ mod app {
                 retype_desktop::spawn_self(&["diary", "view"]);
                 return Ok(HotkeyOutcome::Continue);
             }
+            "save-selection" => {
+                if platform.is_secure().unwrap_or(true) {
+                    eprintln!("retype: not while secure input is active");
+                    return Ok(HotkeyOutcome::Continue);
+                }
+                if platform.focused_is_editable() == Some(false) {
+                    eprintln!("retype: the focused element is not editable");
+                    return Ok(HotkeyOutcome::Continue);
+                }
+                if !platform.wait_modifiers_released(Duration::from_millis(1500)) {
+                    return Ok(HotkeyOutcome::Continue);
+                }
+                let Some(text) = platform
+                    .selected_text()
+                    .filter(|text| !text.trim().is_empty())
+                else {
+                    eprintln!("retype: no selected text");
+                    return Ok(HotkeyOutcome::Continue);
+                };
+                let mut diary = text_history::load_diary();
+                text_history::configure_diary(&mut diary, config);
+                let app = platform.foreground().ok();
+                let recorded = diary.record(
+                    text_history::now_secs(),
+                    app.as_ref().and_then(|app| app.process_name.as_deref()),
+                    app.as_ref().and_then(|app| app.window_title.as_deref()),
+                    &text,
+                );
+                if recorded {
+                    if let Err(error) = text_history::save_diary(&diary) {
+                        eprintln!("retype: {error}");
+                    }
+                } else {
+                    eprintln!("retype: not saved to diary");
+                }
+                return Ok(HotkeyOutcome::Continue);
+            }
             "update-check" => {
-                retype_update::spawn_manual_check(VERSION, None);
+                retype_update::spawn_manual_check(VERSION, config_path.map(Path::to_path_buf));
                 return Ok(HotkeyOutcome::Continue);
             }
             "switch-layout" => {
                 switch_to_next_layout(platform, agent);
+                return Ok(HotkeyOutcome::Continue);
+            }
+            other if other.starts_with("switch-layout ") => {
+                switch_to_layout(platform, agent, other.trim_start_matches("switch-layout "));
                 return Ok(HotkeyOutcome::Continue);
             }
             "search-selection" => {
@@ -731,13 +900,16 @@ mod app {
             ..
         } = agent.on_hotkey(id)
         {
-            apply(
+            let outcome = apply(
                 platform,
                 &target_language,
                 &typed,
                 &converted,
                 cursor_from_end,
             )?;
+            if outcome != ReplacementOutcome::Replaced {
+                reset_agent_to_actual(platform, agent);
+            }
         } else if id == "toggle-auto-switch" {
             eprintln!(
                 "retype: automatic switching {}",
@@ -841,14 +1013,16 @@ mod app {
         typed: &str,
         converted: &str,
         cursor_from_end: Option<usize>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<ReplacementOutcome, Box<dyn Error>> {
         let target_layout = platform
             .layouts()?
             .into_iter()
             .find(|layout| layout.language.as_deref() == Some(target_language))
             .map(|layout| layout.id);
         let Some(target_layout) = target_layout else {
-            return Ok(());
+            return Ok(ReplacementOutcome::LayoutSwitchFailed(PlatformError::new(
+                format!("no macOS layout for `{target_language}`"),
+            )));
         };
         let previous_language = platform
             .active_layout()
@@ -861,12 +1035,15 @@ mod app {
             cursor_from_end,
         };
         let mut executor = ReplacementExecutor::new(platform, ReplacementConfig::default());
-        match executor.execute(&request) {
+        let outcome = executor.execute(&request);
+        match &outcome {
             ReplacementOutcome::Replaced => {
                 let layout_changed = previous_language.as_deref() != Some(target_language);
                 play_feedback(target_language, layout_changed);
             }
-            ReplacementOutcome::Skipped(_) => {}
+            ReplacementOutcome::Skipped(reason) => {
+                eprintln!("retype: replacement not applied: {reason:?}");
+            }
             ReplacementOutcome::PrepareFailed(error)
             | ReplacementOutcome::LayoutReadFailed(error)
             | ReplacementOutcome::LayoutSwitchFailed(error)
@@ -875,7 +1052,7 @@ mod app {
                 eprintln!("retype: replacement failed: {error}");
             }
         }
-        Ok(())
+        Ok(outcome)
     }
 
     pub fn run_text_command(
@@ -989,6 +1166,21 @@ mod app {
                         .unwrap_or_else(|| "<default>".into())
                 );
                 Ok(())
+            }
+            Some("reset") => {
+                use std::io::Write as _;
+                print!("Reset every setting to its default? [y/N]: ");
+                let _ = std::io::stdout().flush();
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                if matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
+                    let saved = Config::default().save(config_path)?;
+                    println!("reset: {}", saved.display());
+                    Ok(())
+                } else {
+                    println!("cancelled");
+                    Ok(())
+                }
             }
             Some(other) => Err(format!("unknown config command `{other}`").into()),
         }
@@ -1213,6 +1405,17 @@ mod app {
                 config.set(&format!("sound-{event}"), &value)?;
                 save_config(&config, config_path)
             }
+            Some("import") => {
+                let (Some(event), Some(file)) = (args.get(1), args.get(2)) else {
+                    return Err("`sound import` needs an event and a file".into());
+                };
+                if !event_known(event) {
+                    return Err(format!("unknown sound event `{event}`").into());
+                }
+                let installed = sound::install_custom(event, std::path::Path::new(file))?;
+                config.set(&format!("sound-{event}"), &installed.to_string_lossy())?;
+                save_config(&config, config_path)
+            }
             Some("reset") => {
                 let events: Vec<&str> = match args.get(1) {
                     Some(event) if event_known(event) => vec![event.as_str()],
@@ -1348,13 +1551,15 @@ fn main() {
             std::process::exit(2);
         }
     };
+    retype_desktop::set_config_path(config_path.as_deref());
     let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
         None | Some("run") => {
             let config_path = config_path.clone();
             std::thread::Builder::new()
                 .name("retype-macos-agent".into())
-                .spawn(move || {
-                    if let Err(error) = app::run(config_path.as_deref()) {
+                .spawn(move || match app::run(config_path.as_deref()) {
+                    Ok(()) => std::process::exit(0),
+                    Err(error) => {
                         eprintln!("retype: {error}");
                         std::process::exit(1);
                     }
@@ -1381,6 +1586,42 @@ fn main() {
         Some("clipboard") => app::run_clipboard_command(&args[1..], config_path.as_deref()),
         Some("sound") => app::run_sound_command(&args[1..], config_path.as_deref()),
         Some("search") => app::run_search_command(&args[1..], config_path.as_deref()),
+        Some("verify") => finish_exit_code(retype_desktop::cli::run_verify_command(
+            config_path.as_deref(),
+        )),
+        Some("layouts") => finish_exit_code(retype_desktop::cli::run_layouts_command(&args[1..])),
+        Some("suggestions") => finish_exit_code(retype_desktop::cli::run_suggestions_command(
+            &args[1..],
+            config_path.as_deref(),
+        )),
+        Some("words") => finish_exit_code(retype_desktop::cli::run_words_command(
+            &args[1..],
+            config_path.as_deref(),
+        )),
+        Some("reload") => {
+            if retype_desktop::send_daemon_command("reload") {
+                Ok(())
+            } else {
+                Err("no running instance to reload".into())
+            }
+        }
+        Some("restart") => {
+            if retype_desktop::send_daemon_command("restart") {
+                Ok(())
+            } else {
+                Err("no running instance to restart".into())
+            }
+        }
+        Some("layout") => {
+            let target = args[1..].join(" ");
+            if target.is_empty() {
+                Err("layout needs `next` or a layout id".into())
+            } else if retype_desktop::send_daemon_command(&format!("switch-layout {target}")) {
+                Ok(())
+            } else {
+                Err("no running instance accepted the layout switch".into())
+            }
+        }
         Some("history") => {
             let code = retype_desktop::text_history::run_history_command(
                 &args[1..],
@@ -1474,6 +1715,15 @@ fn main() {
     };
     if let Err(error) = result {
         eprintln!("retype: {error}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn finish_exit_code(code: std::process::ExitCode) -> Result<(), Box<dyn std::error::Error>> {
+    if code == std::process::ExitCode::SUCCESS {
+        Ok(())
+    } else {
         std::process::exit(1);
     }
 }

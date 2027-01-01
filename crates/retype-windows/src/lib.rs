@@ -18,9 +18,7 @@ mod icons;
 mod tray;
 
 #[cfg(windows)]
-pub use backend::{
-    hide_owned_console, initialize_com, open_url, restart_elevated, WindowsPlatform,
-};
+pub use backend::{hide_owned_console, initialize_com, open_url, WindowsPlatform};
 #[cfg(windows)]
 pub use capture::{
     WindowsKeyCapture, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,

@@ -38,7 +38,6 @@ const TRAY_CALLBACK: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP +
 const MENU_TOGGLE: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_UNDO: usize = 3;
-const MENU_ELEVATE: usize = 4;
 const MENU_UPDATE: usize = 5;
 const MENU_CONVERT: usize = 6;
 const MENU_SWITCH: usize = 7;
@@ -466,11 +465,6 @@ unsafe fn show_menu(window: HWND) {
         "Перезагрузить настройки",
     ));
     let restart = wide(tr(language, "Restart Retype", "Перезапустить Retype"));
-    let elevate = wide(tr(
-        language,
-        "Restart as administrator",
-        "Перезапустить от имени администратора",
-    ));
     let update = wide(tr(language, "Check for updates", "Проверить обновления"));
     let quit = wide(tr(language, "Quit Retype", "Выйти из Retype"));
     AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle.as_ptr());
@@ -489,7 +483,6 @@ unsafe fn show_menu(window: HWND) {
     AppendMenuW(menu, MF_STRING, MENU_DIARY, diary.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_RELOAD, reload.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_RESTART, restart.as_ptr());
-    AppendMenuW(menu, MF_STRING, MENU_ELEVATE, elevate.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UPDATE, update.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
 
@@ -524,7 +517,6 @@ unsafe fn show_menu(window: HWND) {
         MENU_DIARY => send_action("open-diary"),
         MENU_RELOAD => send_action("reload-config"),
         MENU_RESTART => send_action("restart-agent"),
-        MENU_ELEVATE => send_action("restart-elevated"),
         MENU_UPDATE => send_action("update-check"),
         MENU_QUIT => {
             send_action("quit");
@@ -552,7 +544,7 @@ fn attach_menu_icons(menu: HMENU, dark_menu: bool) -> Vec<HBITMAP> {
     } else {
         MenuIcon::ToggleOff
     };
-    let entries: [(usize, MenuIcon); 14] = [
+    let entries: [(usize, MenuIcon); 13] = [
         (MENU_TOGGLE, toggle),
         (MENU_UNDO, MenuIcon::Undo),
         (MENU_CONVERT, MenuIcon::ConvertLast),
@@ -564,7 +556,6 @@ fn attach_menu_icons(menu: HMENU, dark_menu: bool) -> Vec<HBITMAP> {
         (MENU_DIARY, MenuIcon::Diary),
         (MENU_RELOAD, MenuIcon::Reload),
         (MENU_RESTART, MenuIcon::Restart),
-        (MENU_ELEVATE, MenuIcon::Admin),
         (MENU_UPDATE, MenuIcon::Update),
         (MENU_QUIT, MenuIcon::Quit),
     ];
@@ -631,7 +622,6 @@ mod tests {
             MENU_DIARY,
             MENU_RELOAD,
             MENU_RESTART,
-            MENU_ELEVATE,
             MENU_UPDATE,
             MENU_QUIT,
         ];

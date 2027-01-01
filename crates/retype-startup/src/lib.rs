@@ -1,7 +1,8 @@
 //! Cross-platform autostart.
 //!
-//! Linux uses an XDG `.desktop` file, macOS a LaunchAgent plist, and Windows
-//! the per-user `Run` registry key. Each platform exposes the same
+//! Linux uses an XDG `.desktop` file, macOS a LaunchAgent plist, and Windows a
+//! highest-privilege logon task when elevated (with the per-user `Run`
+//! registry key as a fallback). Each platform exposes the same
 //! `enable`/`disable`/`is_enabled`/`location` API.
 
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -23,6 +24,11 @@ pub enum StartupLocation {
         /// Value name inside the key.
         value: &'static str,
     },
+    /// A Windows Task Scheduler logon task.
+    Task {
+        /// Task name.
+        name: &'static str,
+    },
 }
 
 impl fmt::Display for StartupLocation {
@@ -30,6 +36,7 @@ impl fmt::Display for StartupLocation {
         match self {
             StartupLocation::Path(path) => write!(f, "{}", path.display()),
             StartupLocation::Registry { key, value } => write!(f, "HKCU\\{key}\\{value}"),
+            StartupLocation::Task { name } => write!(f, "Task Scheduler\\{name}"),
         }
     }
 }
@@ -110,6 +117,12 @@ mod tests {
             value: "Retype",
         };
         assert_eq!(location.to_string(), "HKCU\\Software\\Run\\Retype");
+    }
+
+    #[test]
+    fn display_task() {
+        let location = StartupLocation::Task { name: "Retype" };
+        assert_eq!(location.to_string(), "Task Scheduler\\Retype");
     }
 
     #[test]

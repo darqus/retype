@@ -34,14 +34,13 @@ pub(crate) enum MenuIcon {
     Diary,
     Reload,
     Restart,
-    Admin,
     Update,
     Quit,
 }
 
 impl MenuIcon {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::ToggleOn,
         Self::ToggleOff,
         Self::Undo,
@@ -54,7 +53,6 @@ impl MenuIcon {
         Self::Diary,
         Self::Reload,
         Self::Restart,
-        Self::Admin,
         Self::Update,
         Self::Quit,
     ];
@@ -73,7 +71,6 @@ impl MenuIcon {
             Self::Diary => include_str!("../assets/icons/diary.svg"),
             Self::Reload => include_str!("../assets/icons/reload.svg"),
             Self::Restart => include_str!("../assets/icons/restart.svg"),
-            Self::Admin => include_str!("../assets/icons/admin.svg"),
             Self::Update => include_str!("../assets/icons/update.svg"),
             Self::Quit => include_str!("../assets/icons/quit.svg"),
         }

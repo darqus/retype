@@ -30,13 +30,17 @@ Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
-; The application runs per user; no elevation is required for it.
-PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+; Administrator rights are needed so the autostart logon task can run Retype
+; elevated and handle windows that themselves run as administrator.
+PrivilegesRequired=admin
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+
+[CustomMessages]
+english.LaunchApp=Launch %1
+russian.LaunchApp=Запустить %1
 
 [Tasks]
 Name: "autostart"; Description: "Start {#AppName} at login"; GroupDescription: "Additional:"; Flags: unchecked; Languages: english
@@ -55,6 +59,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{a
 
 [Run]
 Filename: "{app}\{#AppExe}"; Parameters: "--autostart-enable"; Flags: runhidden; Tasks: autostart
+Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchApp,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
 Filename: "{app}\{#AppExe}"; Parameters: "--autostart-disable"; Flags: runhidden; RunOnceId: "DisableAutostart"

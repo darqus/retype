@@ -30,9 +30,8 @@ mod app {
     use retype_sound as sound;
     use retype_startup::instance::{InstanceError, InstanceGuard};
     use retype_windows::{
-        open_url, restart_elevated, set_auto_switch_state, set_layout_label, set_ui_language,
-        WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT,
-        HOTKEY_MOD_WIN,
+        open_url, set_auto_switch_state, set_layout_label, set_ui_language, WindowsKeyCapture,
+        WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,
     };
 
     const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -317,7 +316,6 @@ mod app {
     enum HotkeyOutcome {
         Continue,
         Quit,
-        RestartElevated,
     }
 
     pub fn run(config_path: Option<&Path>, elevated: bool) -> Result<(), Box<dyn Error>> {
@@ -485,13 +483,6 @@ mod app {
                     match outcome {
                         HotkeyOutcome::Continue => continue,
                         HotkeyOutcome::Quit => break,
-                        HotkeyOutcome::RestartElevated => match restart_elevated(config_path) {
-                            Ok(()) => break,
-                            Err(error) => {
-                                eprintln!("retype: {error}");
-                                continue;
-                            }
-                        },
                     }
                 }
                 InputEvent::IndicatorClicked => continue,
@@ -868,7 +859,6 @@ mod app {
     ) -> Result<HotkeyOutcome, Box<dyn Error>> {
         match id {
             "quit" => return Ok(HotkeyOutcome::Quit),
-            "restart-elevated" => return Ok(HotkeyOutcome::RestartElevated),
             "save-selection" => {
                 if platform.is_secure().unwrap_or(true) {
                     eprintln!("retype: not while secure input is active");
@@ -1963,8 +1953,8 @@ USAGE:
     retype-win --help
     Global option: --config <path>
 
-Typed text is never logged. The Windows agent is designed to run as the logged-in user;
-use \"Restart as administrator\" in the tray for elevated applications.",
+Typed text is never logged. The Windows agent runs as the logged-in user with
+administrator rights so it can also handle elevated applications.",
         env!("CARGO_PKG_VERSION")
     );
 }

@@ -1,7 +1,7 @@
 //! Windows backend (first slice).
 
 use std::ffi::OsString;
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::Once;
@@ -294,51 +294,6 @@ impl WindowsPlatform {
     pub fn current_is_elevated(&self) -> bool {
         process_is_elevated(std::process::id()).unwrap_or(false)
     }
-}
-
-/// Restart Retype elevated through the UAC prompt.
-///
-/// The custom `--config` path, when used, is passed to the elevated process
-/// as well so it keeps reading the same settings.
-pub fn restart_elevated(config_path: Option<&std::path::Path>) -> Result<()> {
-    use windows_sys::Win32::UI::Shell::ShellExecuteW;
-    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
-
-    let exe = std::env::current_exe().map_err(|error| PlatformError::new(error.to_string()))?;
-    let exe: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
-    let operation = wide("runas");
-    // The new process may start before this one releases the single-instance
-    // mutex; `--elevated` makes it retry the guard briefly instead of exiting.
-    let mut parameters = String::from("--elevated");
-    if let Some(path) = config_path {
-        let raw = path.to_string_lossy();
-        if raw.contains([' ', '\t', '"']) {
-            let escaped = raw.replace('"', "\\\"");
-            parameters.push_str(&format!(" --config \"{escaped}\""));
-        } else {
-            parameters.push_str(&format!(" --config {raw}"));
-        }
-    }
-    let parameters = wide(&parameters);
-    // SAFETY: every pointer is a NUL-terminated wide string (or null) that
-    // outlives the call.
-    let result = unsafe {
-        ShellExecuteW(
-            std::ptr::null_mut(),
-            operation.as_ptr(),
-            exe.as_ptr(),
-            parameters.as_ptr(),
-            std::ptr::null(),
-            SW_SHOWNORMAL,
-        ) as usize
-    };
-    // ShellExecuteW returns a value above 32 on success.
-    if result <= 32 {
-        return Err(PlatformError::new(format!(
-            "cannot restart elevated (ShellExecuteW returned {result})"
-        )));
-    }
-    Ok(())
 }
 
 /// Open an HTTP(S) URL in the user's default browser.

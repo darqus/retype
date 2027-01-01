@@ -8,6 +8,40 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- The whole Cargo workspace now builds and tests on non-Linux systems:
+  `retype-linux`, `retype-wayland`, and `retype-app` keep their Linux-only
+  dependencies under `cfg(target_os = "linux")` and compile as stubs elsewhere
+  (`retype-app` includes `linux_main.rs` at the crate root only on Linux), and the
+  X11 testbed test is Linux-gated. `cargo test --workspace` and `cargo clippy
+  --workspace --all-targets -- -D warnings` pass on Windows.
+- End-of-word switching is now on by default (`early-switch = true`): a wrong-layout
+  word converts as soon as it is complete instead of waiting for Space, so `[jhjij`
+  becomes `хорошо` and `hf,jnftn` becomes `работает`. `early-switch = false`
+  restores boundary-only switching.
+- The bundled common words from `[extra-words]` now participate in early-switch
+  target/prefix checks (separately from dictionary membership), so common words not
+  in the curated core list still switch at the end of the word.
+- Windows: the agent syncs its active layout from the OS on every key press and on
+  idle context refreshes, so a manual layout change is not missed before the next
+  word.
+- Wrong-layout detection for common words on Windows (and any system without
+  Hunspell dictionaries): the bundled `ru`/`en` models now include 20,000 common
+  words each in a new `[extra-words]` section used only to derive plausible
+  trigrams, not to mark the words as dictionary entries. `hf,jnftn` now switches
+  to `работает`, `ujnjd` to `готов`, while correctly typed `работает` and `готов`
+  stay as typed. `LanguageModel::extend_words`/`extend_hunspell` keep those
+  extra trigrams when rebuilding the trigram set.
+- Windows: the agent now checks the foreground/secure-input context before starting
+  background capture and refreshes it every 250 ms while idle, so clipboard history
+  and the clipboard diary capture the first copied text immediately instead of
+  staying paused until the first key press.
+- Windows: launching the tray agent from a shortcut, the Start Menu, or autostart
+  now hides the console window Windows creates for it; a terminal that launched
+  Retype keeps its window and log output visible.
+- Windows: "Restart as administrator" preserves a custom `--config <path>`.
+- Windows: `WindowsKeyCapture::replace_hotkeys` waits for the hook thread's actual
+  registration result and tracks only successfully registered chords; modifier
+  state resets between hook sessions.
 - Leading command-prefix keys follow the target layout, so a Russian-layout
   slash command `.ьщв` becomes `/mod` instead of `.mod` in automatic,
   manual last-word, selection, clipboard, and CLI conversion. Trailing prose
@@ -16,6 +50,41 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Windows tray menu items now use Retype's own monochrome outline SVG icon set
+  (15 embedded 16x16 SVGs, no fill), rasterized at menu-open time in the current
+  system menu text color and attached to every item; Windows unit tests verify the
+  SVG parser, rasterizer, and menu attachment. The tray icon now shows the active
+  layout code (`EN`, `RU`, ...) instead of a letter R, updates on layout changes,
+  and is faded while auto-switch is off. The first menu item shows the live
+  auto-switch state (`Auto-switch: on` / `Auto-switch: off` / Russian labels), the
+  tray tooltip mirrors layout and state, and clicking the tray icon opens the menu
+  instead of silently toggling auto-switch.
+- The settings and viewer windows now follow the Windows system light/dark theme,
+  use the system accent color for active/selection elements and primary buttons,
+  and load Segoe UI when available; the accent contrast chooses black or white text.
+  Covered by `retype-desktop` unit tests for theme/accent application and contrast.
+- `crates/retype-app-windows/tests/windows_e2e.rs`: an ignored end-to-end test that
+  starts the real agent with `RETYPE_ALLOW_INJECTED=1` and types both `руддщ `
+  (RU→EN, becomes `hello `) and `hf,jnftn ` (EN→RU, becomes `работает `) through
+  the real low-level keyboard hook into a real Win32 Edit control, checking the
+  resulting text and layout switch. Only injected events tagged with
+  `TEST_INJECTED_MAGIC` are accepted; Retype's own replacement input stays ignored.
+- Regression tests for punctuation-key agent switching
+  (`switches_a_wrong_layout_word_with_punctuation_keys`) and Windows-without-
+  Hunspell detection (`common_russian_word_switches_without_system_dictionary`).
+- Windows `RETYPE_DEBUG=1` logging for raw key codes and agent decisions (key codes
+  and action names only, never typed text).
+- Windows tray menu and tooltip now follow `ui-language` (English or Russian)
+  and update on `reload`/settings save, matching the localized settings window;
+  covered by the `tray_text_follows_the_ui_language` unit test.
+- `crates/retype-windows/tests/windows_runtime.rs`: an ignored live Windows desktop
+  test against a real Win32 Edit control covering foreground/editability/secure
+  checks, Unicode injection, backspace, caret movement, layout switching, a full
+  `ReplacementExecutor` run (`ghbdtn` → `привет`), clipboard round trip,
+  `copy_selection`, and typing over a selection.
+- Native Windows desktop runtime verification for the CLI, hotkeys, tray commands,
+  live reload/restart/layout, elevated restart, shared settings/history/diary/search
+  windows, and clipboard history/diary capture (see `docs/TESTING.md`).
 - The shared settings window now hides Linux/X11/Wayland-only controls on Windows
   and macOS (floating indicator, paste/injection modes, compositor layout
   shortcut, unreachable-paste, selection-layout), including in settings search.

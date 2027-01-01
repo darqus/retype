@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 description = "Experimental privileged Wayland input backend for Retype"
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 arboard = { workspace = true, features = ["wayland-data-control"] }
 evdev.workspace = true

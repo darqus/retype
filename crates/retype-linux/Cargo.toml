@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 description = "Linux backends for Retype (X11 first, Wayland detection)"
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 arboard.workspace = true
 retype-core = { path = "../retype-core" }
 retype-platform = { path = "../retype-platform" }

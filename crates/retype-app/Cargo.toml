@@ -10,7 +10,7 @@ description = "Retype desktop agent"
 name = "retype"
 path = "src/main.rs"
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 retype-agent = { path = "../retype-agent" }
 retype-config = { path = "../retype-config" }
 retype-desktop = { path = "../retype-desktop" }

@@ -48,6 +48,12 @@ pub struct LanguageModel {
     /// Trigrams that occur in at least one dictionary word. Used to recognize
     /// inflected forms that are not listed verbatim.
     plausible_trigrams: HashSet<u64>,
+    /// Trigrams from the `[extra-words]` section. Kept separately so
+    /// `extend_words` / `extend_hunspell` do not drop them when rebuilding.
+    extra_trigrams: HashSet<u64>,
+    /// Sorted words from `[extra-words]`. Used for early-switch completeness
+    /// and prefix checks without marking them as dictionary entries.
+    extra_words: Vec<String>,
     /// Sorted and deduplicated.
     words: Vec<String>,
     /// The curated entries of the model file, without user dictionaries.
@@ -66,7 +72,9 @@ impl LanguageModel {
     /// Parse a model from text.
     ///
     /// Sections are `[alphabet]`, `[forbidden-prefixes]`,
-    /// `[forbidden-bigrams]`, and `[words]`. `#` starts a comment.
+    /// `[forbidden-bigrams]`, `[words]`, and `[extra-words]`. `[extra-words]`
+    /// only contributes plausible trigrams; its entries are not treated as
+    /// dictionary words. `#` starts a comment.
     pub fn from_text(id: impl Into<String>, text: &str) -> Result<Self, ModelError> {
         #[derive(Clone, Copy)]
         enum Section {
@@ -75,6 +83,9 @@ impl LanguageModel {
             ForbiddenPrefixes,
             ForbiddenBigrams,
             Words,
+            /// Words used only to derive plausible trigrams, not recognized as
+            /// dictionary entries themselves.
+            ExtraWords,
         }
 
         // Windows editors may add a UTF-8 BOM before the first section.
@@ -84,6 +95,7 @@ impl LanguageModel {
         let mut forbidden_prefixes = Vec::new();
         let mut forbidden_bigrams = HashSet::new();
         let mut words = Vec::new();
+        let mut extra_words = Vec::new();
 
         for (index, raw) in text.lines().enumerate() {
             let line_no = index + 1;
@@ -100,6 +112,7 @@ impl LanguageModel {
                     "forbidden-prefixes" => Section::ForbiddenPrefixes,
                     "forbidden-bigrams" => Section::ForbiddenBigrams,
                     "words" => Section::Words,
+                    "extra-words" => Section::ExtraWords,
                     other => {
                         return Err(ModelError::new(
                             line_no,
@@ -138,6 +151,9 @@ impl LanguageModel {
                 Section::Words => {
                     words.push(line.to_lowercase());
                 }
+                Section::ExtraWords => {
+                    extra_words.push(line.to_lowercase());
+                }
             }
         }
 
@@ -148,6 +164,8 @@ impl LanguageModel {
         words.dedup();
         forbidden_prefixes.sort();
         forbidden_prefixes.dedup();
+        extra_words.sort_unstable();
+        extra_words.dedup();
 
         let mut model = Self {
             id: id.into(),
@@ -155,11 +173,16 @@ impl LanguageModel {
             forbidden_prefixes,
             forbidden_bigrams,
             plausible_trigrams: HashSet::new(),
+            extra_trigrams: HashSet::new(),
+            extra_words,
             core_words: words.clone(),
             words,
             affixes: Affixes::default(),
             flagged_words: Vec::new(),
         };
+        for word in &model.extra_words {
+            insert_word_trigrams(&mut model.extra_trigrams, word);
+        }
         model.rebuild_trigrams();
         Ok(model)
     }
@@ -191,6 +214,12 @@ impl LanguageModel {
     /// All dictionary words, bundled and from user or system dictionaries.
     pub fn words(&self) -> &[String] {
         &self.words
+    }
+
+    /// Common words from the `[extra-words]` section (used for trigram
+    /// plausibility and early-switch checks, without being dictionary entries).
+    pub fn extra_words(&self) -> &[String] {
+        &self.extra_words
     }
 
     pub fn extend_words(&mut self, words: impl IntoIterator<Item = String>) {
@@ -232,12 +261,10 @@ impl LanguageModel {
     fn rebuild_trigrams(&mut self) {
         self.plausible_trigrams.clear();
         for word in &self.words {
-            let chars: Vec<char> = word.chars().collect();
-            for window in chars.windows(3) {
-                self.plausible_trigrams
-                    .insert(encode_trigram(window[0], window[1], window[2]));
-            }
+            insert_word_trigrams(&mut self.plausible_trigrams, word);
         }
+        self.plausible_trigrams
+            .extend(self.extra_trigrams.iter().copied());
     }
 
     fn all_trigrams_plausible(&self, chars: &[char]) -> bool {
@@ -343,6 +370,25 @@ impl LanguageModel {
     /// Whether a dictionary word starts with the prefix (case-insensitive).
     pub fn has_prefix(&self, prefix: &str) -> bool {
         self.has_prefix_lower(&prefix.to_lowercase())
+    }
+
+    /// Whether one of the `[extra-words]` entries is exactly this word.
+    pub fn has_common_word(&self, word: &str) -> bool {
+        let lower = word.to_lowercase();
+        self.extra_words
+            .binary_search_by(|entry| entry.as_str().cmp(lower.as_str()))
+            .is_ok()
+    }
+
+    /// Whether one of the `[extra-words]` entries starts with the prefix.
+    pub fn has_common_prefix(&self, prefix: &str) -> bool {
+        let lower = prefix.to_lowercase();
+        let index = self
+            .extra_words
+            .partition_point(|word| word.as_str() < lower.as_str());
+        self.extra_words
+            .get(index)
+            .is_some_and(|word| word.starts_with(lower.as_str()))
     }
 
     /// Whether the prefix is impossible in this language (case-insensitive).
@@ -476,6 +522,13 @@ impl LanguageModel {
         score += bonus;
 
         score
+    }
+}
+
+fn insert_word_trigrams(trigrams: &mut HashSet<u64>, word: &str) {
+    let chars: Vec<char> = word.chars().collect();
+    for window in chars.windows(3) {
+        trigrams.insert(encode_trigram(window[0], window[1], window[2]));
     }
 }
 

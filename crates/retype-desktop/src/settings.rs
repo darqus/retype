@@ -253,17 +253,18 @@ pub fn run_settings_window(path: Option<&Path>, section: Option<&str>) -> ExitCo
             return ExitCode::FAILURE;
         }
     };
+    let title = t(config.ui_language, "Retype Settings", "Настройки Retype");
     let app = SettingsApp::new(config, path.map(Path::to_path_buf), section);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Retype Settings")
+            .with_title(title)
             .with_app_id("retype")
             .with_inner_size([1040.0, 740.0])
             .with_min_inner_size([820.0, 500.0]),
         ..Default::default()
     };
     match eframe::run_native(
-        "Retype Settings",
+        title,
         options,
         Box::new(move |cc| {
             dialogs::apply_style(&cc.egui_ctx);

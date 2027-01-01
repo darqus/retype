@@ -217,8 +217,9 @@ impl Detector {
         }
 
         let margin = candidate - original;
-        let target_known = target_model.has_word(converted);
-        let active_known = active_model.has_word(typed);
+        let target_known =
+            target_model.has_word(converted) || target_model.has_common_word(converted);
+        let active_known = active_model.has_word(typed) || active_model.has_common_word(typed);
         let required_margin = if target_known && !active_known {
             self.config.known_word_margin
         } else {
@@ -234,15 +235,16 @@ impl Detector {
             }
             let strong = active_model.has_forbidden_prefix(typed)
                 || original <= self.config.early_original_max_score
-                // A complete dictionary word in the target layout whose
-                // active-layout prefix cannot start any word: the last
-                // character is the end of the word even without Space. Short
-                // words and all-caps abbreviations wait for a boundary.
+                // A complete word in the target layout whose active-layout
+                // prefix cannot start any word: the last character is the
+                // end of the word even without Space. Short words and
+                // all-caps abbreviations wait for a boundary.
                 || (target_known
                     && !active_known
                     && converted.chars().count() >= 4
                     && !typed.chars().all(char::is_uppercase)
-                    && !active_model.has_prefix(typed));
+                    && !active_model.has_prefix(typed)
+                    && !active_model.has_common_prefix(typed));
             if !strong {
                 return Decision::None;
             }

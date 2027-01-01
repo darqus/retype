@@ -11,6 +11,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
+On Windows, `retype-linux`, `retype-wayland`, and `retype-app` compile as empty
+stubs (their Linux dependencies are under `cfg(target_os = "linux")`), so the
+workspace-wide commands run there too; Windows-specific live checks follow.
+
 The shared desktop settings/history/diary crate (`retype-desktop`) is tested on
 every target; its 46 unit tests (45 on Windows, where the Unix file-permission
 test is not compiled) cover settings pages and platform filtering,
@@ -25,6 +29,12 @@ cargo check -p retype-app-windows --target x86_64-pc-windows-gnu
 cargo check -p retype-app-macos --target aarch64-apple-darwin
 cargo clippy -p retype-app-windows -p retype-windows -p retype-sound --target x86_64-pc-windows-gnu --all-targets -- -D warnings
 cargo clippy -p retype-app-macos -p retype-macos -p retype-sound --target aarch64-apple-darwin --all-targets -- -D warnings
+```
+
+Native Windows runtime check (interactive desktop required):
+
+```powershell
+cargo test -p retype-windows --test windows_runtime -- --ignored --test-threads=1
 ```
 
 CI runs Linux tests plus native Windows and macOS checks. The pure macOS key
@@ -61,9 +71,54 @@ the `x86_64-pc-windows-gnu` target, `x86_64-w64-mingw32-gcc` as linker, and
   target, plus opening the shared `--settings`, `history view`, and
   `diary view` egui windows under Xvfb+Wine without errors.
 
-Wine exposes only the active X11 keyboard layout group, so the complete
-EN↔RU automatic switch and OS layout switch still need a real Windows
-machine. Manual matrix on Windows:
+Real Windows desktop runtime (native `x86_64-pc-windows-gnu` build, verified
+2027-01-01) added the following checks on top of the Wine coverage:
+
+- `cargo test -p retype-app-windows --test windows_e2e -- --ignored --test-threads=1`
+  (the new ignored end-to-end agent test): starts the real `retype-win` agent with
+  `RETYPE_ALLOW_INJECTED=1`, sends virtual keys for `руддщ ` (Russian layout) and
+  then `hf,jnftn ` (English layout) through the real `WH_KEYBOARD_LL` hook into a
+  real Win32 Edit control, and verifies the field becomes `hello ` (English) and
+  then `работает ` (Russian) with the matching layout switches. It also checks
+  end-of-word early conversion without Space: `[jhjij` becomes `хорошо` and
+  `hf,jnftn` becomes `работает`. Injected events are accepted only when they carry
+  `TEST_INJECTED_MAGIC`; Retype's own injected replacement input is still ignored.
+- `cargo test -p retype-windows --test windows_runtime -- --ignored --test-threads=1`
+  (the new ignored integration test): a real Win32 top-level window with an
+  `EDIT` control on its own UI thread; foreground context, editable state,
+  `ES_PASSWORD`/`ES_READONLY` detection, Unicode `привет` injection,
+  Backspace, caret movement, `WM_INPUTLANGCHANGEREQUEST` EN↔RU switching, a full
+  `ReplacementExecutor` run (`ghbdtn` → `привет` with layout switch), snippet
+  cursor placement, clipboard round trip, `copy_selection` and typing over a
+  selection. Passed 5/5 repeated runs.
+- CLI on a real Windows desktop: `--version`, `--help`, `--diagnose`,
+  `convert`, `detect`, `translit`, `case`, `number`, `config list/get/set/
+  export/import/reset` (with confirmation prompts), `rules`, `snippets`,
+  `layouts list`, `suggestions list`, `words list`, `verify`, `sound
+  list/preview/set/reset`, `history list/convert/copy`, `diary
+  list/search/export`, `clipboard convert/case/translit`, `data status`,
+  `update keygen/check`, and `--autostart-enable/status/disable`.
+- Live agent: single-instance guard, `reload`, `restart`, `layout ru|en|next`,
+  hotkey registration and dispatch (`RegisterHotKey` + a real chord), hotkey
+  change applied by `reload`, tray `WM_COPYDATA` commands (`quit`,
+  `history-view`, `open-settings`, `restart-elevated`), and elevated restart
+  preserving a custom `--config`.
+- Shared UI: `--settings`, `history view`, `diary view`, and the `search`
+  prompt open their egui windows and close cleanly.
+- Clipboard history and clipboard diary capture the first copied text right
+  after agent start (no key press required).
+- Tray/menu: the tray icon shows the active layout code (`EN`/`RU`) and updates on
+  layout changes, all 14 menu items get the branded monochrome outline SVG icon
+  bitmaps, the first item shows `Auto-switch: on/off` (and Russian labels with
+  `ui-language = ru`), and the tooltip mirrors layout and state;
+  `WindowsKeyCapture::replace_hotkeys` reports the actually registered chords.
+- Settings/viewers follow the system light/dark theme and accent color; the settings
+  window opened from the tray and rendered the Russian UI with `ui-language = ru`.
+
+Wine exposes only the active X11 keyboard layout group, and synthetic
+`SendInput` events are intentionally ignored by the low-level hook
+(`LLKHF_INJECTED`), so physical-keyboard automatic switching through the hook
+still needs the manual matrix below. Manual matrix on Windows:
 
 1. `retype-win --diagnose`
    - layouts are listed
@@ -412,7 +467,11 @@ Dictionary files may use Hunspell `.dic` format or plain text with one word per
 line. An unreadable custom file leaves the built-in models active. No
 dictionary is downloaded by the application.
 
-Bundled models currently ship for `en`, `ru`, and `uk`. For other languages,
+Bundled models currently ship for `en`, `ru`, and `uk`. The `en` and `ru` model
+files also carry 20,000 common words each in an `[extra-words]` section, which
+only contributes plausible trigrams (the words are not treated as dictionary
+entries). This keeps wrong-layout detection working on Windows, where no
+Hunspell dictionaries are installed. For other languages,
 place a model at `~/.config/retype/models/<lang>.txt` and a layout in
 `~/.config/retype/layouts/<id>.conf`, then configure the pair and verify:
 

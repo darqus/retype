@@ -9,6 +9,9 @@ description = "Windows backend for Retype"
 [dependencies]
 retype-platform = { path = "../retype-platform" }
 
+[target.'cfg(windows)'.dev-dependencies]
+retype-agent = { path = "../retype-agent" }
+
 [target.'cfg(windows)'.dependencies]
 arboard.workspace = true
 windows-sys = { workspace = true, features = [
@@ -16,9 +19,11 @@ windows-sys = { workspace = true, features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_Com",
+    "Win32_System_Console",
     "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
     "Win32_System_Ole",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_System_Variant",
     "Win32_UI_Accessibility",

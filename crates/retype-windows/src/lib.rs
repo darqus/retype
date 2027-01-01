@@ -13,13 +13,21 @@ mod backend;
 #[cfg(windows)]
 mod capture;
 #[cfg(windows)]
+mod icons;
+#[cfg(windows)]
 mod tray;
 
 #[cfg(windows)]
-pub use backend::{initialize_com, open_url, restart_elevated, WindowsPlatform};
+pub use backend::{
+    hide_owned_console, initialize_com, open_url, restart_elevated, WindowsPlatform,
+};
 #[cfg(windows)]
 pub use capture::{
     WindowsKeyCapture, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,
+    TEST_INJECTED_MAGIC,
 };
 #[cfg(windows)]
-pub use tray::{send_command, start as start_tray};
+pub use tray::{
+    auto_switch_enabled, send_command, set_auto_switch_state, set_layout_label, set_ui_language,
+    start as start_tray,
+};

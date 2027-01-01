@@ -56,6 +56,32 @@ pub fn initialize_com() {
     });
 }
 
+/// Hide the console window when this process is its only user.
+///
+/// Started from Explorer, the Start Menu, or autostart, Windows creates a
+/// console window just for Retype; hiding it keeps the tray agent without a
+/// console on screen. When launched from a terminal the console belongs to the
+/// shell too, so the window and its log output stay visible.
+pub fn hide_owned_console() {
+    use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+
+    // SAFETY: both calls only inspect the console attached to this process;
+    // the buffer is valid for the length passed and the window handle is
+    // checked before use.
+    unsafe {
+        let window = GetConsoleWindow();
+        if window.is_null() {
+            return;
+        }
+        let mut processes = [0u32; 2];
+        let count = GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32);
+        if count == 1 {
+            ShowWindow(window, SW_HIDE);
+        }
+    }
+}
+
 /// Windows platform handle.
 #[derive(Debug, Default)]
 pub struct WindowsPlatform;
@@ -170,7 +196,10 @@ impl WindowsPlatform {
 }
 
 /// Restart Retype elevated through the UAC prompt.
-pub fn restart_elevated() -> Result<()> {
+///
+/// The custom `--config` path, when used, is passed to the elevated process
+/// as well so it keeps reading the same settings.
+pub fn restart_elevated(config_path: Option<&std::path::Path>) -> Result<()> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
@@ -179,7 +208,17 @@ pub fn restart_elevated() -> Result<()> {
     let operation = wide("runas");
     // The new process may start before this one releases the single-instance
     // mutex; `--elevated` makes it retry the guard briefly instead of exiting.
-    let parameters = wide("--elevated");
+    let mut parameters = String::from("--elevated");
+    if let Some(path) = config_path {
+        let raw = path.to_string_lossy();
+        if raw.contains([' ', '\t', '"']) {
+            let escaped = raw.replace('"', "\\\"");
+            parameters.push_str(&format!(" --config \"{escaped}\""));
+        } else {
+            parameters.push_str(&format!(" --config {raw}"));
+        }
+    }
+    let parameters = wide(&parameters);
     // SAFETY: every pointer is a NUL-terminated wide string (or null) that
     // outlives the call.
     let result = unsafe {

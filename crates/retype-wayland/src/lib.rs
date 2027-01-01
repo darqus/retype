@@ -5,6 +5,7 @@
 //! It requires explicit user-granted access to `/dev/input` and `/dev/uinput`.
 
 #![warn(clippy::undocumented_unsafe_blocks)]
+#![cfg(target_os = "linux")]
 
 pub mod access;
 pub mod backend;

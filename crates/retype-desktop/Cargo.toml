@@ -24,4 +24,8 @@ retype-startup = { path = "../retype-startup" }
 
 [target.'cfg(windows)'.dependencies]
 retype-windows = { path = "../retype-windows" }
-windows-sys = { workspace = true, features = ["Win32_System_Time"] }
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_Time",
+] }

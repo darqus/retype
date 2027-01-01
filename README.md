@@ -51,13 +51,17 @@ it in the target language, and switches your keyboard — without breaking your 
 | --- | --- | --- |
 | **Linux / X11** | Native X11 backend | ✅ Working: capture → detect → safe replacement → injected-event suppression, exclusions, hotkeys, tray, floating indicator, autostart, settings, and best-effort secure-input handling |
 | **Linux / Wayland** | Opt-in `evdev`/`uinput` backend; X11/XWayland & portal fallbacks | ✅ Runtime-exercised on GNOME: observation-mode replacement, bounded keyboard grabs with ordered replay, paste or layout-switch injection, terminal detection, and an optional GNOME Shell bridge for exact per-window layout and window identity |
-| **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Cross-built and exercised under Wine 10 (CLI, config/rules/snippets, autostart registry, key capture with Shift/Caps Lock/Russian, Unicode injection/backspace/caret, secure/read-only field checks, shared settings/history/diary UI startup); shares the tested Rust core, but not yet runtime-tested on real Windows hardware |
+| **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Runtime-exercised on a real Windows desktop: CLI, config/rules/snippets, autostart registry, layout enumeration and switching, Unicode injection/backspace/caret, full `ghbdtn` → `привет` replacement on a Win32 Edit control, full agent E2E in both directions (`руддщ ` → `hello ` and `hf,jnftn ` → `работает `) through the real low-level hook with test-tagged synthetic input, clipboard history and diary capture, settings/history/diary/search windows, branded tray icon and menu with live auto-switch state, tray commands, `RegisterHotKey` chords, live `reload`/`restart`/`layout`, elevated restart preserving `--config`, and single-instance guarding. Physical-keyboard automatic switching through the low-level hook still awaits the manual hardware matrix |
 | **macOS 12+** | CGEventTap, TIS, CGEvent injection, AX context | 🟡 Cross-built with `aarch64-apple-darwin`; shares the tested Rust core and supports configured pairs/dictionaries, settings UI, clipboard history/diary, sounds, hotkeys, selection tools, menu actions, and the same CLI set as Windows. Not yet runtime-tested on real macOS hardware |
 
 **Honest limitations:**
 
-- Windows and macOS shells still need real-hardware runtime matrices and signed
-  packages. All three platforms share the switching core, hotkeys, selection
+- Windows has been exercised on a real Windows desktop (including the shared
+  UI windows and the replacement executor against a real Edit control), but
+  physical-keyboard automatic switching through the low-level hook still needs
+  the manual matrix in [`docs/TESTING.md`](docs/TESTING.md), and signed
+  packages remain a release step. macOS still needs real-hardware runtime
+  testing. All three platforms share the switching core, hotkeys, selection
   tools, tray/menu actions, autostart, updates, sounds, CLI, and the egui
   settings/history/diary windows (`retype-desktop`); the floating X11 layout
   indicator remains X11-only.
@@ -123,8 +127,15 @@ supports `run`, `--diagnose`, `--config <path>`, text tools, `config`,
 saved in the shared window can be reloaded into a running agent (including
 detector and hotkey changes); restarting the agent is also available from the
 settings window. The Windows shell is verified
-by the Windows-target test suite and Wine runtime checks, but is not yet
-runtime-tested on real Windows hardware.
+by the Windows-target test suite, Wine runtime checks, and the ignored native
+desktop test:
+
+```powershell
+cargo test -p retype-windows --test windows_runtime -- --ignored --test-threads=1
+```
+
+Physical-keyboard automatic switching still needs the manual matrix in
+[`docs/TESTING.md`](docs/TESTING.md).
 
 ### macOS (build from source)
 

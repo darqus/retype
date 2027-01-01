@@ -286,7 +286,11 @@ pub fn run_verify_command(path: Option<&Path>) -> ExitCode {
                 continue;
             }
             checked += 1;
-            if detector.models()[typed_lang_idx].has_word(&typed) {
+            // A pair where both forms are real words (e.g. "here" / "руку")
+            // is intentionally left alone by the detector.
+            if detector.models()[typed_lang_idx].has_word(&typed)
+                || detector.models()[typed_lang_idx].has_common_word(&typed)
+            {
                 continue;
             }
             if detector.decide(&typed, word, typed_lang_idx, word_lang_idx, true)
@@ -312,7 +316,9 @@ pub fn run_verify_command(path: Option<&Path>) -> ExitCode {
                 None => continue,
             };
             checked += 1;
-            if detector.models()[word_lang_idx].has_word(&converted) {
+            if detector.models()[word_lang_idx].has_word(&converted)
+                || detector.models()[word_lang_idx].has_common_word(&converted)
+            {
                 continue;
             }
             if detector.decide(word, &converted, typed_lang_idx, word_lang_idx, true)

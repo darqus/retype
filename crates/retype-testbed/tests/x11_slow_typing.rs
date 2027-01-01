@@ -12,6 +12,8 @@
 //! Needs `Xvfb`, `xterm` and `xdotool`, and a built daemon:
 //! `cargo build -p retype-app && cargo test -p retype-testbed -- --ignored`.
 
+#![cfg(target_os = "linux")]
+
 use std::path::Path;
 use std::process::Command;
 

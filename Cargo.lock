@@ -2801,6 +2801,7 @@ dependencies = [
  "retype-startup",
  "retype-update",
  "retype-windows",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2913,6 +2914,7 @@ name = "retype-windows"
 version = "0.1.2"
 dependencies = [
  "arboard",
+ "retype-agent",
  "retype-platform",
  "windows-sys 0.61.2",
 ]

@@ -939,6 +939,78 @@ mod tests {
     }
 
     #[test]
+    fn switches_a_wrong_layout_word_with_punctuation_keys() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        let action = typed(&mut agent, "hf,jnftn ");
+        assert_eq!(
+            action,
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "hf,jnftn ".into(),
+                converted: "работает ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+        assert_eq!(agent.active_language().as_deref(), Some("ru"));
+    }
+
+    #[test]
+    fn switches_a_wrong_layout_word_starting_with_a_punctuation_key() {
+        // `[` is `х` on the Russian layout: "[jhjij " is "хорошо ".
+        let mut agent = Agent::new(ExclusionSet::default());
+        let action = typed(&mut agent, "[jhjij ");
+        assert_eq!(
+            action,
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "[jhjij ".into(),
+                converted: "хорошо ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+        assert_eq!(agent.active_language().as_deref(), Some("ru"));
+    }
+
+    #[test]
+    fn early_switch_converts_a_known_word_at_the_end() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_early_switch(true);
+        let action = typed(&mut agent, "[jhjij");
+        assert_eq!(
+            action,
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "[jhjij".into(),
+                converted: "хорошо".into(),
+                early: true,
+                cursor_from_end: None,
+            }
+        );
+        assert_eq!(agent.active_language().as_deref(), Some("ru"));
+    }
+
+    #[test]
+    fn early_switch_uses_the_bundled_common_words() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_early_switch(true);
+        let mut switches = Vec::new();
+        for c in "hf,jnftn".chars() {
+            if let AgentAction::Switch {
+                typed, converted, ..
+            } = agent.on_key(press(Key::Char(c)))
+            {
+                switches.push((typed, converted));
+            }
+        }
+        // "hf,jn" is "работ"; the remaining keys complete "работает" after
+        // the layout switch.
+        assert_eq!(switches, [("hf,jn".to_string(), "работ".to_string())]);
+        assert_eq!(agent.active_language().as_deref(), Some("ru"));
+    }
+
+    #[test]
     fn switches_every_word_of_a_multi_word_run() {
         let mut agent = Agent::new(ExclusionSet::default());
         let mut switches = Vec::new();

@@ -40,6 +40,9 @@ pub const HOTKEY_MOD_WIN: u32 = 0x0008;
 pub(crate) static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
 /// Replacement hotkey list waiting for the hook thread to pick it up.
 static HOTKEYS_UPDATE: Mutex<Option<Vec<(String, u32, u32)>>> = Mutex::new(None);
+/// Reply channel filled by the hook thread with the hotkeys that actually
+/// registered after a replacement request.
+static HOTKEYS_REPLY: Mutex<Option<mpsc::Sender<Vec<String>>>> = Mutex::new(None);
 /// Posted to the hook thread to re-register global hotkeys.
 const WM_REPLACE_HOTKEYS: u32 = WM_APP + 10;
 /// Set when the owner asked the hook thread to stop.
@@ -57,6 +60,27 @@ const META: u8 = 8;
 /// Whether the user pressed a key that the agent has not handled yet.
 pub(crate) fn input_pending() -> bool {
     PENDING.load(Ordering::SeqCst) > 0
+}
+
+/// Extra-info marker for synthetic input from the end-to-end test harness.
+pub const TEST_INJECTED_MAGIC: usize = 0x5245_5459_5445_5354;
+
+/// Whether synthetic input is opt-in for automated end-to-end checks.
+///
+/// Production agents always ignore injected events (otherwise Retype would
+/// process its own replacement input). `RETYPE_ALLOW_INJECTED=1` only accepts
+/// injected events carrying [`TEST_INJECTED_MAGIC`], so Retype's own
+/// `SendInput` calls still stay invisible to the hook.
+fn allow_injected(extra_info: usize) -> bool {
+    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let allowed =
+        *ALLOWED.get_or_init(|| std::env::var("RETYPE_ALLOW_INJECTED").as_deref() == Ok("1"));
+    allowed && extra_info == TEST_INJECTED_MAGIC
+}
+
+fn debug_enabled() -> bool {
+    static DEBUG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DEBUG.get_or_init(|| std::env::var_os("RETYPE_DEBUG").is_some())
 }
 
 /// A running low-level keyboard hook.
@@ -80,8 +104,12 @@ impl WindowsKeyCapture {
     pub fn start_with_hotkeys(hotkeys: Vec<(String, u32, u32)>) -> Result<Self> {
         STOP.store(false, Ordering::SeqCst);
         PENDING.store(0, Ordering::SeqCst);
+        MODIFIERS.store(0, Ordering::SeqCst);
         if let Ok(mut pending) = HOTKEYS_UPDATE.lock() {
             *pending = None;
+        }
+        if let Ok(mut reply) = HOTKEYS_REPLY.lock() {
+            *reply = None;
         }
         let (sender, receiver) = mpsc::channel();
         *SENDER
@@ -135,11 +163,20 @@ impl WindowsKeyCapture {
                         let mut message: MSG = std::mem::zeroed();
                         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
                             if message.message == WM_REPLACE_HOTKEYS {
-                                if let Ok(mut pending) = HOTKEYS_UPDATE.lock() {
-                                    if let Some(next) = pending.take() {
-                                        unregister_hotkeys(&hotkey_names);
-                                        current_hotkeys = next;
-                                        hotkey_names = register_hotkeys(&current_hotkeys);
+                                let next = HOTKEYS_UPDATE
+                                    .lock()
+                                    .ok()
+                                    .and_then(|mut pending| pending.take());
+                                if let Some(next) = next {
+                                    unregister_hotkeys(&hotkey_names);
+                                    current_hotkeys = next;
+                                    hotkey_names = register_hotkeys(&current_hotkeys);
+                                    let registered: Vec<String> =
+                                        hotkey_names.values().cloned().collect();
+                                    if let Ok(mut reply) = HOTKEYS_REPLY.lock() {
+                                        if let Some(sender) = reply.take() {
+                                            let _ = sender.send(registered);
+                                        }
                                     }
                                 }
                                 continue;
@@ -208,7 +245,10 @@ impl WindowsKeyCapture {
     ///
     /// The hook thread picks the new list up through a posted message.
     pub fn replace_hotkeys(&mut self, hotkeys: Vec<(String, u32, u32)>) -> Result<()> {
-        self.registered_hotkeys = hotkeys.iter().map(|(id, _, _)| id.clone()).collect();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        *HOTKEYS_REPLY
+            .lock()
+            .map_err(|_| PlatformError::new("keyboard hook state is poisoned"))? = Some(reply_tx);
         *HOTKEYS_UPDATE
             .lock()
             .map_err(|_| PlatformError::new("keyboard hook state is poisoned"))? = Some(hotkeys);
@@ -216,8 +256,16 @@ impl WindowsKeyCapture {
         // custom message carries no pointer payload.
         let posted = unsafe { PostThreadMessageW(self.thread_id, WM_REPLACE_HOTKEYS, 0, 0) };
         if posted == 0 {
+            if let Ok(mut reply) = HOTKEYS_REPLY.lock() {
+                *reply = None;
+            }
             return Err(PlatformError::new("cannot update the Windows hotkeys"));
         }
+        // Wait for the hook thread's actual registration result; a chord that
+        // another application owns must not be swallowed by the agent.
+        self.registered_hotkeys = reply_rx
+            .recv_timeout(std::time::Duration::from_millis(500))
+            .unwrap_or_default();
         Ok(())
     }
 
@@ -227,6 +275,20 @@ impl WindowsKeyCapture {
             .recv()
             .map(take_event)
             .map_err(|_| PlatformError::new("the keyboard hook stopped"))
+    }
+
+    /// Wait for the next input event, or return `None` when `timeout` expires.
+    ///
+    /// Lets the shell refresh foreground context, secure-input state, and
+    /// clipboard capture while the user is idle.
+    pub fn next_event_timeout(&self, timeout: std::time::Duration) -> Result<Option<InputEvent>> {
+        match self.receiver.recv_timeout(timeout) {
+            Ok(event) => Ok(Some(take_event(event))),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(PlatformError::new("the keyboard hook stopped"))
+            }
+        }
     }
 
     /// Take a queued event without blocking.
@@ -249,6 +311,7 @@ impl WindowsKeyCapture {
             *sender = None;
         }
         PENDING.store(0, Ordering::SeqCst);
+        MODIFIERS.store(0, Ordering::SeqCst);
     }
 }
 
@@ -320,7 +383,8 @@ impl Drop for WindowsKeyCapture {
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam as *const KBDLLHOOKSTRUCT);
-        if info.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED) == 0 {
+        let injected = info.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED) != 0;
+        if !injected || allow_injected(info.dwExtraInfo) {
             let message = wparam as u32;
             let pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
             let released = message == WM_KEYUP || message == WM_SYSKEYUP;
@@ -328,6 +392,13 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 let vk = info.vkCode as u16;
                 update_modifiers(vk, pressed);
                 let event = make_event(vk, info.scanCode, pressed);
+                if debug_enabled() {
+                    eprintln!(
+                        "retype: raw key {vk} {} {}",
+                        if pressed { "down" } else { "up" },
+                        if injected { "injected" } else { "user" }
+                    );
+                }
                 if pressed {
                     PENDING.fetch_add(1, Ordering::SeqCst);
                 }
@@ -354,7 +425,8 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam as *const MSLLHOOKSTRUCT);
-        if info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) == 0
+        let injected = info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) != 0;
+        if (!injected || allow_injected(info.dwExtraInfo))
             && matches!(
                 wparam as u32,
                 WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN

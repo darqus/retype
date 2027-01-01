@@ -303,7 +303,9 @@ impl Default for Config {
             // feature is opt-in until the platform can suppress or serialize
             // the original arrow event. It is safe on Wayland/evdev backends.
             arrow_undo: false,
-            early_switch: false,
+            // Switch as soon as the word is complete instead of waiting for
+            // Space, so a word typed right before Enter/Send still converts.
+            early_switch: true,
             selection_layout: true,
             ignore_hotkeys_paused: false,
             update_check: false,
@@ -1713,11 +1715,11 @@ exclude-folder = /opt/games
     }
 
     #[test]
-    fn early_switch_is_opt_in_and_round_trips() {
+    fn early_switch_defaults_on_and_round_trips() {
         let mut config = Config::default();
-        assert!(!config.early_switch);
-        config.set("early-switch", "true").unwrap();
-        assert!(Config::parse(&config.to_text()).unwrap().early_switch);
+        assert!(config.early_switch);
+        config.set("early-switch", "false").unwrap();
+        assert!(!Config::parse(&config.to_text()).unwrap().early_switch);
     }
 
     #[test]

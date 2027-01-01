@@ -24,14 +24,15 @@ mod app {
     use retype_desktop::text_history;
     use retype_desktop::SecureFlag;
     use retype_platform::{
-        AppContextProvider, Clipboard as _, HotkeyChord, InputEvent, Key, KeyCapture,
-        LayoutController, PlatformError, SecureInputProvider, TextInjector,
+        AppContextProvider, Clipboard as _, HotkeyChord, InputEvent, Key, LayoutController,
+        PlatformError, SecureInputProvider, TextInjector,
     };
     use retype_sound as sound;
     use retype_startup::instance::{InstanceError, InstanceGuard};
     use retype_windows::{
-        open_url, restart_elevated, WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT,
-        HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,
+        open_url, restart_elevated, set_auto_switch_state, set_layout_label, set_ui_language,
+        WindowsKeyCapture, WindowsPlatform, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT,
+        HOTKEY_MOD_WIN,
     };
 
     const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -352,6 +353,17 @@ mod app {
             .iter()
             .filter_map(|id| hotkey_chord(&config, id))
             .collect();
+        set_auto_switch_state(config.auto_switch);
+        set_ui_language(config.ui_language.as_str());
+        // Seed the tray icon with the configured layout, then refine it with
+        // the real OS layout before the icon is created.
+        set_layout_label(&config.layout_a);
+        if let Ok(active) = platform.active_layout() {
+            if let Some(language) = active.language {
+                agent.set_active_layout(&language);
+                set_layout_label(&language);
+            }
+        }
         if let Err(error) = retype_windows::start_tray() {
             eprintln!("retype: tray unavailable: {error}");
         }
@@ -373,17 +385,8 @@ mod app {
                 );
             }
         }
-        if let Ok(active) = platform.active_layout() {
-            if let Some(language) = active.language {
-                agent.set_active_layout(&language);
-            }
-        }
-
-        let mut last_context_check = Instant::now() - Duration::from_secs(1);
         let mut last_window = platform.foreground_window_id();
         let mut warned_elevated = false;
-        let mut elevated = false;
-        let mut editable = true;
         let mut pause_held = false;
         let mut layout_memory = LayoutMemory::default();
         let mut restart_agent = false;
@@ -392,8 +395,19 @@ mod app {
         let mut diary_capture = text_history::DiaryCapture::default();
         let mut word_offer: Option<WordOffer> = None;
         let secure_flag = SecureFlag::new();
-        // Fail closed until the first foreground check completes.
-        secure_flag.set(true);
+        // Check the foreground context before starting background capture so
+        // the clipboard history and diary know the real secure-input state
+        // immediately instead of staying paused until the first key press.
+        let (mut editable, mut elevated) = refresh_context(
+            &mut platform,
+            &mut agent,
+            &config,
+            &mut layout_memory,
+            &mut diary_capture,
+            &secure_flag,
+            &mut warned_elevated,
+        );
+        let mut last_context_check = Instant::now();
         let capture_pause = Arc::new(AtomicU64::new(0));
         let history_state = if config.clipboard_history {
             let history = Arc::new(Mutex::new(text_history::load_history(&config)));
@@ -419,7 +433,25 @@ mod app {
         }
 
         loop {
-            let event = match capture.next_input()? {
+            // Wait for input, but wake up regularly so the foreground context,
+            // secure-input state, and clipboard capture stay current while
+            // the user is idle or only using the mouse.
+            let Some(input) = capture.next_event_timeout(Duration::from_millis(100))? else {
+                if last_context_check.elapsed() >= Duration::from_millis(250) {
+                    last_context_check = Instant::now();
+                    (editable, elevated) = refresh_context(
+                        &mut platform,
+                        &mut agent,
+                        &config,
+                        &mut layout_memory,
+                        &mut diary_capture,
+                        &secure_flag,
+                        &mut warned_elevated,
+                    );
+                }
+                continue;
+            };
+            let event = match input {
                 InputEvent::Key(event) => event,
                 InputEvent::Hotkey(id) => {
                     if id == "clipboard-history" || id == "history-view" {
@@ -453,7 +485,7 @@ mod app {
                     match outcome {
                         HotkeyOutcome::Continue => continue,
                         HotkeyOutcome::Quit => break,
-                        HotkeyOutcome::RestartElevated => match restart_elevated() {
+                        HotkeyOutcome::RestartElevated => match restart_elevated(config_path) {
                             Ok(()) => break,
                             Err(error) => {
                                 eprintln!("retype: {error}");
@@ -492,38 +524,15 @@ mod app {
             }
             if window_changed || last_context_check.elapsed() >= Duration::from_millis(250) {
                 last_context_check = Instant::now();
-                if let Ok(app) = platform.foreground() {
-                    agent.set_context(&app);
-                    diary_capture
-                        .set_context(app.process_name.as_deref(), app.window_title.as_deref());
-                    restore_app_layout(
-                        &config,
-                        &mut layout_memory,
-                        app.process_id,
-                        &mut platform,
-                        &mut agent,
-                    );
-                }
-                // Fail closed when secure-input state cannot be read.
-                let secure_now = platform.is_secure().unwrap_or(true);
-                agent.set_secure(secure_now);
-                secure_flag.set(secure_now);
-                editable = platform.focused_is_editable().unwrap_or(true);
-                if !editable {
-                    agent.reset();
-                }
-                // A higher integrity level blocks both capture and injection.
-                elevated = platform.foreground_is_elevated().unwrap_or(true)
-                    && !platform.current_is_elevated();
-                if elevated && !warned_elevated {
-                    eprintln!(
-                        "retype: the foreground application is elevated; \
-                         run retype-win as administrator to handle it"
-                    );
-                    warned_elevated = true;
-                } else if !elevated {
-                    warned_elevated = false;
-                }
+                (editable, elevated) = refresh_context(
+                    &mut platform,
+                    &mut agent,
+                    &config,
+                    &mut layout_memory,
+                    &mut diary_capture,
+                    &secure_flag,
+                    &mut warned_elevated,
+                );
             }
 
             // An unbound Pause switches to the next layout, like the original
@@ -549,10 +558,14 @@ mod app {
                 continue;
             }
 
-            if event.pressed && matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
+            // Keep the agent's active layout in sync with the OS on every key
+            // press: the user may switch the layout manually, and early
+            // switching needs the exact layout before the word ends.
+            if event.pressed {
                 if let Ok(active) = platform.active_layout() {
                     if let Some(language) = active.language {
                         agent.set_active_layout(&language);
+                        set_layout_label(&language);
                     }
                 }
             }
@@ -569,6 +582,19 @@ mod app {
             } else {
                 agent.on_key(event)
             };
+            if std::env::var_os("RETYPE_DEBUG").is_some() {
+                match &action {
+                    AgentAction::Switch {
+                        target_language, ..
+                    } => {
+                        eprintln!("retype: action switch target={target_language}");
+                    }
+                    AgentAction::SwitchLayout { target_language } => {
+                        eprintln!("retype: action switch-layout target={target_language}");
+                    }
+                    AgentAction::None => {}
+                }
+            }
             match &action {
                 AgentAction::Switch {
                     target_language,
@@ -586,6 +612,8 @@ mod app {
                     )?;
                     if outcome != ReplacementOutcome::Replaced {
                         reset_agent_to_actual(&mut platform, &mut agent);
+                    } else {
+                        set_layout_label(target_language);
                     }
                 }
                 AgentAction::SwitchLayout { target_language } => {
@@ -595,7 +623,10 @@ mod app {
                         .find(|layout| layout.language.as_deref() == Some(target_language.as_str()))
                     {
                         match platform.set_layout(&layout.id) {
-                            Ok(()) => agent.set_active_layout(target_language),
+                            Ok(()) => {
+                                agent.set_active_layout(target_language);
+                                set_layout_label(target_language);
+                            }
                             Err(error) => eprintln!("retype: {error}"),
                         }
                     }
@@ -645,6 +676,7 @@ mod app {
             .and_then(|layout| layout.language)
         {
             fresh_agent.set_active_layout(&language);
+            set_layout_label(&language);
         }
         *agent = fresh_agent;
         text_history::configure_diary(diary, &fresh);
@@ -660,7 +692,55 @@ mod app {
                 .collect();
         }
         *config = fresh;
+        set_auto_switch_state(config.auto_switch);
+        set_ui_language(config.ui_language.as_str());
         eprintln!("retype: configuration reloaded");
+    }
+
+    /// Refresh foreground application, layout, secure-input, editable, and
+    /// elevation state; returns `(editable, elevated)`.
+    #[allow(clippy::too_many_arguments)]
+    fn refresh_context(
+        platform: &mut WindowsPlatform,
+        agent: &mut Agent,
+        config: &Config,
+        layout_memory: &mut LayoutMemory,
+        diary_capture: &mut text_history::DiaryCapture,
+        secure_flag: &SecureFlag,
+        warned_elevated: &mut bool,
+    ) -> (bool, bool) {
+        if let Ok(app) = platform.foreground() {
+            agent.set_context(&app);
+            diary_capture.set_context(app.process_name.as_deref(), app.window_title.as_deref());
+            restore_app_layout(config, layout_memory, app.process_id, platform, agent);
+        }
+        if let Ok(active) = platform.active_layout() {
+            if let Some(language) = active.language {
+                agent.set_active_layout(&language);
+                set_layout_label(&language);
+            }
+        }
+        // Fail closed when secure-input state cannot be read.
+        let secure_now = platform.is_secure().unwrap_or(true);
+        agent.set_secure(secure_now);
+        secure_flag.set(secure_now);
+        let editable = platform.focused_is_editable().unwrap_or(true);
+        if !editable {
+            agent.reset();
+        }
+        // A higher integrity level blocks both capture and injection.
+        let elevated =
+            platform.foreground_is_elevated().unwrap_or(true) && !platform.current_is_elevated();
+        if elevated && !*warned_elevated {
+            eprintln!(
+                "retype: the foreground application is elevated; \
+                 run retype-win as administrator to handle it"
+            );
+            *warned_elevated = true;
+        } else if !elevated {
+            *warned_elevated = false;
+        }
+        (editable, elevated)
     }
 
     fn reset_agent_to_actual(platform: &mut WindowsPlatform, agent: &mut Agent) {
@@ -671,6 +751,7 @@ mod app {
         agent.reset();
         if let Some(language) = language {
             agent.set_active_layout(&language);
+            set_layout_label(&language);
         }
     }
 
@@ -711,6 +792,7 @@ mod app {
                 {
                     if let Some(language) = layout.language {
                         agent.set_active_layout(&language);
+                        set_layout_label(&language);
                     }
                 }
             }
@@ -745,6 +827,7 @@ mod app {
             Ok(()) => {
                 if let Some(language) = &layout.language {
                     agent.set_active_layout(language);
+                    set_layout_label(language);
                     if let Some(event) = layout_sound(language) {
                         sound::play(event);
                     }
@@ -838,6 +921,7 @@ mod app {
                 // The hook supervisor gave up: stop guessing but keep the tray
                 // and manual actions available.
                 agent.set_auto_switch(false);
+                set_auto_switch_state(false);
                 eprintln!("retype: automatic switching is off");
                 return Ok(HotkeyOutcome::Continue);
             }
@@ -988,6 +1072,9 @@ mod app {
                 "retype: automatic switching {}",
                 if agent.auto_switch() { "on" } else { "off" }
             );
+        }
+        if id == "toggle-auto-switch" {
+            set_auto_switch_state(agent.auto_switch());
         }
         Ok(HotkeyOutcome::Continue)
     }
@@ -1619,6 +1706,11 @@ fn main() {
         }
     };
     retype_desktop::set_config_path(config_path.as_deref());
+    if matches!(args.first().map(String::as_str), None | Some("run")) {
+        // Started from a shortcut, Start Menu, or autostart there is no
+        // terminal to keep; hide the console that Windows created for us.
+        retype_windows::hide_owned_console();
+    }
     let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
         None | Some("run") => app::run(config_path.as_deref(), elevated),
         Some("--diagnose") | Some("diagnose") => app::diagnose(config_path.as_deref()),

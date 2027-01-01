@@ -403,6 +403,25 @@ mod tests {
     }
 
     #[test]
+    fn common_russian_word_switches_without_system_dictionary() {
+        use retype_core::detect::Decision;
+        use retype_core::layout::{default_pair, ConversionMode};
+        let detector = detector_for_languages(&["en", "ru"], &HashMap::new());
+        let pair = default_pair();
+        let typed = "hf,jnftn";
+        let converted = pair
+            .convert_from(typed, "en", ConversionMode::Strict)
+            .unwrap();
+        assert_eq!(converted, "работает");
+        let en = detector.lang_index("en").unwrap();
+        let ru = detector.lang_index("ru").unwrap();
+        assert_eq!(
+            detector.decide(typed, &converted, en, ru, true),
+            Decision::Switch { target: ru }
+        );
+    }
+
+    #[test]
     fn detector_has_both_languages() {
         let detector = detector_for_languages(&["en", "ru"], &HashMap::new());
         assert!(detector.lang_index("en").is_some());

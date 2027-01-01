@@ -5,26 +5,30 @@
 //! hotkeys.
 
 use std::mem;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{mpsc, Mutex};
 use std::thread;
 
 use retype_platform::{InputEvent, PlatformError, Result};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    FindWindowW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW, PostQuitMessage,
-    RegisterClassW, SendMessageTimeoutW, SetForegroundWindow, TrackPopupMenu, TranslateMessage,
-    IDI_APPLICATION, MF_STRING, MSG, SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP,
-    WNDCLASSW,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, LoadIconW, PostMessageW,
+    PostQuitMessage, RegisterClassW, SendMessageTimeoutW, SetForegroundWindow, SetMenuItemBitmaps,
+    TrackPopupMenu, TranslateMessage, HMENU, IDI_APPLICATION, MF_BITMAP, MF_STRING, MSG,
+    SMTO_ABORTIFHUNG, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CONTEXTMENU, WM_COPYDATA,
+    WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
 };
 
 use crate::capture::SENDER;
+use crate::icons::{self, MenuIcon};
 
 const TRAY_ID: u32 = 1;
 /// `dwData` marker for control commands sent to the tray window.
@@ -44,6 +48,166 @@ const MENU_CONVERT_CLIPBOARD: usize = 11;
 const MENU_SEARCH: usize = 12;
 const MENU_RELOAD: usize = 13;
 const MENU_RESTART: usize = 14;
+
+/// The auto-switch state shown in the tray menu and tooltip.
+static AUTO_SWITCH_ENABLED: AtomicBool = AtomicBool::new(true);
+/// Interface language for the tray menu and tooltip (0 = English, 1 = Russian).
+static UI_LANGUAGE: AtomicU8 = AtomicU8::new(0);
+/// Active layout language tag shown on the tray icon (`en`, `ru`, ...).
+static LAYOUT_LABEL: Mutex<Option<String>> = Mutex::new(None);
+
+fn layout_code() -> String {
+    LAYOUT_LABEL
+        .lock()
+        .ok()
+        .and_then(|label| label.clone())
+        .filter(|label| !label.is_empty())
+        .map(|label| label.to_uppercase())
+        .unwrap_or_else(|| "RT".to_string())
+}
+
+/// Set the layout shown on the tray icon, for example `en` or `ru`.
+pub fn set_layout_label(language: &str) {
+    let label = language.trim().to_ascii_lowercase();
+    let label = if label.is_empty() || label == "?" {
+        None
+    } else {
+        Some(label)
+    };
+    let changed = LAYOUT_LABEL.lock().ok().is_some_and(|mut current| {
+        let changed = *current != label;
+        *current = label.clone();
+        changed
+    });
+    if changed {
+        update_tray_icon();
+        update_tray_tip(auto_switch_enabled());
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiLanguage {
+    En,
+    Ru,
+}
+
+fn ui_language() -> UiLanguage {
+    if UI_LANGUAGE.load(Ordering::SeqCst) == 1 {
+        UiLanguage::Ru
+    } else {
+        UiLanguage::En
+    }
+}
+
+/// Set the tray interface language (`en` or `ru`).
+pub fn set_ui_language(language: &str) {
+    let value = u8::from(!language.trim().eq_ignore_ascii_case("en"));
+    if UI_LANGUAGE.swap(value, Ordering::SeqCst) != value {
+        update_tray_tip(auto_switch_enabled());
+    }
+}
+
+fn tr(language: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
+    match language {
+        UiLanguage::En => en,
+        UiLanguage::Ru => ru,
+    }
+}
+
+/// Whether automatic switching is currently enabled, as last reported by the
+/// agent.
+pub fn auto_switch_enabled() -> bool {
+    AUTO_SWITCH_ENABLED.load(Ordering::SeqCst)
+}
+
+/// Update the auto-switch state shown in the tray icon, menu, and tooltip.
+pub fn set_auto_switch_state(enabled: bool) {
+    let changed = AUTO_SWITCH_ENABLED.swap(enabled, Ordering::SeqCst) != enabled;
+    if changed {
+        update_tray_icon();
+        update_tray_tip(enabled);
+    }
+}
+
+fn toggle_label(enabled: bool) -> &'static str {
+    match (ui_language(), enabled) {
+        (UiLanguage::En, true) => "Auto-switch: on",
+        (UiLanguage::En, false) => "Auto-switch: off",
+        (UiLanguage::Ru, true) => "Автопереключение: вкл",
+        (UiLanguage::Ru, false) => "Автопереключение: выкл",
+    }
+}
+
+fn tray_tip(enabled: bool) -> String {
+    let language = ui_language();
+    format!(
+        "Retype - {} - {} {}",
+        layout_code(),
+        tr(language, "auto-switch", "автопереключение"),
+        if enabled {
+            tr(language, "on", "вкл")
+        } else {
+            tr(language, "off", "выкл")
+        }
+    )
+}
+
+fn update_tray_icon() {
+    let class = wide("RetypeTrayWindow");
+    let title = wide("Retype");
+    // SAFETY: both pointers are NUL-terminated UTF-16 strings that outlive
+    // the call.
+    let window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+    if window.is_null() {
+        return;
+    }
+    let Some(icon) = icons::tray_icon(&layout_code(), auto_switch_enabled()) else {
+        return;
+    };
+    // SAFETY: NOTIFYICONDATAW is a plain C struct that is safe to zero.
+    let mut data: NOTIFYICONDATAW = unsafe { mem::zeroed() };
+    data.cbSize = mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = window;
+    data.uID = TRAY_ID;
+    data.uFlags = NIF_ICON;
+    data.hIcon = icon;
+    // SAFETY: `data` describes this process's tray icon and stays alive for
+    // the synchronous shell call, which copies the icon.
+    unsafe {
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+        DestroyIcon(icon);
+    }
+}
+
+fn fill_tip(data: &mut NOTIFYICONDATAW, text: &str) {
+    let wide = wide(text);
+    for (slot, value) in data.szTip.iter_mut().zip(wide.iter()) {
+        *slot = *value;
+    }
+}
+
+fn update_tray_tip(enabled: bool) {
+    let class = wide("RetypeTrayWindow");
+    let title = wide("Retype");
+    // SAFETY: both pointers are NUL-terminated UTF-16 strings that outlive
+    // the call.
+    let window = unsafe { FindWindowW(class.as_ptr(), title.as_ptr()) };
+    if window.is_null() {
+        return;
+    }
+    // SAFETY: NOTIFYICONDATAW is a plain C struct that is safe to zero.
+    let mut data: NOTIFYICONDATAW = unsafe { mem::zeroed() };
+    data.cbSize = mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = window;
+    data.uID = TRAY_ID;
+    data.uFlags = NIF_TIP;
+    fill_tip(&mut data, &tray_tip(enabled));
+    // SAFETY: `data` describes this process's tray icon and stays alive for
+    // the synchronous shell call.
+    unsafe {
+        Shell_NotifyIconW(NIM_MODIFY, &data);
+    }
+}
 
 /// Send a control command (`reload`, `restart`, `switch-layout ...`) to the
 /// running agent's tray window.
@@ -138,17 +302,18 @@ unsafe fn tray_thread(ready: mpsc::Sender<bool>) {
         return;
     }
 
+    let custom_icon = icons::tray_icon(&layout_code(), auto_switch_enabled());
     let mut data: NOTIFYICONDATAW = mem::zeroed();
     data.cbSize = mem::size_of::<NOTIFYICONDATAW>() as u32;
     data.hWnd = window;
     data.uID = TRAY_ID;
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = TRAY_CALLBACK;
-    data.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
-    let tip = wide("Retype");
-    for (slot, value) in data.szTip.iter_mut().zip(tip.iter()) {
-        *slot = *value;
-    }
+    data.hIcon = match custom_icon {
+        Some(icon) => icon,
+        None => LoadIconW(std::ptr::null_mut(), IDI_APPLICATION),
+    };
+    fill_tip(&mut data, &tray_tip(auto_switch_enabled()));
 
     if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
         // Keep the hidden window and its message loop alive: the tray icon
@@ -166,6 +331,9 @@ unsafe fn tray_thread(ready: mpsc::Sender<bool>) {
     }
 
     Shell_NotifyIconW(NIM_DELETE, &data);
+    if let Some(icon) = custom_icon {
+        DestroyIcon(icon);
+    }
 }
 
 /// Tray icon window procedure.
@@ -195,8 +363,9 @@ unsafe extern "system" fn window_proc(
         }
         TRAY_CALLBACK => {
             match (lparam as u32) & 0xffff {
-                WM_LBUTTONUP => send_action("toggle-auto-switch"),
-                WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(window),
+                // Both clicks open the menu: left click no longer toggles
+                // auto-switch invisibly, and the menu shows the current state.
+                WM_LBUTTONUP | WM_RBUTTONUP | WM_CONTEXTMENU => show_menu(window),
                 _ => {}
             }
             0
@@ -224,20 +393,29 @@ unsafe fn show_menu(window: HWND) {
     if menu.is_null() {
         return;
     }
-    let toggle = wide("Toggle auto-switch");
-    let undo = wide("Undo last switch");
-    let convert = wide("Convert last word");
-    let convert_clipboard = wide("Convert clipboard");
-    let switch = wide("Switch layout");
-    let settings = wide("Settings");
-    let history = wide("Clipboard history");
-    let diary = wide("Diary");
-    let search = wide("Open search");
-    let reload = wide("Reload configuration");
-    let restart = wide("Restart Retype");
-    let elevate = wide("Restart as administrator");
-    let update = wide("Check for updates");
-    let quit = wide("Quit Retype");
+    let language = ui_language();
+    let toggle = wide(toggle_label(auto_switch_enabled()));
+    let undo = wide(tr(language, "Undo last switch", "Отменить переключение"));
+    let convert = wide(tr(language, "Convert last word", "Преобразовать слово"));
+    let convert_clipboard = wide(tr(language, "Convert clipboard", "Преобразовать буфер"));
+    let switch = wide(tr(language, "Switch layout", "Переключить раскладку"));
+    let settings = wide(tr(language, "Settings", "Настройки"));
+    let history = wide(tr(language, "Clipboard history", "История буфера"));
+    let diary = wide(tr(language, "Diary", "Дневник"));
+    let search = wide(tr(language, "Open search", "Открыть поиск"));
+    let reload = wide(tr(
+        language,
+        "Reload configuration",
+        "Перезагрузить настройки",
+    ));
+    let restart = wide(tr(language, "Restart Retype", "Перезапустить Retype"));
+    let elevate = wide(tr(
+        language,
+        "Restart as administrator",
+        "Перезапустить от имени администратора",
+    ));
+    let update = wide(tr(language, "Check for updates", "Проверить обновления"));
+    let quit = wide(tr(language, "Quit Retype", "Выйти из Retype"));
     AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UNDO, undo.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_CONVERT, convert.as_ptr());
@@ -261,6 +439,7 @@ unsafe fn show_menu(window: HWND) {
     let mut point: POINT = mem::zeroed();
     GetCursorPos(&mut point);
     SetForegroundWindow(window);
+    let icons = attach_menu_icons(menu);
     let command = TrackPopupMenu(
         menu,
         TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD,
@@ -271,6 +450,9 @@ unsafe fn show_menu(window: HWND) {
         std::ptr::null(),
     ) as usize;
     DestroyMenu(menu);
+    for bitmap in icons {
+        DeleteObject(bitmap);
+    }
     PostMessageW(window, WM_NULL, 0, 0);
 
     match command {
@@ -303,6 +485,140 @@ fn send_action(id: &str) {
     }
 }
 
+/// Attach Retype's own icon to every tray menu item.
+///
+/// Returns the bitmaps so they can be released after the menu is destroyed.
+fn attach_menu_icons(menu: HMENU) -> Vec<HBITMAP> {
+    let mut bitmaps = Vec::new();
+    let toggle = if auto_switch_enabled() {
+        MenuIcon::ToggleOn
+    } else {
+        MenuIcon::ToggleOff
+    };
+    let entries: [(usize, MenuIcon); 14] = [
+        (MENU_TOGGLE, toggle),
+        (MENU_UNDO, MenuIcon::Undo),
+        (MENU_CONVERT, MenuIcon::ConvertLast),
+        (MENU_CONVERT_CLIPBOARD, MenuIcon::ConvertClipboard),
+        (MENU_SWITCH, MenuIcon::SwitchLayout),
+        (MENU_SEARCH, MenuIcon::Search),
+        (MENU_SETTINGS, MenuIcon::Settings),
+        (MENU_HISTORY, MenuIcon::History),
+        (MENU_DIARY, MenuIcon::Diary),
+        (MENU_RELOAD, MenuIcon::Reload),
+        (MENU_RESTART, MenuIcon::Restart),
+        (MENU_ELEVATE, MenuIcon::Admin),
+        (MENU_UPDATE, MenuIcon::Update),
+        (MENU_QUIT, MenuIcon::Quit),
+    ];
+    for (id, icon) in entries {
+        let Some(bitmap) = icons::menu_bitmap(icon) else {
+            continue;
+        };
+        // SAFETY: `menu` is the live popup menu and `bitmap` is a valid
+        // 16x16 bitmap owned by this function until after the menu is
+        // destroyed.
+        if unsafe { SetMenuItemBitmaps(menu, id as u32, MF_BITMAP, bitmap, bitmap) } != 0 {
+            bitmaps.push(bitmap);
+        } else {
+            // SAFETY: the bitmap was not attached to the menu.
+            unsafe {
+                DeleteObject(bitmap);
+            }
+        }
+    }
+    bitmaps
+}
+
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetMenuItemInfoW, MENUITEMINFOW, MIIM_CHECKMARKS,
+    };
+
+    #[test]
+    fn tray_text_follows_the_ui_language() {
+        set_layout_label("en");
+        set_ui_language("en");
+        assert_eq!(toggle_label(true), "Auto-switch: on");
+        assert_eq!(toggle_label(false), "Auto-switch: off");
+        assert_eq!(tray_tip(true), "Retype - EN - auto-switch on");
+
+        set_ui_language("ru");
+        assert_eq!(toggle_label(true), "Автопереключение: вкл");
+        assert_eq!(toggle_label(false), "Автопереключение: выкл");
+        assert_eq!(tray_tip(true), "Retype - EN - автопереключение вкл");
+
+        set_layout_label("ru");
+        assert_eq!(tray_tip(false), "Retype - RU - автопереключение выкл");
+
+        set_ui_language("en");
+    }
+
+    #[test]
+    fn custom_icons_attach_to_every_tray_menu_item() {
+        let ids = [
+            MENU_TOGGLE,
+            MENU_UNDO,
+            MENU_CONVERT,
+            MENU_CONVERT_CLIPBOARD,
+            MENU_SWITCH,
+            MENU_SEARCH,
+            MENU_SETTINGS,
+            MENU_HISTORY,
+            MENU_DIARY,
+            MENU_RELOAD,
+            MENU_RESTART,
+            MENU_ELEVATE,
+            MENU_UPDATE,
+            MENU_QUIT,
+        ];
+        // SAFETY: creates a private popup menu owned by this test.
+        let menu = unsafe { CreatePopupMenu() };
+        assert!(!menu.is_null());
+        let label = wide("item");
+        for id in ids {
+            // SAFETY: `menu` is live, `label` is a NUL-terminated wide string
+            // that outlives the call, and ids are unique constants.
+            unsafe {
+                assert_ne!(AppendMenuW(menu, MF_STRING, id, label.as_ptr()), 0);
+            }
+        }
+        let icons = attach_menu_icons(menu);
+        assert_eq!(
+            icons.len(),
+            ids.len(),
+            "every tray menu item must get a Retype icon"
+        );
+        for id in ids {
+            // SAFETY: `info` is a zeroed local of the expected size and the
+            // API only reads `menu` and writes into `info`.
+            unsafe {
+                let mut info: MENUITEMINFOW = mem::zeroed();
+                info.cbSize = mem::size_of::<MENUITEMINFOW>() as u32;
+                info.fMask = MIIM_CHECKMARKS;
+                assert_ne!(GetMenuItemInfoW(menu, id as u32, 0, &mut info), 0);
+                assert!(
+                    !info.hbmpUnchecked.is_null() && !info.hbmpChecked.is_null(),
+                    "menu item {id} has no icon"
+                );
+            }
+        }
+        // SAFETY: the menu is no longer needed; release it before the bitmaps
+        // it referenced.
+        unsafe {
+            DestroyMenu(menu);
+        }
+        for bitmap in icons {
+            // SAFETY: the menu has been destroyed and this is the only owner.
+            unsafe {
+                DeleteObject(bitmap);
+            }
+        }
+    }
 }

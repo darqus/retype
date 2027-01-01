@@ -20,6 +20,7 @@ mod app {
     use retype_config::Config;
     use retype_core::layout::LayoutPair;
     use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
+    use retype_desktop::learn::{handle_learning, WordOffer};
     use retype_desktop::text_history;
     use retype_desktop::SecureFlag;
     use retype_platform::{
@@ -240,6 +241,7 @@ mod app {
         "convert-clipboard",
         "search-selection",
         "open-settings",
+        "open-search",
         "clipboard-history",
         "open-diary",
         "save-selection",
@@ -345,7 +347,7 @@ mod app {
         let mut agent = install_agent(&config, exclusions, &pair);
         let mut platform = WindowsPlatform::new();
         let mut capture = WindowsKeyCapture::start_with_hotkeys(configured_hotkeys(&config))?;
-        let registered_chords: Vec<HotkeyChord> = capture
+        let mut registered_chords: Vec<HotkeyChord> = capture
             .registered_hotkeys()
             .iter()
             .filter_map(|id| hotkey_chord(&config, id))
@@ -388,6 +390,7 @@ mod app {
         let mut diary = text_history::load_diary();
         text_history::configure_diary(&mut diary, &config);
         let mut diary_capture = text_history::DiaryCapture::default();
+        let mut word_offer: Option<WordOffer> = None;
         let secure_flag = SecureFlag::new();
         // Fail closed until the first foreground check completes.
         secure_flag.set(true);
@@ -418,10 +421,12 @@ mod app {
                 InputEvent::Hotkey(id) => {
                     if id == "reload" || id == "reload-config" {
                         reload_runtime_config(
-                            config_path,
                             &mut config,
                             &mut pair,
                             &mut agent,
+                            &mut platform,
+                            &mut capture,
+                            &mut registered_chords,
                             &mut diary,
                         );
                         continue;
@@ -430,14 +435,10 @@ mod app {
                         restart_agent = true;
                         break;
                     }
-                    match handle_hotkey(
-                        &id,
-                        &mut platform,
-                        &mut agent,
-                        &config,
-                        &pair,
-                        config_path,
-                    )? {
+                    let outcome =
+                        handle_hotkey(&id, &mut platform, &mut agent, &config, &pair, config_path)?;
+                    handle_learning(&mut agent, &config, &mut word_offer);
+                    match outcome {
                         HotkeyOutcome::Continue => continue,
                         HotkeyOutcome::Quit => break,
                         HotkeyOutcome::RestartElevated => match restart_elevated() {
@@ -598,6 +599,7 @@ mod app {
             {
                 let _ = text_history::save_diary(&diary);
             }
+            handle_learning(&mut agent, &config, &mut word_offer);
         }
 
         drop(capture);
@@ -609,30 +611,44 @@ mod app {
     }
 
     fn reload_runtime_config(
-        config_path: Option<&Path>,
         config: &mut Config,
         pair: &mut LayoutPair,
         agent: &mut Agent,
+        platform: &mut WindowsPlatform,
+        capture: &mut WindowsKeyCapture,
+        registered_chords: &mut Vec<HotkeyChord>,
         diary: &mut retype_core::diary::Diary,
     ) {
         let previous = config.clone();
-        let fresh = load_config(config_path);
+        let saved_path = retype_desktop::saved_config_path();
+        let fresh = load_config(saved_path.as_deref());
         *pair = pair_for_config(&fresh);
         configure_transliteration(&fresh);
         configure_sounds(&fresh);
-        configure_agent(agent, &fresh, pair);
+        let exclusions = ExclusionSet::new(fresh.exclusions.clone(), fresh.hard_exclusions);
+        let mut fresh_agent = install_agent(&fresh, exclusions, pair);
+        if let Some(language) = platform
+            .active_layout()
+            .ok()
+            .and_then(|layout| layout.language)
+        {
+            fresh_agent.set_active_layout(&language);
+        }
+        *agent = fresh_agent;
         text_history::configure_diary(diary, &fresh);
-        let needs_restart = fresh.hotkeys != previous.hotkeys
-            || fresh.layout_a != previous.layout_a
-            || fresh.layout_b != previous.layout_b
-            || fresh.dictionary_en != previous.dictionary_en
-            || fresh.dictionary_ru != previous.dictionary_ru
-            || fresh.dictionary_extra != previous.dictionary_extra;
+        if fresh.hotkeys != previous.hotkeys {
+            let requests = configured_hotkeys(&fresh);
+            if let Err(error) = capture.replace_hotkeys(requests) {
+                eprintln!("retype: cannot update hotkeys: {error}");
+            }
+            *registered_chords = capture
+                .registered_hotkeys()
+                .iter()
+                .filter_map(|id| hotkey_chord(&fresh, id))
+                .collect();
+        }
         *config = fresh;
         eprintln!("retype: configuration reloaded");
-        if needs_restart {
-            eprintln!("retype: restart Retype to apply hotkey, layout, or dictionary changes");
-        }
     }
 
     fn reset_agent_to_actual(platform: &mut WindowsPlatform, agent: &mut Agent) {
@@ -793,6 +809,10 @@ mod app {
                 retype_desktop::open_settings_window(None);
                 return Ok(HotkeyOutcome::Continue);
             }
+            "open-search" => {
+                retype_desktop::spawn_self(&["search"]);
+                return Ok(HotkeyOutcome::Continue);
+            }
             "clipboard-history" => {
                 retype_desktop::spawn_self(&["history", "view"]);
                 return Ok(HotkeyOutcome::Continue);
@@ -869,7 +889,12 @@ mod app {
                     from.as_deref(),
                     pair,
                 ) {
-                    Ok(converted) => platform.set_text(&converted)?,
+                    Ok(converted) => {
+                        platform.set_text(&converted)?;
+                        if config.clipboard_result {
+                            retype_desktop::show_result_window(&converted);
+                        }
+                    }
                     Err(error) => eprintln!("retype: {error}"),
                 }
                 return Ok(HotkeyOutcome::Continue);
@@ -1153,7 +1178,7 @@ mod app {
                 let text = config.to_text();
                 match args.get(1) {
                     Some(path) => {
-                        std::fs::write(path, &text)?;
+                        retype_desktop::cli::write_private(path, &text)?;
                         println!("exported: {path}");
                     }
                     None => print!("{text}"),
@@ -1164,6 +1189,10 @@ mod app {
                 let Some(file) = args.get(1) else {
                     return Err("config import needs a file".into());
                 };
+                if !retype_desktop::cli::confirm(args, "Importing replaces the current settings.") {
+                    println!("cancelled");
+                    return Ok(());
+                }
                 let imported = Config::parse(&std::fs::read_to_string(file)?)?;
                 imported.save(config_path)?;
                 println!(
@@ -1177,19 +1206,13 @@ mod app {
                 Ok(())
             }
             Some("reset") => {
-                use std::io::Write as _;
-                print!("Reset every setting to its default? [y/N]: ");
-                let _ = std::io::stdout().flush();
-                let mut line = String::new();
-                std::io::stdin().read_line(&mut line)?;
-                if matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
-                    let saved = Config::default().save(config_path)?;
-                    println!("reset: {}", saved.display());
-                    Ok(())
-                } else {
+                if !retype_desktop::cli::confirm(args, "Reset every setting to its default?") {
                     println!("cancelled");
-                    Ok(())
+                    return Ok(());
                 }
+                let saved = Config::default().save(config_path)?;
+                println!("reset: {}", saved.display());
+                Ok(())
             }
             Some(other) => Err(format!("unknown config command `{other}`").into()),
         }
@@ -1448,6 +1471,14 @@ mod app {
         let config = Config::load(config_path).unwrap_or_default();
         let text = args.join(" ");
         if text.trim().is_empty() {
+            if retype_desktop::dialogs::has_display() {
+                let code = retype_desktop::viewers::run_search_prompt(config_path);
+                return if code == std::process::ExitCode::SUCCESS {
+                    Ok(())
+                } else {
+                    Err("search window failed".into())
+                };
+            }
             return Err("search needs text".into());
         }
         let url = config
@@ -1525,7 +1556,7 @@ mod app {
         }
 
         #[test]
-        fn configured_hotkeys_reject_collisions_and_unsupported_actions() {
+        fn configured_hotkeys_reject_collisions() {
             let config = Config::parse(
                 "hotkey-toggle-auto-switch = ctrl-alt-super-k\n\
                  hotkey-undo-conversion = ctrl-alt-super-k\n\
@@ -1533,8 +1564,9 @@ mod app {
             )
             .unwrap();
             let hotkeys = configured_hotkeys(&config);
-            assert_eq!(hotkeys.len(), 1);
+            assert_eq!(hotkeys.len(), 2);
             assert_eq!(hotkeys[0].0, "toggle-auto-switch");
+            assert_eq!(hotkeys[1].0, "open-search");
         }
     }
 }

@@ -12,8 +12,10 @@ cargo fmt --all -- --check
 ```
 
 The shared desktop settings/history/diary crate (`retype-desktop`) is tested on
-every target; its 42 unit tests cover settings pages, history/diary storage,
-encryption, filtering, and viewer state without opening a real window.
+every target; its 45 unit tests (44 on Windows, where the Unix file-permission
+test is not compiled) cover settings pages, history/diary storage, encryption,
+filtering, learning prompts, CLI helpers, and viewer state without opening a
+real window.
 
 Cross-target type checks (no runtime):
 
@@ -54,10 +56,10 @@ the `x86_64-pc-windows-gnu` target, `x86_64-w64-mingw32-gcc` as linker, and
 - Secure/read-only field checks (`ES_PASSWORD`/`ES_READONLY`), platform
   context lookup, and clipboard-backed selection copy/restore.
 - Tray creation and the agent loop starting without crashing.
-- All 42 `retype-desktop` tests (settings, clipboard history, diary,
-  encryption, viewers) on the Windows target, plus opening the shared
-  `--settings`, `history view`, and `diary view` egui windows under
-  Xvfb+Wine without errors.
+- All 44 `retype-desktop` tests (settings, clipboard history, diary,
+  encryption, viewers, learning, CLI helpers) on the Windows target, plus
+  opening the shared `--settings`, `history view`, and `diary view` egui
+  windows under Xvfb+Wine without errors.
 
 Wine exposes only the active X11 keyboard layout group, so the complete
 EN↔RU automatic switch and OS layout switch still need a real Windows
@@ -109,6 +111,8 @@ machine. Manual matrix on Windows:
     - with the agent running in the background, `retype-win reload` exits 0 and
       the agent logs `retype: configuration reloaded`
     - changing a non-restart setting and running `retype-win reload` applies it
+    - changing a hotkey and running `retype-win reload` applies it without a
+      restart (no `cannot update hotkeys` warning)
     - `retype-win layout next` and `retype-win layout <id>` switch layout
     - `retype-win restart` starts a new agent; a later `retype-win reload` still
       exits 0
@@ -116,6 +120,16 @@ machine. Manual matrix on Windows:
       starts a new agent
     - child windows (`--settings`, `history view`, `diary view`) and update
       checks use the same custom `--config <path>` as the agent
+- Learning and config safety:
+    - configure `learn-suggestions = true` and repeatedly undo a switch; check
+      `retype-win suggestions list` grows and a hint is printed
+    - configure `learn-words = true` and type an unknown word repeatedly; the
+      confirmation window appears without blocking typing and adds the word on
+      Yes
+    - `retype-win config import <file>` and `config reset` ask for confirmation;
+      `config export <file>` creates a file with mode 0600 on Unix
+    - with `clipboard-result = true`, `convert-clipboard` opens the result
+      window; `open-search` hotkey opens the search prompt
 12. Hotkeys (none are bound by default):
     - configure e.g. `retype-win config set hotkey-toggle-auto-switch ctrl-alt-super-k`
     - pressing the chord toggles auto-switch and does not type the chord key
@@ -186,9 +200,13 @@ testing is still required. Manual matrix:
      `sound import`, `config reset` work
 10. Live control of the running agent:
     - `retype-mac reload` logs `retype: configuration reloaded`
+    - changing a hotkey and running `retype-mac reload` updates it in place
     - `retype-mac layout next` / `retype-mac layout <id>` switches layout
     - `retype-mac restart` starts a fresh agent
     - child windows and update checks inherit a custom `--config <path>`
+    - learning suggestions/word offers, config import/reset confirmation,
+      private config export, `open-search`, and `clipboard-result` behave as
+      in the Windows checklist
 11. `retype-mac --version`, `--help`, and `--config <path> ...` work as on
     Windows.
 

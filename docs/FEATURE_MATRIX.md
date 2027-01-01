@@ -25,7 +25,7 @@ Legend:
 | Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |
 | Replace the OS layout shortcut | ❌ | |
 | Rules and exceptions | 🟠 | Engine, rule matching, and a basic editor in the settings window; no per-rule preview |
-| Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss in `retype suggestions` or the settings window |
+| Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos on all platforms; accept or dismiss in `retype suggestions` (or `retype-win`/`retype-mac suggestions`) or the settings window |
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
 | Password/secure-field protection | 🟠 | Linux default uses logind lock state and a content-shape heuristic; AT-SPI password/field checks are opt-in (`RETYPE_FIELD_TEXT=1`). Windows checks UI Automation `IsPassword`/read-only/disabled and Win32 `ES_PASSWORD`/`ES_READONLY`, and refuses selection tools while secure input is active; macOS uses secure input. A content-shape heuristic (letters mixed with digits/symbols, 6–256 chars) marks non-standard fields as secure until focus changes |
@@ -65,7 +65,7 @@ Legend:
 | Flag-style indicator | ✅ | `indicator-flags = true` draws the RU/EN flags in the floating indicator |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
 | Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`, `scrolllock`; `none` disables an action. The Windows and macOS shells register the configured chords for the actions they support; macOS substitutes its documented fallback when a Mac keyboard lacks the key |
-| Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray/menu toggles. Shared by Linux, Windows, and macOS through `retype-desktop`; saving can reload a running Windows/macOS agent through IPC and restart it when needed. Windows/macOS runtime windows still need real-hardware verification |
+| Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray/menu toggles. Shared by Linux, Windows, and macOS through `retype-desktop`; saving can reload a running Windows/macOS agent (including detector and hotkeys) through IPC and restart it when needed. Windows/macOS runtime windows still need real-hardware verification |
 | Sound on switch | ✅ | Linux, Windows, and macOS (`retype-sound`, with `PlaySoundW`/`afplay`); `sound = true` |
 | Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset` on Linux, `retype-win sound list|preview|set|reset` on Windows, and `retype-mac sound list|preview|set|reset` on macOS; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` (XDG desktop entry, LaunchAgent, or Windows Run key) |

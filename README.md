@@ -120,8 +120,9 @@ supports `run`, `--diagnose`, `--config <path>`, text tools, `config`,
 `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`, `search`,
 `verify`, `layouts`, `suggestions`, `words`, `update`, `data`, `--settings`,
 `reload`, `restart`, `layout`, autostart, and the tray/hotkey agent. Settings
-saved in the shared window can be reloaded into a running agent; restarting the
-agent is also available from the settings window. The Windows shell is verified
+saved in the shared window can be reloaded into a running agent (including
+detector and hotkey changes); restarting the agent is also available from the
+settings window. The Windows shell is verified
 by the Windows-target test suite and Wine runtime checks, but is not yet
 runtime-tested on real Windows hardware.
 

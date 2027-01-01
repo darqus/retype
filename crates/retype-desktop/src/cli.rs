@@ -1,10 +1,71 @@
 //! Platform-neutral CLI commands shared by the Windows and macOS shells.
 
+use std::io;
 use std::path::Path;
 use std::process::ExitCode;
 
 use retype_config::suggestions::Suggestions;
 use retype_config::Config;
+
+/// Ask a yes/no question on the terminal; `--yes`/`yes` skips the prompt.
+pub fn confirm(args: &[String], prompt: &str) -> bool {
+    if args.iter().any(|arg| arg == "--yes" || arg == "yes") {
+        return true;
+    }
+    use std::io::Write as _;
+    println!("{prompt}\nContinue? [y/N]");
+    let _ = io::stdout().flush();
+    let mut answer = String::new();
+    if io::stdin().read_line(&mut answer).is_err() {
+        return false;
+    }
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+/// Write a text file with user-only permissions where the OS supports them.
+pub fn write_private(path: &str, text: &str) -> io::Result<()> {
+    use std::io::Write as _;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
+    file.write_all(text.as_bytes())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yes_flag_confirms_without_prompt() {
+        assert!(confirm(&["--yes".to_string()], "Continue?"));
+        assert!(confirm(&["yes".to_string()], "Continue?"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exported_files_are_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path =
+            std::env::temp_dir().join(format!("retype-cli-export-{}.conf", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        write_private(&path.to_string_lossy(), "version = 1\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mode, 0o600);
+    }
+}
 
 /// List built-in and user layout definitions (`layouts list`).
 pub fn run_layouts_command(args: &[String]) -> ExitCode {

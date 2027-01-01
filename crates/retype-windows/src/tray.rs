@@ -147,10 +147,13 @@ unsafe fn tray_thread(ready: mpsc::Sender<bool>) {
     }
 
     if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
+        // Keep the hidden window and its message loop alive: the tray icon
+        // may be unavailable (for example while Explorer restarts), but the
+        // control channel for reload/restart still works.
         let _ = ready.send(false);
-        return;
+    } else {
+        let _ = ready.send(true);
     }
-    let _ = ready.send(true);
 
     let mut message: MSG = mem::zeroed();
     while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {

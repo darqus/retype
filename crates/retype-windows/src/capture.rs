@@ -22,8 +22,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
     SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
     LLKHF_LOWER_IL_INJECTED, LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT,
-    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
-    WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_MBUTTONDOWN, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
 };
 
 use crate::keys::{modifier_bit, special_key};
@@ -38,6 +38,10 @@ pub const HOTKEY_MOD_SHIFT: u32 = 0x0004;
 pub const HOTKEY_MOD_WIN: u32 = 0x0008;
 
 pub(crate) static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
+/// Replacement hotkey list waiting for the hook thread to pick it up.
+static HOTKEYS_UPDATE: Mutex<Option<Vec<(String, u32, u32)>>> = Mutex::new(None);
+/// Posted to the hook thread to re-register global hotkeys.
+const WM_REPLACE_HOTKEYS: u32 = WM_APP + 10;
 /// Set when the owner asked the hook thread to stop.
 static STOP: AtomicBool = AtomicBool::new(false);
 /// How often a dying hook is reinstalled before giving up.
@@ -76,6 +80,9 @@ impl WindowsKeyCapture {
     pub fn start_with_hotkeys(hotkeys: Vec<(String, u32, u32)>) -> Result<Self> {
         STOP.store(false, Ordering::SeqCst);
         PENDING.store(0, Ordering::SeqCst);
+        if let Ok(mut pending) = HOTKEYS_UPDATE.lock() {
+            *pending = None;
+        }
         let (sender, receiver) = mpsc::channel();
         *SENDER
             .lock()
@@ -93,6 +100,7 @@ impl WindowsKeyCapture {
                 // reinstalled, up to a bounded number of times.
                 let mut restarts = 0usize;
                 let mut ready = false;
+                let mut current_hotkeys = hotkeys;
                 loop {
                     let hook = SetWindowsHookExW(
                         WH_KEYBOARD_LL,
@@ -117,18 +125,7 @@ impl WindowsKeyCapture {
                             std::ptr::null_mut(),
                             0,
                         );
-                        let mut hotkey_names = HashMap::new();
-                        for (index, (name, modifiers, key)) in hotkeys.iter().enumerate() {
-                            let id = index as i32 + 1;
-                            if RegisterHotKey(std::ptr::null_mut(), id, *modifiers, *key) != 0 {
-                                hotkey_names.insert(id, name.clone());
-                            } else {
-                                eprintln!(
-                                    "retype: cannot register hotkey `{name}`; \
-                                     another application may own it"
-                                );
-                            }
-                        }
+                        let mut hotkey_names = register_hotkeys(&current_hotkeys);
                         if !ready {
                             let registered: Vec<String> = hotkey_names.values().cloned().collect();
                             let _ = ready_tx.send(Some((thread_id, registered)));
@@ -137,6 +134,16 @@ impl WindowsKeyCapture {
 
                         let mut message: MSG = std::mem::zeroed();
                         while GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) > 0 {
+                            if message.message == WM_REPLACE_HOTKEYS {
+                                if let Ok(mut pending) = HOTKEYS_UPDATE.lock() {
+                                    if let Some(next) = pending.take() {
+                                        unregister_hotkeys(&hotkey_names);
+                                        current_hotkeys = next;
+                                        hotkey_names = register_hotkeys(&current_hotkeys);
+                                    }
+                                }
+                                continue;
+                            }
                             if message.message != WM_HOTKEY {
                                 continue;
                             }
@@ -150,9 +157,7 @@ impl WindowsKeyCapture {
                             }
                         }
 
-                        for id in hotkey_names.keys() {
-                            UnregisterHotKey(std::ptr::null_mut(), *id);
-                        }
+                        unregister_hotkeys(&hotkey_names);
                         if !mouse_hook.is_null() {
                             UnhookWindowsHookEx(mouse_hook);
                         }
@@ -199,6 +204,23 @@ impl WindowsKeyCapture {
         &self.registered_hotkeys
     }
 
+    /// Replace the registered global hotkeys without reinstalling the hook.
+    ///
+    /// The hook thread picks the new list up through a posted message.
+    pub fn replace_hotkeys(&mut self, hotkeys: Vec<(String, u32, u32)>) -> Result<()> {
+        self.registered_hotkeys = hotkeys.iter().map(|(id, _, _)| id.clone()).collect();
+        *HOTKEYS_UPDATE
+            .lock()
+            .map_err(|_| PlatformError::new("keyboard hook state is poisoned"))? = Some(hotkeys);
+        // SAFETY: the thread id belongs to the running hook thread and the
+        // custom message carries no pointer payload.
+        let posted = unsafe { PostThreadMessageW(self.thread_id, WM_REPLACE_HOTKEYS, 0, 0) };
+        if posted == 0 {
+            return Err(PlatformError::new("cannot update the Windows hotkeys"));
+        }
+        Ok(())
+    }
+
     /// Block until the next input event.
     pub fn next_event(&self) -> Result<InputEvent> {
         self.receiver
@@ -227,6 +249,34 @@ impl WindowsKeyCapture {
             *sender = None;
         }
         PENDING.store(0, Ordering::SeqCst);
+    }
+}
+
+fn register_hotkeys(hotkeys: &[(String, u32, u32)]) -> HashMap<i32, String> {
+    let mut hotkey_names = HashMap::new();
+    for (index, (name, modifiers, key)) in hotkeys.iter().enumerate() {
+        let id = index as i32 + 1;
+        // SAFETY: the hotkey thread is the caller; null is the thread-wide
+        // registration and the ids/keys are plain integers.
+        if unsafe { RegisterHotKey(std::ptr::null_mut(), id, *modifiers, *key) } != 0 {
+            hotkey_names.insert(id, name.clone());
+        } else {
+            eprintln!(
+                "retype: cannot register hotkey `{name}`; \
+                 another application may own it"
+            );
+        }
+    }
+    hotkey_names
+}
+
+fn unregister_hotkeys(hotkey_names: &HashMap<i32, String>) {
+    for id in hotkey_names.keys() {
+        // SAFETY: only ids registered by this thread in register_hotkeys are
+        // passed, and UnregisterHotKey takes no pointers.
+        unsafe {
+            UnregisterHotKey(std::ptr::null_mut(), *id);
+        }
     }
 }
 

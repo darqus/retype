@@ -14,6 +14,7 @@ pub mod cli;
 pub mod clipboard;
 pub mod dialogs;
 pub mod i18n;
+pub mod learn;
 pub mod secure_text;
 pub mod settings;
 pub mod text_history;
@@ -106,14 +107,14 @@ fn append_config_args(command: &mut Command) {
 }
 
 #[cfg(target_os = "windows")]
-fn hide_console(command: &mut Command) {
+pub(crate) fn hide_console(command: &mut Command) {
     use std::os::windows::process::CommandExt as _;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(target_os = "windows"))]
-fn hide_console(_command: &mut Command) {}
+pub(crate) fn hide_console(_command: &mut Command) {}
 
 /// Send a control command to the running agent.
 ///
@@ -158,6 +159,39 @@ pub fn open_settings_window(section: Option<&str>) {
             .spawn(move || {
                 let _ = child.wait();
             });
+    }
+}
+
+/// Show converted clipboard text in an egui result window, without blocking.
+pub fn show_result_window(text: &str) {
+    let Ok(exe) = std::env::current_exe() else {
+        eprintln!("{text}");
+        return;
+    };
+    let text = text.to_string();
+    let spawned = std::thread::Builder::new()
+        .name("retype-text-result".into())
+        .spawn(move || {
+            let mut command = Command::new(exe);
+            command
+                .arg("--ui-text")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            hide_console(&mut command);
+            match command.spawn() {
+                Ok(mut child) => {
+                    use std::io::Write as _;
+                    if let Some(mut stdin) = child.stdin.take() {
+                        let _ = stdin.write_all(text.as_bytes());
+                    }
+                    let _ = child.wait();
+                }
+                Err(error) => eprintln!("retype: cannot show the result window: {error}"),
+            }
+        });
+    if spawned.is_err() {
+        eprintln!("retype: cannot show the result window");
     }
 }
 

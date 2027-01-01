@@ -923,6 +923,31 @@ impl MacosKeyCapture {
         Ok(())
     }
 
+    /// Replace all registered hotkeys without recreating the event tap.
+    pub fn replace_hotkeys(
+        &self,
+        hotkeys: Vec<(String, CGKeyCode, bool, bool, bool, bool)>,
+    ) -> Result<()> {
+        let mut current = HOTKEYS
+            .lock()
+            .map_err(|_| PlatformError::new("macOS: hotkey state is poisoned"))?;
+        current.clear();
+        for (id, keycode, ctrl, alt, shift, meta) in hotkeys {
+            current.push(HotkeyBinding {
+                id,
+                keycode,
+                ctrl,
+                alt,
+                shift,
+                meta,
+            });
+        }
+        if let Ok(mut active) = ACTIVE_HOTKEYS.lock() {
+            active.clear();
+        }
+        Ok(())
+    }
+
     /// Block until the next input event.
     pub fn next_event(&self) -> Result<InputEvent> {
         self.receiver

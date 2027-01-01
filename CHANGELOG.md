@@ -18,6 +18,21 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Windows and macOS shells now handle learning outputs: repeated undos are
+  recorded as rule suggestions, and repeated unknown words open a non-blocking
+  `--ui-confirm` dialog that adds the word and teaches the running detector.
+- Live `reload` on Windows/macOS now rebuilds the agent with a fresh detector
+  and updates global hotkeys when the hotkey config changed:
+  `WindowsKeyCapture::replace_hotkeys` re-registers ids through the hook
+  thread; `MacosKeyCapture::replace_hotkeys` swaps bindings in the active tap.
+- Added the `open-search` hotkey and `clipboard-result` result windows on
+  Windows/macOS; `search` without text opens the shared egui search prompt.
+- Windows tray command window now stays alive even if the tray icon cannot be
+  added, so reload/restart control still works.
+- `retype-desktop::cli` gained `confirm` and `write_private`; Windows/macOS
+  `config import` and `config reset` now ask for confirmation (`--yes` skips),
+  and `config export` writes mode `0600` on Unix.
+
 - Running Windows and macOS agents accept live control commands: Windows uses
   `WM_COPYDATA` to the tray window, macOS uses the instance Unix socket, and
   both support `reload`, `restart`, and `switch-layout <next|layout-id|language>`.

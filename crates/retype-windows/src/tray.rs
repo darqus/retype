@@ -10,10 +10,11 @@ use std::sync::{mpsc, Mutex};
 use std::thread;
 
 use retype_platform::{InputEvent, PlatformError, Result};
+use windows_sys::core::BOOL;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HBITMAP};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
     NOTIFYICONDATAW,
@@ -387,12 +388,68 @@ unsafe extern "system" fn window_proc(
 ///
 /// # Safety
 ///
+/// Apply the Windows light/dark app theme to native popup menus.
+///
+/// `SetPreferredAppMode` (uxtheme ordinal 135), `AllowDarkModeForWindow`
+/// (133), and `FlushMenuThemes` (136) are undocumented but are what Windows
+/// itself uses for dark context menus. They exist on Windows 10 1903+; if any
+/// export is missing the native default (light) menu is kept.
+fn apply_menu_theme(window: HWND, dark: bool) {
+    let name = wide("uxtheme.dll");
+    // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives both calls.
+    let module = unsafe {
+        let module = GetModuleHandleW(name.as_ptr());
+        if module.is_null() {
+            LoadLibraryW(name.as_ptr())
+        } else {
+            module
+        }
+    };
+    if module.is_null() {
+        return;
+    }
+
+    // SAFETY: the ordinal is the documented-by-usage uxtheme export and the
+    // loaded module stays alive for the lifetime of the process.
+    if let Some(proc) = unsafe { GetProcAddress(module, 135usize as *const u8) } {
+        // SAFETY: `PreferredAppMode` takes one integer (0=Default,
+        // 2=ForceDark) and returns the previous mode.
+        let set_preferred_app_mode: unsafe extern "system" fn(i32) -> i32 =
+            unsafe { mem::transmute(proc) };
+        // SAFETY: see above.
+        unsafe {
+            set_preferred_app_mode(if dark { 2 } else { 0 });
+        }
+    }
+    // SAFETY: ordinal 133 is AllowDarkModeForWindow(HWND, BOOL).
+    if let Some(proc) = unsafe { GetProcAddress(module, 133usize as *const u8) } {
+        // SAFETY: the signature matches the uxtheme export.
+        let allow_dark_mode_for_window: unsafe extern "system" fn(HWND, BOOL) -> BOOL =
+            unsafe { mem::transmute(proc) };
+        // SAFETY: `window` is the live tray window.
+        unsafe {
+            allow_dark_mode_for_window(window, i32::from(dark));
+        }
+    }
+    // SAFETY: ordinal 136 is FlushMenuThemes(), which has no arguments.
+    if let Some(proc) = unsafe { GetProcAddress(module, 136usize as *const u8) } {
+        // SAFETY: the signature matches the uxtheme export.
+        let flush_menu_themes: unsafe extern "system" fn() = unsafe { mem::transmute(proc) };
+        // SAFETY: no arguments or pointers involved.
+        unsafe {
+            flush_menu_themes();
+        }
+    }
+}
+
 /// `window` must be the live tray window handle.
 unsafe fn show_menu(window: HWND) {
     let menu = CreatePopupMenu();
     if menu.is_null() {
         return;
     }
+    let dark_menu = icons::system_uses_dark_theme();
+    apply_menu_theme(window, dark_menu);
     let language = ui_language();
     let toggle = wide(toggle_label(auto_switch_enabled()));
     let undo = wide(tr(language, "Undo last switch", "Отменить переключение"));
@@ -439,7 +496,7 @@ unsafe fn show_menu(window: HWND) {
     let mut point: POINT = mem::zeroed();
     GetCursorPos(&mut point);
     SetForegroundWindow(window);
-    let icons = attach_menu_icons(menu);
+    let icons = attach_menu_icons(menu, dark_menu);
     let command = TrackPopupMenu(
         menu,
         TPM_RIGHTBUTTON | TPM_BOTTOMALIGN | TPM_RETURNCMD,
@@ -488,7 +545,7 @@ fn send_action(id: &str) {
 /// Attach Retype's own icon to every tray menu item.
 ///
 /// Returns the bitmaps so they can be released after the menu is destroyed.
-fn attach_menu_icons(menu: HMENU) -> Vec<HBITMAP> {
+fn attach_menu_icons(menu: HMENU, dark_menu: bool) -> Vec<HBITMAP> {
     let mut bitmaps = Vec::new();
     let toggle = if auto_switch_enabled() {
         MenuIcon::ToggleOn
@@ -512,7 +569,7 @@ fn attach_menu_icons(menu: HMENU) -> Vec<HBITMAP> {
         (MENU_QUIT, MenuIcon::Quit),
     ];
     for (id, icon) in entries {
-        let Some(bitmap) = icons::menu_bitmap(icon) else {
+        let Some(bitmap) = icons::menu_bitmap(icon, dark_menu) else {
             continue;
         };
         // SAFETY: `menu` is the live popup menu and `bitmap` is a valid
@@ -589,7 +646,7 @@ mod tests {
                 assert_ne!(AppendMenuW(menu, MF_STRING, id, label.as_ptr()), 0);
             }
         }
-        let icons = attach_menu_icons(menu);
+        let icons = attach_menu_icons(menu, false);
         assert_eq!(
             icons.len(),
             ids.len(),

@@ -2,8 +2,8 @@
 //!
 //! Menu item icons are 16x16 monochrome outline SVGs in
 //! `crates/retype-windows/assets/icons/` (no fill). They are rasterized at
-//! menu-open time in the current system menu text color, so they match light
-//! and dark system menus. The tray icon shows the active layout code (`EN`,
+//! menu-open time for the current light or dark system menu, so they stay
+//! visible on both. The tray icon shows the active layout code (`EN`,
 //! `RU`, ...) in a small bitmap font, rendered at 16 or 32 px depending on
 //! `SM_CXSMICON` and colored for the current taskbar theme; it is faded while
 //! automatic switching is off.
@@ -82,18 +82,22 @@ impl MenuIcon {
 
 /// 16x16 monochrome outline bitmap for a menu item, ready for
 /// `SetMenuItemBitmaps`.
-pub(crate) fn menu_bitmap(icon: MenuIcon) -> Option<HBITMAP> {
+pub(crate) fn menu_bitmap(icon: MenuIcon, dark_menu: bool) -> Option<HBITMAP> {
     let svg = parse_svg(icon.svg())?;
     let alpha = render_alpha(&svg, 16);
-    // SAFETY: GetSysColor has no pointer arguments and only reads a system
-    // color. The menu is a standard Win32 popup menu, so COLOR_MENUTEXT is
-    // its text color.
-    let colorref = unsafe { GetSysColor(COLOR_MENUTEXT) };
-    let color = [
-        (colorref & 0xff) as u8,
-        ((colorref >> 8) & 0xff) as u8,
-        ((colorref >> 16) & 0xff) as u8,
-    ];
+    let color = if dark_menu {
+        [255, 255, 255]
+    } else {
+        // SAFETY: GetSysColor has no pointer arguments and only reads a system
+        // color. The menu is a standard Win32 popup menu, so COLOR_MENUTEXT is
+        // its text color.
+        let colorref = unsafe { GetSysColor(COLOR_MENUTEXT) };
+        [
+            (colorref & 0xff) as u8,
+            ((colorref >> 8) & 0xff) as u8,
+            ((colorref >> 16) & 0xff) as u8,
+        ]
+    };
     color_bitmap(16, 16, &alpha, color)
 }
 
@@ -241,11 +245,11 @@ fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn taskbar_uses_light_theme() -> bool {
+fn registry_dword(subkey: &str, value: &str) -> Option<u32> {
     use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
-    let subkey = wide("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-    let value = wide("SystemUsesLightTheme");
+    let subkey = wide(subkey);
+    let value = wide(value);
     let mut data: u32 = 0;
     let mut size = std::mem::size_of::<u32>() as u32;
     // SAFETY: both names are NUL-terminated UTF-16 strings, `data` and `size`
@@ -261,7 +265,26 @@ fn taskbar_uses_light_theme() -> bool {
             &mut size,
         )
     };
-    status == 0 && data != 0
+    (status == 0).then_some(data)
+}
+
+fn taskbar_uses_light_theme() -> bool {
+    registry_dword(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        "SystemUsesLightTheme",
+    )
+    .is_some_and(|value| value != 0)
+}
+
+/// Whether Windows is configured to use the dark app theme (which also
+/// controls native popup menus). Missing values fall back to light, matching
+/// the desktop settings window.
+pub(crate) fn system_uses_dark_theme() -> bool {
+    registry_dword(
+        "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+        "AppsUseLightTheme",
+    )
+    .is_some_and(|value| value == 0)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -780,23 +803,26 @@ mod tests {
                 alpha.iter().any(|&value| value > 0),
                 "{icon:?} rendered empty"
             );
-            let bitmap = menu_bitmap(icon).unwrap_or_else(|| panic!("bitmap {icon:?}"));
-            // SAFETY: BITMAP is a plain C struct that is safe to zero.
-            let mut info: BITMAP = unsafe { std::mem::zeroed() };
-            // SAFETY: `info` is a valid local buffer of the size passed and
-            // `bitmap` is a live HBITMAP created above.
-            let ok = unsafe {
-                GetObjectW(
-                    bitmap,
-                    std::mem::size_of::<BITMAP>() as i32,
-                    &mut info as *mut _ as *mut c_void,
-                )
-            };
-            assert_ne!(ok, 0, "GetObjectW failed for {icon:?}");
-            assert_eq!((info.bmWidth, info.bmHeight), (16, 16), "{icon:?}");
-            // SAFETY: the bitmap is owned by this test and is not used again.
-            unsafe {
-                DeleteObject(bitmap);
+            for dark_menu in [false, true] {
+                let bitmap = menu_bitmap(icon, dark_menu)
+                    .unwrap_or_else(|| panic!("bitmap {icon:?} dark={dark_menu}"));
+                // SAFETY: BITMAP is a plain C struct that is safe to zero.
+                let mut info: BITMAP = unsafe { std::mem::zeroed() };
+                // SAFETY: `info` is a valid local buffer of the size passed and
+                // `bitmap` is a live HBITMAP created above.
+                let ok = unsafe {
+                    GetObjectW(
+                        bitmap,
+                        std::mem::size_of::<BITMAP>() as i32,
+                        &mut info as *mut _ as *mut c_void,
+                    )
+                };
+                assert_ne!(ok, 0, "GetObjectW failed for {icon:?}");
+                assert_eq!((info.bmWidth, info.bmHeight), (16, 16), "{icon:?}");
+                // SAFETY: the bitmap is owned by this test and is not used again.
+                unsafe {
+                    DeleteObject(bitmap);
+                }
             }
         }
     }

@@ -261,6 +261,7 @@ pub fn run_settings_window(path: Option<&Path>, section: Option<&str>) -> ExitCo
             .with_app_id("retype")
             .with_inner_size([1040.0, 740.0])
             .with_min_inner_size([820.0, 500.0]),
+        centered: true,
         ..Default::default()
     };
     match eframe::run_native(

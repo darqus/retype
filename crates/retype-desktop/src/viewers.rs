@@ -77,6 +77,7 @@ fn run_native<A: eframe::App + 'static>(
             .with_app_id("retype")
             .with_inner_size(size)
             .with_min_inner_size(min_size),
+        centered: true,
         ..Default::default()
     };
     match eframe::run_native(

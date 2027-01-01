@@ -45,11 +45,16 @@ pub fn apply_style(ctx: &egui::Context) {
     visuals.selection.stroke = egui::Stroke::new(1.0, accent_text);
     visuals.hyperlink_color = accent;
     visuals.text_cursor.stroke = egui::Stroke::new(2.0, accent);
+    let inactive_fill = visuals.widgets.inactive.weak_bg_fill;
+    let hover_tint = if appearance.dark { 0.12 } else { 0.10 };
+    let hovered_fill = inactive_fill.lerp_to_gamma(accent, hover_tint);
+    visuals.widgets.hovered.weak_bg_fill = hovered_fill;
+    visuals.widgets.hovered.bg_fill = hovered_fill;
+    visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
     visuals.widgets.active.bg_fill = accent;
     visuals.widgets.active.weak_bg_fill = accent;
     visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, accent_text);
     visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, accent_text);
-    visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, accent);
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(4);
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(4);
     visuals.widgets.active.corner_radius = egui::CornerRadius::same(4);
@@ -184,12 +189,29 @@ fn install_system_font(ctx: &egui::Context) {
 
 /// A prominent action button (accent fill, comfortable minimum width).
 pub fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let accent = ui.visuals().selection.bg_fill;
-    ui.add(
-        egui::Button::new(egui::RichText::new(label).color(contrast_for(accent)))
-            .fill(accent)
-            .min_size(egui::vec2(100.0, 30.0)),
-    )
+    let visuals = ui.visuals().clone();
+    let accent = visuals.selection.bg_fill;
+    let text_color = contrast_for(accent);
+    let hover_fill = accent.lerp_to_gamma(
+        if visuals.dark_mode {
+            egui::Color32::WHITE
+        } else {
+            egui::Color32::BLACK
+        },
+        0.12,
+    );
+    ui.scope(|ui| {
+        let widgets = &mut ui.style_mut().visuals.widgets;
+        widgets.inactive.weak_bg_fill = accent;
+        widgets.hovered.weak_bg_fill = hover_fill;
+        widgets.hovered.bg_stroke = egui::Stroke::NONE;
+        widgets.active.weak_bg_fill = accent;
+        ui.add(
+            egui::Button::new(egui::RichText::new(label).color(text_color))
+                .min_size(egui::vec2(100.0, 30.0)),
+        )
+    })
+    .inner
 }
 
 /// An ordinary action button with a comfortable minimum width.
@@ -250,5 +272,10 @@ mod tests {
         assert_eq!(visuals.selection.bg_fill, accent);
         assert_eq!(visuals.widgets.active.bg_fill, accent);
         assert_eq!(visuals.widgets.active.fg_stroke.color, contrast_for(accent));
+        assert_eq!(visuals.widgets.hovered.bg_stroke.width, 0.0);
+        assert_ne!(
+            visuals.widgets.hovered.weak_bg_fill,
+            visuals.widgets.inactive.weak_bg_fill
+        );
     }
 }

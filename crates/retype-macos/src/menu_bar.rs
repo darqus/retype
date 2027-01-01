@@ -13,18 +13,6 @@ type Sel = *mut c_void;
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 
-#[link(name = "System")]
-unsafe extern "C" {
-    /// The main queue object. `dispatch_get_main_queue()` is a header macro on
-    /// macOS and does not exist as an exported symbol.
-    static dispatch_main_q: c_void;
-    fn dispatch_async_f(
-        queue: *mut c_void,
-        context: *mut c_void,
-        work: unsafe extern "C" fn(*mut c_void),
-    );
-}
-
 #[link(name = "objc")]
 unsafe extern "C" {
     fn objc_getClass(name: *const c_char) -> Id;
@@ -51,6 +39,7 @@ type Msg1IndexObj = unsafe extern "C" fn(Id, Sel, isize) -> Id;
 type Msg1F64 = unsafe extern "C" fn(Id, Sel, f64) -> Id;
 type Msg3Obj = unsafe extern "C" fn(Id, Sel, Id, Sel, Id) -> Id;
 type MsgCStr = unsafe extern "C" fn(Id, Sel, *const c_char) -> Id;
+type MsgPerformSelector = unsafe extern "C" fn(Id, Sel, Sel, Id, u8);
 
 fn is_russian() -> bool {
     UI_LANGUAGE.load(Ordering::SeqCst) == 1
@@ -149,18 +138,25 @@ pub fn set_ui_language(language: &str) {
 }
 
 fn schedule_refresh() {
-    // SAFETY: dispatch_main_q is libdispatch's main queue and dispatch_async_f
-    // is its standard API; the callback touches AppKit only on the main thread.
+    let delegate = DELEGATE.load(Ordering::SeqCst) as Id;
+    if delegate.is_null() {
+        return;
+    }
+    // SAFETY: the delegate is a live NSObject created in `run_inner`, and
+    // `performSelectorOnMainThread:` queues `refresh:` on the main thread.
     unsafe {
-        dispatch_async_f(
-            &dispatch_main_q as *const c_void as *mut c_void,
+        let send: MsgPerformSelector = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            delegate,
+            selector("performSelectorOnMainThread:withObject:waitUntilDone:"),
+            selector("refresh:"),
             std::ptr::null_mut(),
-            refresh_on_main,
+            0,
         );
     }
 }
 
-unsafe extern "C" fn refresh_on_main(_context: *mut c_void) {
+unsafe extern "C" fn on_refresh(_this: Id, _cmd: Sel, _sender: Id) {
     // SAFETY: this callback runs on the main thread, which owns all AppKit
     // objects created by `run_inner`.
     unsafe {
@@ -208,6 +204,7 @@ unsafe fn run_inner() -> Result<(), String> {
     }
     let types = c"v@:@".as_ptr();
     for (method, implementation) in [
+        ("refresh:", on_refresh as *const c_void),
         ("toggle:", on_toggle as *const c_void),
         ("undo:", on_undo as *const c_void),
         ("convert:", on_convert as *const c_void),

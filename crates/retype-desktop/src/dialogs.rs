@@ -46,15 +46,19 @@ pub fn apply_style(ctx: &egui::Context) {
     visuals.hyperlink_color = accent;
     visuals.text_cursor.stroke = egui::Stroke::new(2.0, accent);
     let inactive_fill = visuals.widgets.inactive.weak_bg_fill;
+    let inactive_text = visuals.widgets.inactive.fg_stroke;
     let hover_tint = if appearance.dark { 0.12 } else { 0.10 };
+    let active_tint = if appearance.dark { 0.22 } else { 0.18 };
     let hovered_fill = inactive_fill.lerp_to_gamma(accent, hover_tint);
+    let active_fill = inactive_fill.lerp_to_gamma(accent, active_tint);
     visuals.widgets.hovered.weak_bg_fill = hovered_fill;
     visuals.widgets.hovered.bg_fill = hovered_fill;
     visuals.widgets.hovered.bg_stroke = egui::Stroke::NONE;
-    visuals.widgets.active.bg_fill = accent;
-    visuals.widgets.active.weak_bg_fill = accent;
-    visuals.widgets.active.bg_stroke = egui::Stroke::new(1.0, accent_text);
-    visuals.widgets.active.fg_stroke = egui::Stroke::new(1.5, accent_text);
+    visuals.widgets.hovered.fg_stroke = inactive_text;
+    visuals.widgets.active.weak_bg_fill = active_fill;
+    visuals.widgets.active.bg_fill = active_fill;
+    visuals.widgets.active.bg_stroke = egui::Stroke::NONE;
+    visuals.widgets.active.fg_stroke = inactive_text;
     visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(4);
     visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(4);
     visuals.widgets.active.corner_radius = egui::CornerRadius::same(4);
@@ -192,20 +196,15 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let visuals = ui.visuals().clone();
     let accent = visuals.selection.bg_fill;
     let text_color = contrast_for(accent);
-    let hover_fill = accent.lerp_to_gamma(
-        if visuals.dark_mode {
-            egui::Color32::WHITE
-        } else {
-            egui::Color32::BLACK
-        },
-        0.12,
-    );
+    let hover_fill = accent.lerp_to_gamma(egui::Color32::WHITE, 0.12);
+    let active_fill = accent.lerp_to_gamma(egui::Color32::BLACK, 0.12);
     ui.scope(|ui| {
         let widgets = &mut ui.style_mut().visuals.widgets;
         widgets.inactive.weak_bg_fill = accent;
         widgets.hovered.weak_bg_fill = hover_fill;
         widgets.hovered.bg_stroke = egui::Stroke::NONE;
-        widgets.active.weak_bg_fill = accent;
+        widgets.active.weak_bg_fill = active_fill;
+        widgets.active.bg_stroke = egui::Stroke::NONE;
         ui.add(
             egui::Button::new(egui::RichText::new(label).color(text_color))
                 .min_size(egui::vec2(100.0, 30.0)),
@@ -270,12 +269,19 @@ mod tests {
         let visuals = ctx.global_style().visuals.clone();
         assert_eq!(visuals.dark_mode, appearance.dark);
         assert_eq!(visuals.selection.bg_fill, accent);
-        assert_eq!(visuals.widgets.active.bg_fill, accent);
-        assert_eq!(visuals.widgets.active.fg_stroke.color, contrast_for(accent));
         assert_eq!(visuals.widgets.hovered.bg_stroke.width, 0.0);
+        assert_eq!(visuals.widgets.active.bg_stroke.width, 0.0);
         assert_ne!(
             visuals.widgets.hovered.weak_bg_fill,
             visuals.widgets.inactive.weak_bg_fill
+        );
+        assert_ne!(
+            visuals.widgets.active.weak_bg_fill,
+            visuals.widgets.hovered.weak_bg_fill
+        );
+        assert_eq!(
+            visuals.widgets.active.fg_stroke.color,
+            visuals.widgets.inactive.fg_stroke.color
         );
     }
 }

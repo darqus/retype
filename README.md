@@ -50,13 +50,16 @@ it in the target language, and switches your keyboard — without breaking your 
 | --- | --- | --- |
 | **Linux / X11** | Native X11 backend | ✅ Working: capture → detect → safe replacement → injected-event suppression, exclusions, hotkeys, tray, floating indicator, autostart, settings, and best-effort secure-input handling |
 | **Linux / Wayland** | Opt-in `evdev`/`uinput` backend; X11/XWayland & portal fallbacks | ✅ Runtime-exercised on GNOME: observation-mode replacement, bounded keyboard grabs with ordered replay, paste or layout-switch injection, terminal detection, and an optional GNOME Shell bridge for exact per-window layout and window identity |
-| **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Type-checked with `x86_64-pc-windows-gnu`; shares the tested Rust core, but not yet runtime-tested on real machines |
+| **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Cross-built and exercised under Wine 10 (CLI, config/rules/snippets, autostart registry, key capture with Shift/Caps Lock/Russian, Unicode injection/backspace/caret, secure/read-only field checks); shares the tested Rust core, but not yet runtime-tested on real Windows hardware |
 | **macOS 12+** | CGEventTap, TIS, CGEvent injection, AX context | 🟡 Type-checked with `aarch64-apple-darwin`; secure-input detection and menu bar agent implemented, but not yet runtime-tested on real machines |
 
 **Honest limitations:**
 
 - Windows and macOS shells still need real-hardware runtime matrices and signed
-  packages. Some selection-based text tools are currently Linux-only.
+  packages. Windows supports the shared switching loop, hotkeys, selection
+  tools, tray actions, autostart, updates, sounds, and config/rules/snippets
+  CLI; the egui settings window and clipboard history/diary viewers remain
+  Linux-only.
 - A 24-hour `xdotool`-driven X11 soak stayed memory-stable but lost 6 of 334,365
   typed spaces; a 300-second physical-typing soak was clean. Closing that rare
   interleaving window is tracked in
@@ -111,8 +114,12 @@ cargo build --release -p retype-app-windows
 # Binary: target\release\retype-win.exe
 ```
 
-An Inno Setup script is provided at `packaging/windows/retype.iss`. The Windows
-shell is not yet runtime-tested.
+An Inno Setup script is provided at `packaging/windows/retype.iss`. The binary
+supports `run`, `--diagnose`, `--config <path>`, text tools, `config`,
+`rules`, `snippets`, `clipboard`, `sound`, `search`, `update`, autostart, and
+the tray/hotkey agent. The Windows shell is verified by the Windows-target test
+suite and Wine runtime checks, but is not yet runtime-tested on real Windows
+hardware.
 
 ### macOS (build from source)
 
@@ -293,6 +300,7 @@ crates/
 ├── retype-config       # shared settings and platform config paths
 ├── retype-startup      # shared autostart (desktop file, LaunchAgent, registry)
 ├── retype-update       # shared signed update checks, downloads, dialogs
+├── retype-sound        # shared feedback sounds (Linux players / Windows PlaySound)
 ├── retype-platform     # platform traits and shared types
 ├── retype-linux        # X11 backend, Wayland detection
 ├── retype-wayland      # privileged evdev/uinput backend, GlobalShortcuts
@@ -305,7 +313,9 @@ crates/
 ```
 
 The decision loop is shared: the Linux daemon and the Windows and macOS shells
-drive `retype_agent::Agent`. Platform crates only provide OS primitives.
+drive `retype_agent::Agent`. Dictionaries, learned words, and sound playback
+are shared too (`retype-config` and `retype-sound`), and platform crates only
+provide OS primitives.
 
 ## License
 

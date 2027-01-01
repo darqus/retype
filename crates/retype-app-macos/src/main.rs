@@ -245,6 +245,10 @@ mod app {
                     continue;
                 }
                 InputEvent::IndicatorClicked => continue,
+                InputEvent::PointerClick => {
+                    agent.on_pointer_click();
+                    continue;
+                }
             };
 
             if last_context.elapsed() >= Duration::from_millis(250) {

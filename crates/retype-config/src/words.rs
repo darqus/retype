@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 /// Directory for user language models and learned words.
 pub fn models_dir() -> Option<PathBuf> {
-    Some(retype_config::default_path()?.parent()?.join("models"))
+    Some(crate::default_path()?.parent()?.join("models"))
 }
 
 /// File with the learned words of one language.

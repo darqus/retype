@@ -363,17 +363,19 @@ pub fn reveal_in_file_manager(path: &Path) {
     }
     #[cfg(windows)]
     {
-        // `explorer /select,<path>` opens the folder with the file selected.
-        // Explorer reports exit status 1 even on success, so spawn and forget.
-        let mut command = Command::new("explorer.exe");
-        command
-            .arg(format!("/select,{}", path.display()))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+        // `explorer /select,"<path>"` opens the folder with the file selected.
+        // The path is quoted separately from the switch so folders with
+        // spaces work; Explorer reports exit status 1 even on success, so
+        // spawn and forget.
         use std::os::windows::process::CommandExt as _;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
+        let mut command = Command::new("explorer.exe");
+        command
+            .raw_arg(format!("/select,\"{}\"", path.display()))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW);
         let _ = command.spawn();
     }
     #[cfg(target_os = "macos")]

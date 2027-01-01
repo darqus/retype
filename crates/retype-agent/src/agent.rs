@@ -271,6 +271,18 @@ impl Agent {
         self.reset();
     }
 
+    /// A configured hotkey chord was pressed.
+    ///
+    /// The chord itself is not typed text: clear pending short-press state so
+    /// holding a modifier that is also a short-press binding cannot switch the
+    /// layout when it is released, while keeping the current token and undo.
+    pub fn on_hotkey_chord(&mut self) {
+        self.short_press_start = None;
+        self.alt_press_start = None;
+        // A Shift that is part of a chord is not a bare Shift tap.
+        self.shift_used_for_text = true;
+    }
+
     /// An editing or navigation shortcut (paste, cut, undo, select-all, etc.)
     /// that is not one of Retype's own hotkeys: it changes the field or caret,
     /// so neither the token mirror nor the last switch can be trusted.
@@ -789,6 +801,17 @@ impl Agent {
             _ => AgentAction::None,
         }
     }
+}
+
+/// Pure predicate for non-hotkey shortcuts that move the caret or edit text.
+pub fn is_editing_chord(key: &Key, ctrl: bool, alt: bool, meta: bool) -> bool {
+    let _ = alt;
+    (ctrl || meta)
+        && matches!(
+            key,
+            Key::Char('v' | 'V' | 'x' | 'X' | 'z' | 'Z' | 'a' | 'A' | 'u' | 'U' | 'y' | 'Y')
+                | Key::Backspace
+        )
 }
 
 fn same_window(a: &AppContext, b: &AppContext) -> bool {
@@ -1397,6 +1420,29 @@ mod tests {
             agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
             AgentAction::SwitchLayout {
                 target_language: "ru".into()
+            }
+        );
+    }
+
+    #[test]
+    fn hotkey_chord_keeps_token_and_cancels_short_press() {
+        let mut agent = Agent::new(ExclusionSet::default());
+        agent.set_short_press(Some(Modifier::Ctrl), Duration::from_millis(200));
+        typed(&mut agent, "ghb");
+        agent.on_key(press(Key::Modifier(Modifier::Ctrl)));
+        agent.on_hotkey_chord();
+        assert_eq!(
+            agent.on_key(release(Key::Modifier(Modifier::Ctrl))),
+            AgentAction::None
+        );
+        assert_eq!(
+            typed(&mut agent, "dtn "),
+            AgentAction::Switch {
+                target_language: "ru".into(),
+                typed: "ghbdtn ".into(),
+                converted: "привет ".into(),
+                early: false,
+                cursor_from_end: None,
             }
         );
     }

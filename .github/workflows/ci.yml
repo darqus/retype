@@ -80,7 +80,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy -p retype-app-windows --all-targets -- -D warnings
-      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-update -p retype-windows
+      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-update -p retype-windows -p retype-app-windows
 
   macos:
     runs-on: macos-latest

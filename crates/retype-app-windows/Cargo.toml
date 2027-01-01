@@ -15,6 +15,7 @@ retype-agent = { path = "../retype-agent" }
 retype-config = { path = "../retype-config" }
 retype-core = { path = "../retype-core" }
 retype-platform = { path = "../retype-platform" }
+retype-sound = { path = "../retype-sound" }
 retype-startup = { path = "../retype-startup" }
 retype-update = { path = "../retype-update" }
 retype-windows = { path = "../retype-windows" }

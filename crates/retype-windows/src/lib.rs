@@ -6,6 +6,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 pub mod hotkeys;
+pub mod keys;
 
 #[cfg(windows)]
 mod backend;
@@ -15,7 +16,7 @@ mod capture;
 mod tray;
 
 #[cfg(windows)]
-pub use backend::WindowsPlatform;
+pub use backend::{initialize_com, open_url, restart_elevated, WindowsPlatform};
 #[cfg(windows)]
 pub use capture::{
     WindowsKeyCapture, HOTKEY_MOD_ALT, HOTKEY_MOD_CTRL, HOTKEY_MOD_SHIFT, HOTKEY_MOD_WIN,

@@ -4,15 +4,19 @@ use std::ffi::OsString;
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 use std::ptr;
+use std::sync::Once;
+use std::time::{Duration, Instant};
 
 use retype_platform::{
-    AppContext, AppContextProvider, LayoutController, LayoutInfo, PlatformError, Result,
+    AppContext, AppContextProvider, Clipboard, LayoutController, LayoutInfo, PlatformError, Result,
     SecureInputProvider, TextInjector,
 };
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, HWND};
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
+use windows_sys::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -22,15 +26,35 @@ use windows_sys::Win32::UI::Accessibility::{
     UiaGetPropertyValue, UiaNodeFromHandle, UiaNodeRelease, HUIANODE,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    ActivateKeyboardLayout, GetKeyboardLayout, GetKeyboardLayoutList, SendInput, HKL, INPUT,
-    INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KLF_ACTIVATE,
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LEFT,
+    GetAsyncKeyState, GetKeyboardLayout, GetKeyboardLayoutList, MapVirtualKeyW, SendInput, HKL,
+    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    KEYEVENTF_UNICODE, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_LCONTROL, VK_LEFT,
+    VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetClassNameW, GetForegroundWindow, GetGUIThreadInfo, GetWindowLongW, GetWindowTextLengthW,
     GetWindowTextW, GetWindowThreadProcessId, PostMessageW, ES_PASSWORD, ES_READONLY,
     GUITHREADINFO, GWL_STYLE, WM_INPUTLANGCHANGEREQUEST,
 };
+
+use crate::capture::input_pending;
+use crate::keys::{language_name, language_tag};
+
+static COM_INIT: Once = Once::new();
+
+/// Initialize the COM apartment used by UI Automation on the calling thread.
+///
+/// Safe to call more than once. Failures are ignored: the backend falls back
+/// to Win32 checks when UI Automation is unavailable.
+pub fn initialize_com() {
+    COM_INIT.call_once(|| {
+        // SAFETY: no pointer arguments; the process owns the initialization
+        // for its lifetime and never calls CoUninitialize while threads use it.
+        unsafe {
+            CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        }
+    });
+}
 
 /// Windows platform handle.
 #[derive(Debug, Default)]
@@ -39,6 +63,49 @@ pub struct WindowsPlatform;
 impl WindowsPlatform {
     pub fn new() -> Self {
         Self
+    }
+
+    /// Stable id of the current foreground window, when one exists.
+    pub fn foreground_window_id(&self) -> Option<u64> {
+        let hwnd = foreground_window();
+        (hwnd as usize != 0).then_some(hwnd as usize as u64)
+    }
+
+    /// Wait until no keyboard modifier is held down, or the timeout expires.
+    ///
+    /// Hotkey chords arrive while their modifiers are still physically held.
+    /// Injecting text then would be interpreted as a shortcut by the target
+    /// application, so callers wait before deleting or typing.
+    pub fn wait_modifiers_released(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let held = [
+                VK_SHIFT,
+                VK_LSHIFT,
+                VK_RSHIFT,
+                VK_CONTROL,
+                VK_LCONTROL,
+                VK_RCONTROL,
+                VK_MENU,
+                VK_LMENU,
+                VK_RMENU,
+                VK_LWIN,
+                VK_RWIN,
+            ]
+            .iter()
+            .any(|vk| {
+                // SAFETY: GetAsyncKeyState has no preconditions and only reads
+                // the async key state; the high bit means the key is down.
+                unsafe { GetAsyncKeyState(*vk as i32) as u16 & 0x8000 != 0 }
+            });
+            if !held {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// Whether the focused control accepts text input.
@@ -63,6 +130,10 @@ impl WindowsPlatform {
             let class = String::from_utf16_lossy(&buffer[..length.max(0) as usize]);
             let style = GetWindowLongW(focus, GWL_STYLE);
             let read_only = style & ES_READONLY != 0;
+            let password = style & ES_PASSWORD != 0;
+            if password {
+                return Ok(false);
+            }
             if class.starts_with("Edit")
                 || class.contains("RichEdit")
                 || class.contains("Scintilla")
@@ -106,6 +177,9 @@ pub fn restart_elevated() -> Result<()> {
     let exe = std::env::current_exe().map_err(|error| PlatformError::new(error.to_string()))?;
     let exe: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
     let operation = wide("runas");
+    // The new process may start before this one releases the single-instance
+    // mutex; `--elevated` makes it retry the guard briefly instead of exiting.
+    let parameters = wide("--elevated");
     // SAFETY: every pointer is a NUL-terminated wide string (or null) that
     // outlives the call.
     let result = unsafe {
@@ -113,7 +187,7 @@ pub fn restart_elevated() -> Result<()> {
             std::ptr::null_mut(),
             operation.as_ptr(),
             exe.as_ptr(),
-            std::ptr::null(),
+            parameters.as_ptr(),
             std::ptr::null(),
             SW_SHOWNORMAL,
         ) as usize
@@ -122,6 +196,33 @@ pub fn restart_elevated() -> Result<()> {
     if result <= 32 {
         return Err(PlatformError::new(format!(
             "cannot restart elevated (ShellExecuteW returned {result})"
+        )));
+    }
+    Ok(())
+}
+
+/// Open an HTTP(S) URL in the user's default browser.
+pub fn open_url(url: &str) -> Result<()> {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let operation = wide("open");
+    let url = wide(url);
+    // SAFETY: every pointer is a NUL-terminated wide string (or null) that
+    // outlives the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            operation.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        ) as usize
+    };
+    if result <= 32 {
+        return Err(PlatformError::new(format!(
+            "cannot open the URL (ShellExecuteW returned {result})"
         )));
     }
     Ok(())
@@ -166,12 +267,11 @@ fn process_is_elevated(pid: u32) -> Result<bool> {
 
 fn language(hkl: HKL) -> (String, Option<String>) {
     let lang_id = (hkl as usize as u32) & 0xffff;
-    let primary = lang_id & 0x3ff;
-    match primary {
-        0x09 => ("English".into(), Some("en".into())),
-        0x19 => ("Russian".into(), Some("ru".into())),
-        _ => (format!("Language 0x{primary:03x}"), None),
-    }
+    let primary = (lang_id & 0x03ff) as u16;
+    (
+        language_name(primary),
+        language_tag(primary).map(str::to_string),
+    )
 }
 
 fn layout_info(hkl: HKL) -> LayoutInfo {
@@ -293,14 +393,17 @@ impl LayoutController for WindowsPlatform {
             .parse()
             .map_err(|_| PlatformError::new(format!("invalid Windows layout id `{id}`")))?;
         let hkl: HKL = raw as HKL;
-        // SAFETY: `hkl` comes from the configured layout id and the window is
-        // checked before the message is posted.
-        unsafe {
-            ActivateKeyboardLayout(hkl, KLF_ACTIVATE);
-            let hwnd = foreground_window();
-            if hwnd as usize != 0 {
-                PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, hkl as isize);
-            }
+        let hwnd = foreground_window();
+        if hwnd as usize == 0 {
+            return Err(PlatformError::new("no foreground window"));
+        }
+        // SAFETY: `hwnd` is the foreground window and the message carries a
+        // layout handle returned by GetKeyboardLayoutList.
+        let posted = unsafe { PostMessageW(hwnd, WM_INPUTLANGCHANGEREQUEST, 0, hkl as isize) };
+        if posted == 0 {
+            return Err(PlatformError::new(
+                "cannot request a Windows keyboard layout change",
+            ));
         }
         Ok(())
     }
@@ -318,17 +421,23 @@ impl WindowsPlatform {
         }
         let mut clipboard = arboard::Clipboard::new().ok()?;
         let previous = clipboard.get_text().ok();
+        // SAFETY: GetClipboardSequenceNumber has no preconditions; the value
+        // is only compared for equality.
+        let sequence_before = unsafe { GetClipboardSequenceNumber() };
         send_chord(VK_CONTROL, b'C' as VIRTUAL_KEY).ok()?;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+        let deadline = Instant::now() + Duration::from_millis(400);
         let mut selected = None;
-        while std::time::Instant::now() < deadline {
-            if let Ok(text) = clipboard.get_text() {
-                if !text.is_empty() && Some(&text) != previous.as_ref() {
-                    selected = Some(text);
-                    break;
+        while Instant::now() < deadline {
+            // SAFETY: GetClipboardSequenceNumber has no preconditions.
+            if unsafe { GetClipboardSequenceNumber() } != sequence_before {
+                if let Ok(text) = clipboard.get_text() {
+                    if !text.is_empty() {
+                        selected = Some(text);
+                        break;
+                    }
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(5));
         }
         match previous {
             Some(previous) => {
@@ -342,35 +451,107 @@ impl WindowsPlatform {
     }
 }
 
+impl Clipboard for WindowsPlatform {
+    fn get_text(&mut self) -> Result<Option<String>> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|error| PlatformError::new(error.to_string()))?;
+        match clipboard.get_text() {
+            Ok(text) => Ok(Some(text)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(error) => Err(PlatformError::new(error.to_string())),
+        }
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<()> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|error| PlatformError::new(error.to_string()))?;
+        clipboard
+            .set_text(text.to_string())
+            .map_err(|error| PlatformError::new(error.to_string()))
+    }
+
+    fn clear(&mut self) -> Result<()> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|error| PlatformError::new(error.to_string()))?;
+        clipboard
+            .clear()
+            .map_err(|error| PlatformError::new(error.to_string()))
+    }
+}
+
 impl TextInjector for WindowsPlatform {
+    fn prepare_text(&mut self, _text: &str) -> Result<()> {
+        // The key that completed the token is still being delivered to the
+        // target window when the hook returns. Give it time to arrive before
+        // injecting Backspace/Unicode events, so the replacement cannot race
+        // ahead of the boundary character.
+        std::thread::sleep(Duration::from_millis(10));
+        Ok(())
+    }
+
     fn type_text(&mut self, text: &str) -> Result<()> {
-        for unit in text.encode_utf16() {
-            send_unicode(unit, false)?;
-            send_unicode(unit, true)?;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        // Two inputs (key down and key up) per UTF-16 code unit. Sending a
+        // batch keeps characters in order and makes replacements fast; on a
+        // partial failure the already sent prefix is removed again.
+        let mut inputs = Vec::with_capacity(units.len() * 2);
+        for unit in &units {
+            inputs.push(key_input(0, *unit, KEYEVENTF_UNICODE));
+            inputs.push(key_input(0, *unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
+        }
+        let (sent, error) = send_inputs_prefix(&inputs);
+        if let Some(error) = error {
+            let touched = sent.div_ceil(2).min(units.len());
+            rollback_typed(&units[..touched]);
+            return Err(error);
         }
         Ok(())
     }
 
     fn send_backspaces(&mut self, count: usize) -> Result<()> {
+        let mut inputs = Vec::with_capacity(count.saturating_mul(2));
         for _ in 0..count {
-            send_virtual_key(VK_BACK)?;
+            push_virtual_key(&mut inputs, VK_BACK);
         }
-        Ok(())
+        send_inputs(&inputs)
     }
 
     fn move_caret_left(&mut self, count: usize) -> Result<()> {
+        let mut inputs = Vec::with_capacity(count.saturating_mul(2));
         for _ in 0..count {
-            send_virtual_key(VK_LEFT)?;
+            push_virtual_key(&mut inputs, VK_LEFT);
         }
-        Ok(())
+        send_inputs(&inputs)
+    }
+
+    fn input_pending(&mut self) -> bool {
+        input_pending()
+    }
+}
+
+fn rollback_typed(units: &[u16]) {
+    let completed = String::from_utf16_lossy(units).chars().count();
+    if completed > 0 {
+        let mut inputs = Vec::with_capacity(completed.saturating_mul(2));
+        for _ in 0..completed {
+            push_virtual_key(&mut inputs, VK_BACK);
+        }
+        let _ = send_inputs(&inputs);
     }
 }
 
 impl SecureInputProvider for WindowsPlatform {
     fn is_secure(&self) -> Result<bool> {
-        let Some(focus) = focused_window() else {
+        let focus = focused_window().or_else(|| {
+            let foreground = foreground_window();
+            (foreground as usize != 0).then_some(foreground)
+        });
+        let Some(focus) = focus else {
             return Err(PlatformError::new("Windows: foreground window unavailable"));
         };
+        if uia_focus_password(focus) == Some(true) {
+            return Ok(true);
+        }
         // SAFETY: `focus` is a valid window handle and the style query only
         // reads attributes.
         unsafe {
@@ -401,7 +582,23 @@ fn uia_property_bool(node: HUIANODE, property: i32) -> Option<bool> {
     }
 }
 
+fn uia_focus_password(hwnd: HWND) -> Option<bool> {
+    initialize_com();
+    let mut node: HUIANODE = std::ptr::null_mut();
+    // SAFETY: `hwnd` is a valid window handle and `node` is a valid out
+    // parameter; the node is released on every path below.
+    let hr = unsafe { UiaNodeFromHandle(hwnd, &mut node) };
+    if hr != 0 || node.is_null() {
+        return None;
+    }
+    let password = uia_property_bool(node, UIA_IsPasswordPropertyId);
+    // SAFETY: the node was obtained above and is released once here.
+    unsafe { UiaNodeRelease(node) };
+    password
+}
+
 fn uia_focus_editable(hwnd: HWND) -> Result<bool> {
+    initialize_com();
     let mut node: HUIANODE = std::ptr::null_mut();
     // SAFETY: `hwnd` is a valid window handle and `node` is a valid out
     // parameter; the node is released on every path below.
@@ -435,7 +632,6 @@ fn uia_focus_editable(hwnd: HWND) -> Result<bool> {
     Ok(true)
 }
 
-/// The focused child window of the foreground thread, if any.
 /// Class name of the foreground window.
 fn foreground_class() -> Option<String> {
     // SAFETY: the window handle is checked and the class buffer is a local
@@ -486,35 +682,64 @@ fn focused_window() -> Option<HWND> {
     }
 }
 
-fn send_input(input: &INPUT) -> Result<()> {
-    // SAFETY: `input` is a valid INPUT and the element count matches the
-    // length passed.
-    let sent = unsafe { SendInput(1, input, std::mem::size_of::<INPUT>() as i32) };
-    if sent == 1 {
-        Ok(())
-    } else {
-        Err(PlatformError::new("SendInput failed"))
+/// Send inputs and report how many were accepted before a failure.
+fn send_inputs_prefix(inputs: &[INPUT]) -> (usize, Option<PlatformError>) {
+    let mut offset = 0;
+    while offset < inputs.len() {
+        let chunk = &inputs[offset..inputs.len().min(offset + 128)];
+        // SAFETY: `chunk` is a valid slice of INPUT with its exact length
+        // passed to SendInput.
+        let sent = unsafe {
+            SendInput(
+                chunk.len() as u32,
+                chunk.as_ptr(),
+                std::mem::size_of::<INPUT>() as i32,
+            )
+        };
+        offset += sent as usize;
+        if sent as usize != chunk.len() {
+            return (offset, Some(PlatformError::new("SendInput failed")));
+        }
     }
+    (offset, None)
 }
 
-fn send_unicode(unit: u16, key_up: bool) -> Result<()> {
-    let mut flags = KEYEVENTF_UNICODE;
-    if key_up {
-        flags |= KEYEVENTF_KEYUP;
+fn send_inputs(inputs: &[INPUT]) -> Result<()> {
+    match send_inputs_prefix(inputs) {
+        (_, Some(error)) => Err(error),
+        (_, None) => Ok(()),
     }
-    send_input(&key_input(0, unit, flags))
 }
 
 /// Press a modifier, tap a key, and release the modifier.
 fn send_chord(modifier: VIRTUAL_KEY, key: VIRTUAL_KEY) -> Result<()> {
-    send_input(&key_input(modifier, 0, 0))?;
-    send_virtual_key(key)?;
-    send_input(&key_input(modifier, 0, KEYEVENTF_KEYUP))
+    let mut inputs = Vec::with_capacity(4);
+    inputs.push(virtual_key_input(modifier, false));
+    push_virtual_key(&mut inputs, key);
+    inputs.push(virtual_key_input(modifier, true));
+    send_inputs(&inputs)
 }
 
-fn send_virtual_key(key: VIRTUAL_KEY) -> Result<()> {
-    send_input(&key_input(key, 0, 0))?;
-    send_input(&key_input(key, 0, KEYEVENTF_KEYUP))
+fn push_virtual_key(inputs: &mut Vec<INPUT>, key: VIRTUAL_KEY) {
+    inputs.push(virtual_key_input(key, false));
+    inputs.push(virtual_key_input(key, true));
+}
+
+fn virtual_key_input(key: VIRTUAL_KEY, key_up: bool) -> INPUT {
+    let mut flags = 0;
+    if key_up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    if is_extended_key(key) {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    // SAFETY: MapVirtualKeyW has no pointer arguments; an unknown key maps to 0.
+    let scan = unsafe { MapVirtualKeyW(key as u32, MAPVK_VK_TO_VSC) } as u16;
+    key_input(key, scan, flags)
+}
+
+fn is_extended_key(key: VIRTUAL_KEY) -> bool {
+    matches!(key, VK_LEFT)
 }
 
 fn key_input(vk: VIRTUAL_KEY, scan: u16, flags: u32) -> INPUT {

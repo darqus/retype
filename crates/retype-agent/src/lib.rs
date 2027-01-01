@@ -13,7 +13,7 @@ pub mod selection;
 pub mod synthetic;
 pub mod text;
 
-pub use agent::{Agent, AgentAction};
+pub use agent::{is_editing_chord, Agent, AgentAction};
 pub use exclusion::{ExclusionEntry, ExclusionKind, ExclusionSet};
 pub use layout_memory::LayoutMemory;
 pub use replacement::{

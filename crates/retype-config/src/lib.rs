@@ -15,8 +15,10 @@ use retype_core::{MatchMode, RuleAction};
 
 pub use retype_core::snippets::SnippetTrigger;
 
+pub mod dictionaries;
 pub mod layouts;
 pub mod suggestions;
+pub mod words;
 use retype_platform::{HotkeyChord, InjectionMode, LayoutSwitchShortcut, Modifier, PasteShortcut};
 
 /// Current settings schema version, written as `version = N`.

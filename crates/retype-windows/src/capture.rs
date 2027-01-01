@@ -5,25 +5,28 @@
 //! ignored using the `LLKHF_INJECTED` flag.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 
-use retype_platform::{InputEvent, Key, KeyCapture, KeyEvent, Modifier, PlatformError, Result};
+use retype_platform::{InputEvent, Key, KeyCapture, KeyEvent, PlatformError, Result};
 use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyboardLayout, GetKeyboardState, RegisterHotKey, ToUnicodeEx, UnregisterHotKey, VK_BACK,
-    VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
-    VK_PAUSE, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SCROLL, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, RegisterHotKey, ToUnicodeEx,
+    UnregisterHotKey, VK_CAPITAL, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_MENU,
+    VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId, PostThreadMessageW,
-    SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL,
-    WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    SetWindowsHookExW, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED,
+    LLKHF_LOWER_IL_INJECTED, LLMHF_INJECTED, LLMHF_LOWER_IL_INJECTED, MSG, MSLLHOOKSTRUCT,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_HOTKEY, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
 };
+
+use crate::keys::{modifier_bit, special_key};
 
 /// Windows modifier flag for a hotkey.
 pub const HOTKEY_MOD_CTRL: u32 = 0x0002;
@@ -40,16 +43,24 @@ static STOP: AtomicBool = AtomicBool::new(false);
 /// How often a dying hook is reinstalled before giving up.
 const HOOK_RETRY_LIMIT: usize = 3;
 static MODIFIERS: AtomicU8 = AtomicU8::new(0);
+/// User key events that have been captured but not consumed yet.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
 const SHIFT: u8 = 1;
 const CTRL: u8 = 2;
 const ALT: u8 = 4;
 const META: u8 = 8;
+
+/// Whether the user pressed a key that the agent has not handled yet.
+pub(crate) fn input_pending() -> bool {
+    PENDING.load(Ordering::SeqCst) > 0
+}
 
 /// A running low-level keyboard hook.
 pub struct WindowsKeyCapture {
     receiver: Receiver<InputEvent>,
     thread_id: u32,
     join: Option<JoinHandle<()>>,
+    registered_hotkeys: Vec<String>,
 }
 
 impl WindowsKeyCapture {
@@ -63,6 +74,8 @@ impl WindowsKeyCapture {
     /// Each entry is `(id, modifier flags, virtual key)`. The `id` is returned
     /// as [`InputEvent::Hotkey`] when the chord is pressed.
     pub fn start_with_hotkeys(hotkeys: Vec<(String, u32, u32)>) -> Result<Self> {
+        STOP.store(false, Ordering::SeqCst);
+        PENDING.store(0, Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel();
         *SENDER
             .lock()
@@ -95,6 +108,15 @@ impl WindowsKeyCapture {
                         }
                         eprintln!("retype: cannot reinstall the Windows keyboard hook");
                     } else {
+                        // A mouse click moves the caret; watching button
+                        // presses lets the agent drop its token mirror instead
+                        // of backspacing the wrong text later.
+                        let mouse_hook = SetWindowsHookExW(
+                            WH_MOUSE_LL,
+                            Some(mouse_proc),
+                            std::ptr::null_mut(),
+                            0,
+                        );
                         let mut hotkey_names = HashMap::new();
                         for (index, (name, modifiers, key)) in hotkeys.iter().enumerate() {
                             let id = index as i32 + 1;
@@ -108,7 +130,8 @@ impl WindowsKeyCapture {
                             }
                         }
                         if !ready {
-                            let _ = ready_tx.send(Some(thread_id));
+                            let registered: Vec<String> = hotkey_names.values().cloned().collect();
+                            let _ = ready_tx.send(Some((thread_id, registered)));
                             ready = true;
                         }
 
@@ -130,9 +153,12 @@ impl WindowsKeyCapture {
                         for id in hotkey_names.keys() {
                             UnregisterHotKey(std::ptr::null_mut(), *id);
                         }
+                        if !mouse_hook.is_null() {
+                            UnhookWindowsHookEx(mouse_hook);
+                        }
                         UnhookWindowsHookEx(hook);
                     }
-                    if STOP.load(Ordering::Relaxed) {
+                    if STOP.load(Ordering::SeqCst) {
                         break;
                     }
                     restarts += 1;
@@ -156,10 +182,11 @@ impl WindowsKeyCapture {
             .map_err(|error| PlatformError::new(error.to_string()))?;
 
         match ready_rx.recv() {
-            Ok(Some(thread_id)) => Ok(Self {
+            Ok(Some((thread_id, registered_hotkeys))) => Ok(Self {
                 receiver,
                 thread_id,
                 join: Some(join),
+                registered_hotkeys,
             }),
             _ => Err(PlatformError::new(
                 "cannot install the Windows keyboard hook",
@@ -167,21 +194,27 @@ impl WindowsKeyCapture {
         }
     }
 
+    /// Hotkey action ids that RegisterHotKey accepted.
+    pub fn registered_hotkeys(&self) -> &[String] {
+        &self.registered_hotkeys
+    }
+
     /// Block until the next input event.
     pub fn next_event(&self) -> Result<InputEvent> {
         self.receiver
             .recv()
+            .map(take_event)
             .map_err(|_| PlatformError::new("the keyboard hook stopped"))
     }
 
     /// Take a queued event without blocking.
     pub fn try_next_event(&self) -> Option<InputEvent> {
-        self.receiver.try_recv().ok()
+        self.receiver.try_recv().ok().map(take_event)
     }
 
     /// Remove the hook and join the message-pump thread.
     pub fn stop(&mut self) {
-        STOP.store(true, Ordering::Relaxed);
+        STOP.store(true, Ordering::SeqCst);
         // SAFETY: the thread id belongs to the hook thread and WM_QUIT
         // carries no payload.
         unsafe {
@@ -193,7 +226,28 @@ impl WindowsKeyCapture {
         if let Ok(mut sender) = SENDER.lock() {
             *sender = None;
         }
+        PENDING.store(0, Ordering::SeqCst);
     }
+}
+
+fn decrement_pending() {
+    let mut current = PENDING.load(Ordering::SeqCst);
+    while current > 0 {
+        match PENDING.compare_exchange(current, current - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+fn take_event(event: InputEvent) -> InputEvent {
+    if matches!(
+        event,
+        InputEvent::Key(KeyEvent { pressed: true, .. }) | InputEvent::PointerClick
+    ) {
+        decrement_pending();
+    }
+    event
 }
 
 impl KeyCapture for WindowsKeyCapture {
@@ -216,7 +270,7 @@ impl Drop for WindowsKeyCapture {
 unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam as *const KBDLLHOOKSTRUCT);
-        if info.flags & LLKHF_INJECTED == 0 {
+        if info.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED) == 0 {
             let message = wparam as u32;
             let pressed = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
             let released = message == WM_KEYUP || message == WM_SYSKEYUP;
@@ -224,11 +278,47 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 let vk = info.vkCode as u16;
                 update_modifiers(vk, pressed);
                 let event = make_event(vk, info.scanCode, pressed);
-                if let Ok(sender) = SENDER.lock() {
-                    if let Some(sender) = sender.as_ref() {
-                        let _ = sender.send(InputEvent::Key(event));
-                    }
+                if pressed {
+                    PENDING.fetch_add(1, Ordering::SeqCst);
                 }
+                let delivered = match SENDER.lock() {
+                    Ok(sender) => sender
+                        .as_ref()
+                        .is_some_and(|sender| sender.send(InputEvent::Key(event)).is_ok()),
+                    Err(_) => false,
+                };
+                if !delivered && pressed {
+                    decrement_pending();
+                }
+            }
+        }
+    }
+    CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam)
+}
+
+/// Low-level mouse hook callback: reports button presses as pointer clicks.
+///
+/// # Safety
+///
+/// Called by Windows, which passes a valid `lparam` for mouse messages.
+unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0 {
+        let info = &*(lparam as *const MSLLHOOKSTRUCT);
+        if info.flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED) == 0
+            && matches!(
+                wparam as u32,
+                WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+            )
+        {
+            PENDING.fetch_add(1, Ordering::SeqCst);
+            let delivered = match SENDER.lock() {
+                Ok(sender) => sender
+                    .as_ref()
+                    .is_some_and(|sender| sender.send(InputEvent::PointerClick).is_ok()),
+                Err(_) => false,
+            };
+            if !delivered {
+                decrement_pending();
             }
         }
     }
@@ -238,23 +328,19 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
 fn update_modifiers(vk: u16, pressed: bool) {
     // A low-level hook reports the left/right virtual keys for physical
     // modifier keys, so both the specific and the generic codes are accepted.
-    let bit = match vk {
-        VK_LSHIFT | VK_RSHIFT | VK_SHIFT => SHIFT,
-        VK_LCONTROL | VK_RCONTROL | VK_CONTROL => CTRL,
-        VK_LMENU | VK_RMENU | VK_MENU => ALT,
-        VK_LWIN | VK_RWIN => META,
-        _ => return,
+    let Some(bit) = modifier_bit(vk) else {
+        return;
     };
     if pressed {
-        MODIFIERS.fetch_or(bit, Ordering::Relaxed);
+        MODIFIERS.fetch_or(bit, Ordering::SeqCst);
     } else {
-        MODIFIERS.fetch_and(!bit, Ordering::Relaxed);
+        MODIFIERS.fetch_and(!bit, Ordering::SeqCst);
     }
 }
 
 fn make_event(vk: u16, scan: u32, pressed: bool) -> KeyEvent {
-    let modifiers = MODIFIERS.load(Ordering::Relaxed);
-    let key = special_key(vk).unwrap_or_else(|| {
+    let modifiers = MODIFIERS.load(Ordering::SeqCst);
+    let key = special_key(vk, scan).unwrap_or_else(|| {
         if pressed {
             char_from_key(vk, scan).map(Key::Char).unwrap_or(Key::Other)
         } else {
@@ -271,36 +357,52 @@ fn make_event(vk: u16, scan: u32, pressed: bool) -> KeyEvent {
     }
 }
 
-fn special_key(vk: u16) -> Option<Key> {
-    Some(match vk {
-        VK_BACK => Key::Backspace,
-        VK_RETURN => Key::Enter,
-        VK_TAB => Key::Tab,
-        VK_ESCAPE => Key::Escape,
-        VK_SPACE => Key::Space,
-        VK_LEFT => Key::ArrowLeft,
-        VK_RIGHT => Key::ArrowRight,
-        VK_UP => Key::ArrowUp,
-        VK_DOWN => Key::ArrowDown,
-        VK_PAUSE => Key::Pause,
-        VK_SCROLL => Key::ScrollLock,
-        VK_LSHIFT => Key::ShiftLeft,
-        VK_RSHIFT => Key::ShiftRight,
-        VK_CONTROL | VK_LCONTROL | VK_RCONTROL => Key::Modifier(Modifier::Ctrl),
-        VK_MENU | VK_LMENU | VK_RMENU => Key::Modifier(Modifier::Alt),
-        VK_LWIN | VK_RWIN => Key::Modifier(Modifier::Meta),
-        _ => return None,
-    })
+/// Current modifier and lock state for `ToUnicodeEx`.
+///
+/// A low-level hook runs on its own thread, whose `GetKeyboardState` buffer is
+/// not fed by keys typed into other windows. Reading the async state of the
+/// physical modifier keys and the Caps Lock toggle directly gives the same
+/// answer regardless of which thread handled the key.
+fn current_key_state() -> [u8; 256] {
+    let mut state = [0u8; 256];
+    // SAFETY: both calls have no preconditions and only read global key state.
+    unsafe {
+        for vk in [
+            VK_LSHIFT,
+            VK_RSHIFT,
+            VK_LCONTROL,
+            VK_RCONTROL,
+            VK_LMENU,
+            VK_RMENU,
+            VK_LWIN,
+            VK_RWIN,
+        ] {
+            if GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 {
+                state[vk as usize] = 0x80;
+            }
+        }
+        if state[VK_LSHIFT as usize] != 0 || state[VK_RSHIFT as usize] != 0 {
+            state[VK_SHIFT as usize] = 0x80;
+        }
+        if state[VK_LCONTROL as usize] != 0 || state[VK_RCONTROL as usize] != 0 {
+            state[VK_CONTROL as usize] = 0x80;
+        }
+        if state[VK_LMENU as usize] != 0 || state[VK_RMENU as usize] != 0 {
+            state[VK_MENU as usize] = 0x80;
+        }
+        if GetKeyState(VK_CAPITAL as i32) & 1 != 0 {
+            state[VK_CAPITAL as usize] = 1;
+        }
+    }
+    state
 }
 
+#[cfg(windows)]
 fn char_from_key(vk: u16, scan: u32) -> Option<char> {
+    let state = current_key_state();
     // SAFETY: all buffers are valid locals passed with their lengths, and the
     // window and thread ids come from the foreground window.
     unsafe {
-        let mut state = [0u8; 256];
-        if GetKeyboardState(state.as_mut_ptr()) == 0 {
-            return None;
-        }
         let hwnd = GetForegroundWindow();
         let thread = GetWindowThreadProcessId(hwnd, std::ptr::null_mut());
         let layout = GetKeyboardLayout(thread);
@@ -315,9 +417,16 @@ fn char_from_key(vk: u16, scan: u32) -> Option<char> {
             layout,
         );
         if count > 0 {
-            char::from_u32(buffer[0] as u32)
+            String::from_utf16_lossy(&buffer[..count as usize])
+                .chars()
+                .next()
         } else {
             None
         }
     }
+}
+
+#[cfg(not(windows))]
+fn char_from_key(_vk: u16, _scan: u32) -> Option<char> {
+    None
 }

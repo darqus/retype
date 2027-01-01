@@ -16,8 +16,8 @@ use retype_core::prelude::*;
 /// Uses the layout pair's language tags and the per-language dictionary
 /// paths from config. Falls back to the bundled en/ru pair when the
 /// configured layouts are unavailable.
-pub fn detector_for_config(config: &retype_config::Config) -> Detector {
-    let (layouts, _) = retype_config::layouts::load_layouts();
+pub fn detector_for_config(config: &crate::Config) -> Detector {
+    let (layouts, _) = crate::layouts::load_layouts();
     let mut languages = Vec::new();
     for id in [&config.layout_a, &config.layout_b] {
         if let Some(layout) = layouts.iter().find(|layout| layout.id == *id) {
@@ -29,7 +29,7 @@ pub fn detector_for_config(config: &retype_config::Config) -> Detector {
     if languages.is_empty() {
         languages = vec!["en".to_string(), "ru".to_string()];
     }
-    let mut paths = HashMap::new();
+    let mut paths: HashMap<String, String> = HashMap::new();
     for lang in &languages {
         if let Some(path) = config.dictionary_for(lang) {
             paths.insert(lang.clone(), path.to_string());
@@ -111,7 +111,7 @@ fn load_model(language: &str) -> Option<LanguageModel> {
 }
 
 fn load_user_model(language: &str) -> Option<LanguageModel> {
-    let dir = retype_config::default_path()?.parent()?.join("models");
+    let dir = crate::default_path()?.parent()?.join("models");
     let path = dir.join(format!("{language}.txt"));
     let text = fs::read_to_string(path).ok()?;
     LanguageModel::from_text(language, &text).ok()

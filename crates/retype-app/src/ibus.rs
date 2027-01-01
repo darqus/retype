@@ -170,9 +170,11 @@ struct Engine {
 impl Engine {
     fn new(connection: zbus::Connection, path: OwnedObjectPath, config: &Config) -> Self {
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
-        let mut agent =
-            Agent::new_with_detector(exclusions, crate::dictionaries::detector_for_config(config))
-                .with_auto_switch(config.auto_switch);
+        let mut agent = Agent::new_with_detector(
+            exclusions,
+            retype_config::dictionaries::detector_for_config(config),
+        )
+        .with_auto_switch(config.auto_switch);
         crate::daemon::configure_agent(&mut agent, config);
         crate::daemon::apply_layout_pair(&mut agent, config);
         Self {

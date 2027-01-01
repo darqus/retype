@@ -11,6 +11,7 @@ members = [
     "crates/retype-testbed",
     "crates/retype-macos",
     "crates/retype-platform",
+    "crates/retype-sound",
     "crates/retype-startup",
     "crates/retype-update",
     "crates/retype-wayland",

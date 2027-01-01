@@ -23,13 +23,40 @@ CI runs Linux tests plus native Windows and macOS checks.
 
 ## Windows
 
-Build `retype-win`, then:
+Build `retype-win` and run the automated checks:
+
+```powershell
+cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-update -p retype-windows -p retype-sound -p retype-app-windows
+```
+
+Linux hosts can cross-build and run the Windows-target tests under Wine with
+the `x86_64-pc-windows-gnu` target, `x86_64-w64-mingw32-gcc` as linker, and
+`wine` as the cargo target runner. Wine 10 on Linux has been used to exercise
+(highest coverage first, real hardware still required):
+
+- `retype-win --diagnose`, `--version`, `--help`, and the CLI commands
+  (`convert`, `detect`, `translit`, `case`, `number`, `config`, `rules`,
+  `snippets`, `update keygen/export/import`, `sound list/set/reset`,
+  autostart enable/status/disable).
+- `WH_KEYBOARD_LL` capture through `retype-windows`: lowercase and Russian
+  layout characters, Shift and punctuation (`Shift+1` → `!`), Caps Lock, and
+  modifier flags.
+- `SendInput` replacement primitives: Unicode typing, Backspace bursts, caret
+  movement, and partial-failure rollback against a Win32 Edit control.
+- Secure/read-only field checks (`ES_PASSWORD`/`ES_READONLY`), platform
+  context lookup, and clipboard-backed selection copy/restore.
+- Tray creation and the agent loop starting without crashing.
+
+Wine exposes only the active X11 keyboard layout group, so the complete
+EN↔RU automatic switch and OS layout switch still need a real Windows
+machine. Manual matrix on Windows:
 
 1. `retype-win --diagnose`
    - layouts are listed
    - active layout is correct
    - `secure input` is `inactive` in a normal window
    - `foreground elevated` is `false` for Notepad
+   - `current elevated` reflects the process
 2. Run `retype-win` and open Notepad.
 3. Wrong-layout switch:
    - type `ghbdtn` and press Space
@@ -39,23 +66,39 @@ Build `retype-win`, then:
    - expected: `hello`, layout English
 5. Correct text must not change:
    - type `привет` in the Russian layout
-6. Punctuation:
-   - type `ghbdtn,`
-   - expected: `привет,`
-7. Password field:
+6. Punctuation and Shift:
+   - type `ghbdtn,` and `Ghbdtn!`
+   - expected: `привет,` and `Привет!`
+7. Pause key with no chord bound cycles the keyboard layout; Escape or the
+   configured undo hotkey undoes the last switch.
+8. Clicking elsewhere mid-word:
+   - type `ghb`, click another field, type `dtn `
+   - expected: no backspaces at the new caret position (the click resets the token)
+9. Password field:
    - focus a password box in any app
    - type `ghbdtn`
    - expected: no switch
-8. Tray:
-   - icon is visible
-   - Toggle auto-switch changes behavior
-   - Quit exits the process
-9. Hotkeys:
-   - `Ctrl+Alt+Win+K` toggles auto-switch
-   - `Ctrl+Alt+Win+Z` undoes the last switch
-10. Elevated target:
+10. Tray:
+    - icon is visible
+    - Toggle auto-switch changes behavior
+    - Restart as administrator opens UAC and keeps the current agent running on
+      cancel
+    - Quit exits the process
+11. Hotkeys (none are bound by default):
+    - configure e.g. `retype-win config set hotkey-toggle-auto-switch ctrl-alt-super-k`
+    - pressing the chord toggles auto-switch and does not type the chord key
+    - configure `undo-conversion` and `convert-last-word`; check they do not
+      corrupt the pending token
+12. Selection tools:
+    - select text in Notepad, use a configured `case-selection` or
+      `transliterate-selection` hotkey; check the selection is replaced and
+      no modifier chord leaks into the text
+13. Elevated target:
     - open an elevated Notepad
     - expected: a warning that Retype must run elevated
+14. Sound:
+    - `retype-win sound preview click` plays the click (or system beep)
+    - automatic switch plays the configured `switch` sound
 
 ## macOS
 
@@ -131,7 +174,9 @@ exact-text soak with auto-switch off (21505 bytes exact, RSS 48.5–48.7 MB),
 and a 30 s 1 ms layout-switch soak (1191/1191 spaces, flat RSS).
 
 The numbers are indicative, not a release gate: the full 24-hour physical-typing
-soak and Windows/macOS hardware runtime matrices are still open. `scripts/soak.sh [seconds] [daemon]` keeps one
+soak and Windows/macOS hardware runtime matrices are still open. Windows-target
+unit tests and Wine runtime checks cover the pure/Rust-core and Win32 backend
+primitives, not a full EN↔RU switch on a real desktop. `scripts/soak.sh [seconds] [daemon]` keeps one
 daemon under synthetic typing on a private Xvfb display, checks that no token
 was lost, and reports the RSS range; run it with a long duration for the soak.
 

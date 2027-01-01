@@ -5,10 +5,9 @@
 
 use super::{
     commands::{confirm, convert_clipboard},
-    dictionaries, field_text, input_access, secure_input, sound, text_history, tray, BUILD,
-    VERSION,
+    field_text, input_access, secure_input, sound, text_history, tray, BUILD, VERSION,
 };
-use retype_agent::SelectionTool;
+use retype_agent::{is_editing_chord, SelectionTool};
 use retype_agent::{
     Agent, AgentAction, ExclusionSet, KeySignature, LayoutMemory, ReplacementConfig,
     ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SyntheticGuard,
@@ -906,9 +905,11 @@ pub(crate) fn run(config_path: Option<&std::path::Path>) -> Result<(), Box<dyn E
     retype_update::spawn_auto_check(VERSION, config_path.map(std::path::Path::to_path_buf));
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut hotkey_exclusions = exclusions.clone();
-    let mut agent =
-        Agent::new_with_detector(exclusions, dictionaries::detector_for_config(&config))
-            .with_auto_switch(config.auto_switch);
+    let mut agent = Agent::new_with_detector(
+        exclusions,
+        retype_config::dictionaries::detector_for_config(&config),
+    )
+    .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
     agent.set_autocorrect_caps(config.autocorrect_caps);
     agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
@@ -1989,17 +1990,6 @@ fn unused_quiet_old(platform: &mut X11Platform, queued: &mut VecDeque<X11Event>)
         })
 }
 
-/// Pure predicate for non-hotkey shortcuts that move the caret or edit text.
-fn is_editing_chord(key: &Key, ctrl: bool, alt: bool, meta: bool) -> bool {
-    let _ = alt;
-    (ctrl || meta)
-        && matches!(
-            key,
-            Key::Char('v' | 'V' | 'x' | 'X' | 'z' | 'Z' | 'a' | 'A' | 'u' | 'U' | 'y' | 'Y')
-                | Key::Backspace
-        )
-}
-
 /// Wait until user keys and modifiers are physically released, or new text
 /// arrives / deadline expires. Events are queued, never dropped.
 fn x11_wait_for_modifiers_released(
@@ -2500,9 +2490,11 @@ pub(crate) fn run_wayland(config_path: Option<&std::path::Path>) -> Result<(), B
     retype_update::spawn_auto_check(VERSION, config_path.map(std::path::Path::to_path_buf));
     let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
     let mut context_exclusions = exclusions.clone();
-    let mut agent =
-        Agent::new_with_detector(exclusions, dictionaries::detector_for_config(&config))
-            .with_auto_switch(config.auto_switch);
+    let mut agent = Agent::new_with_detector(
+        exclusions,
+        retype_config::dictionaries::detector_for_config(&config),
+    )
+    .with_auto_switch(config.auto_switch);
     agent.set_autocorrect(config.autocorrect);
     agent.set_autocorrect_caps(config.autocorrect_caps);
     agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
@@ -3574,7 +3566,7 @@ impl WordOffer {
         match self.child.try_wait() {
             Ok(Some(status)) => {
                 if status.success() {
-                    match crate::words::add(&self.language, &self.word) {
+                    match retype_config::words::add(&self.language, &self.word) {
                         Ok(_) => {
                             agent.learn_word(&self.word);
                         }

@@ -14,6 +14,58 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   punctuation and paired quotes stay as typed, and `$`, `@`, `#`, `^`, `&`,
   `|`, `?`, `%`, `*`, `<`, `>` prefixes map the same way.
 
+## [Unreleased]
+
+### Added
+
+- Windows shell now supports the configured layout pair, custom/system/user
+  dictionaries and learned words (`retype-config::dictionaries`/`words`),
+  `early-switch`, transliteration tables, per-application layout memory,
+  unbound `Pause` layout cycling, Escape/manual undo, editing-shortcut resets,
+  own-hotkey chord filtering, and a wait for hotkey modifiers before injecting.
+- Windows selection tools (`convert-selection`, `case-selection`,
+  `transliterate-selection`, `number-selection`) now check secure/inactive
+  fields and elevation, and the shell wires `paste-plain`,
+  `convert-clipboard`, and `search-selection` hotkeys.
+- Windows CLI gained `--config <path>`, `config export|import`, `rules`,
+  `snippets`, `clipboard`, `sound`, and `search` commands, plus `sound` and
+  selection feedback through the shared `retype-sound` crate (with Windows
+  `PlaySoundW` playback).
+- Windows tray menu gained Convert last word, Switch layout, and the restart as
+  administrator action now goes through the main loop so cancelling UAC keeps
+  the current agent running.
+
+### Fixed
+
+- Windows key translation now reads the real modifier and Caps Lock state
+  (`GetAsyncKeyState`/`GetKeyState`) instead of the hook thread's stale
+  `GetKeyboardState` buffer, so Shift, punctuation, AltGr, and Caps Lock work.
+- Windows capture now maps generic Shift by scan code, Caps Lock
+  (`short-press-switch = capslock`), and function keys; injected events also
+  ignore `LLKHF_LOWER_IL_INJECTED`. A low-level mouse hook reports button
+  clicks as `InputEvent::PointerClick` so clicking elsewhere resets the token
+  mirror instead of backspacing at a new caret position.
+- Windows secure-field detection now combines UI Automation `IsPassword` with
+  Win32 `ES_PASSWORD`/`ES_READONLY`, initializes COM, and checks secure input
+  before hotkey/selection actions.
+- Windows layout switching now reports failures instead of silently continuing,
+  and the replacement transaction waits briefly for the boundary key to arrive
+  and aborts on pending user input.
+- Windows Unicode/Backspace/caret injection is batched through `SendInput` with
+  scan codes and rolls back a partially typed prefix on failure.
+- Windows `set_layout` no longer changes the agent thread's own layout and
+  returns an error when no foreground window or message queue is available.
+- Windows restart-as-administrator no longer races the single-instance mutex:
+  the elevated child retries the named mutex for a short window while the old
+  process exits.
+- Windows clipboard selection copy uses the clipboard sequence number so
+  selecting text identical to the previous clipboard still works.
+- Windows autostart disable treats a missing registry path as "not enabled";
+  update reveal passes the path to Explorer quoted correctly.
+- Shared dictionary loading and sound playback moved to `retype-config` and
+  `retype-sound` so the Windows shell uses the same models, learned words, and
+  sound configuration as the Linux daemon.
+
 ## [0.1.1] - 2026-12-31
 
 ### Fixed

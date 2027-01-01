@@ -16,6 +16,7 @@ retype-config = { path = "../retype-config" }
 retype-core = { path = "../retype-core" }
 retype-linux = { path = "../retype-linux" }
 retype-platform = { path = "../retype-platform" }
+retype-sound = { path = "../retype-sound" }
 retype-startup = { path = "../retype-startup" }
 retype-update = { path = "../retype-update" }
 retype-wayland = { path = "../retype-wayland" }

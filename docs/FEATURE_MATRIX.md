@@ -19,8 +19,8 @@ Legend:
 | --- | --- | --- |
 | Automatic layout switch on implausible text | 🟠 | RU/EN, dictionary and n-gram scoring; switches at word boundaries, and before Enter/Tab on Wayland when Retype owns the input (X11 cannot hold those keys) |
 | Early switch before the word ends | 🟠 | Opt-in via `early-switch = true`; applied in layout-switch mode when the exact layout source is available and waits while the typed prefix can still become a matching rule or snippet. A converted dictionary word of four or more characters commits early when the active prefix can start no word (so `Пдщифд` becomes `Global` without Space); short words and all-caps abbreviations wait for a boundary. Off by default because the replacement then runs while the triggering key is still held. Paste mode always waits for a boundary |
-| Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends, and reverses the last switch when nothing is pending; Alt tap does the same (`alt-tap-undo`) |
-| Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check |
+| Manual conversion of the last word | ✅ | `Pause`/`Break` on Linux (X11 and privileged Wayland) and Windows; `Ctrl+Alt+Cmd+P` on macOS; converts the word being typed, before it ends, and reverses the last switch when nothing is pending; Alt tap does the same (`alt-tap-undo`). Windows also handles the unbound Pause layout switch and waits for hotkey modifiers to be released before injecting |
+| Manual conversion of the selection | 🟠 | `Shift+Break` on Linux: X11 hotkey and the privileged Wayland backend; reads the PRIMARY selection, force-converts to the other layout, pastes through the clipboard and restores it; needs a live check. Windows copies the selection with Ctrl+C and retypes the conversion (terminals are skipped) |
 | Undo the last switch | ✅ | `Ctrl+Alt+Super+Z` on Linux; equivalent menus on Windows/macOS |
 | Cancel a pending switch with an arrow key | 🟠 | Arrow keys reset the buffer; no per-token cancel window |
 | Replace the OS layout shortcut | ❌ | |
@@ -28,7 +28,7 @@ Legend:
 | Learning suggestions after repeated undo | 🟠 | Records a suggestion after `learn-threshold` undos; accept or dismiss in `retype suggestions` or the settings window |
 | Per-application layout memory | ✅ | `per-app-layout = true`; keyed by process id, bounded |
 | Programs exclusions (exe/title/folder) | ✅ | Soft and hard modes |
-| Password/secure-field protection | 🟠 | Linux default uses logind lock state and a content-shape heuristic; AT-SPI password/field checks are opt-in (`RETYPE_FIELD_TEXT=1`). UI Automation plus `ES_PASSWORD` on Windows, secure input on macOS; a content-shape heuristic (letters mixed with digits/symbols, 6–256 chars) marks non-standard fields as secure until focus changes |
+| Password/secure-field protection | 🟠 | Linux default uses logind lock state and a content-shape heuristic; AT-SPI password/field checks are opt-in (`RETYPE_FIELD_TEXT=1`). Windows checks UI Automation `IsPassword`/read-only/disabled and Win32 `ES_PASSWORD`/`ES_READONLY`, and refuses selection tools while secure input is active; macOS uses secure input. A content-shape heuristic (letters mixed with digits/symbols, 6–256 chars) marks non-standard fields as secure until focus changes |
 | Elevated target handling | 🟠 | Windows detects and warns; the tray can restart Retype elevated through the UAC prompt. Not runtime-tested |
 | Caps Lock and double-capital correction | ✅ | Conservative: duplicated leading capital (`ПРивет`) and Caps Lock signatures (`пРИВЕТ`); all-caps words are left alone |
 | Abbreviation correction | ✅ | All-caps tokens are switched when the target layout knows the result; `autocorrect-abbreviations` |
@@ -37,9 +37,9 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Transliteration RU↔EN | 🟠 | Core, `translit` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
-| Case inversion | 🟠 | Core, `case` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
-| Number to words / currency | 🟠 | Core, `number` CLI on all shells, and a selection hotkey in both Linux daemons; the Windows/macOS shells have no selection tool |
+| Transliteration RU↔EN | 🟠 | Core, `translit` CLI on all shells, and a selection hotkey on Linux, macOS, and Windows (Windows Ctrl+C/type with secure-input checks; not real-hardware tested) |
+| Case inversion | 🟠 | Core, `case` CLI on all shells, and a selection hotkey on Linux, macOS, and Windows (Windows Ctrl+C/type with secure-input checks; not real-hardware tested) |
+| Number to words / currency | 🟠 | Core, `number` CLI on all shells, and a selection hotkey on Linux, macOS, and Windows (Windows Ctrl+C/type with secure-input checks; not real-hardware tested) |
 | Paste without formatting | ✅ | Linux: `Ctrl+Alt+V` re-owns the clipboard as plain text and pastes it (both Linux daemons) |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ✅ | `retype clipboard convert\|translit\|case`, the `Ctrl+Alt+Super+X` hotkey, and a tray item for conversion |
@@ -66,10 +66,10 @@ Legend:
 | Menu bar item | ✅ | macOS, Objective-C runtime |
 | Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`, `scrolllock`; `none` disables an action. The Windows and macOS shells register the configured chords for the actions they support; macOS substitutes its documented fallback when a Mac keyboard lacks the key |
 | Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray toggles |
-| Sound on switch | ✅ | Linux; `sound = true` |
-| Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset`; the settings editor lists the choices |
-| Autostart | ✅ | Shared `retype-startup` |
-| Search selected text | ✅ | Linux: `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11. Not wired in the Windows/macOS shells |
+| Sound on switch | ✅ | Linux and Windows (`retype-sound`); `sound = true` |
+| Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset` on Linux and `retype-win sound list|preview|set|reset` on Windows; the settings editor lists the choices |
+| Autostart | ✅ | Shared `retype-startup` (XDG desktop entry, LaunchAgent, or Windows Run key) |
+| Search selected text | ✅ | Linux: `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11. Windows wires `search-selection` and `retype-win search`; macOS shell not wired |
 | Automatic search bar | ❌ | Out of scope: the spec marks it optional, no UI toolkit is present, and the core search features above already cover the requirement |
 | Multi-user mode | ❌ | Single user by design |
 
@@ -80,7 +80,7 @@ Legend:
 | X11 backend | ✅ | Reference implementation |
 | Wayland privileged evdev/uinput backend | ✅ | `retype wayland`; runtime-exercised on GNOME and covered by an isolated uinput E2E test (`scripts/wayland-e2e.sh`) with filtered device capture, EN↔RU conversion, focus-change guard, modifier autorepeat, burst input fidelity, and clean SIGTERM shutdown |
 | Wayland without privileges | 🟠 | Detected and explained; XWayland clients only |
-| Windows backend | 🟡 | Hook, layout, injection, tray, hotkeys, autostart, elevation check |
+| Windows backend | 🟡 | Hook with async modifier/Caps Lock-aware translation, layout control, batched Unicode/Backspace injection, tray, configured hotkeys, autostart, elevation check, clipboard/selection tools, sound, config/rules/snippets CLI. Exercised under Wine 10 for CLI and backend primitives; real-hardware matrix still open |
 | macOS backend | 🟡 | Event tap, TIS, CGEvent, AX, secure input, hotkeys, menu bar |
 | Runtime tests on Windows/macOS | ❌ | Needs real machines |
 | 24-hour soak test | 🟠 | The first 24 h run lost input (X11 injection waited for the server after every key); fixed by batching the burst. The re-run lasted the full 24 h with stable RSS (9–22 MB, no growth) but still lost 6 of 334365 typed spaces. The run typed with `xdotool`, which remaps keycodes while the layout changes; with the testbed's XTEST physical typer, 300 s and 600 s soaks, a 30-minute 1 ms burst (597621/597621 characters, flat RSS), and 0–1 ms bursts (character and space counts, plus exact text with auto-switch off) were clean. A 24 h physical-typing run is the remaining gate |
@@ -88,8 +88,9 @@ Legend:
 ## What is still required for a full Punto equivalent
 
 1. Runtime verification of the Wayland selection path and of the Windows and
-   macOS shells (they are only type-checked here); the Windows/macOS shells
-   also lack the selection tools.
+   macOS shells on real hardware (Windows is cross-built, Windows-target tested,
+   and Wine-checked for backend primitives; macOS is type-checked). The Windows
+   shell lacks the egui settings window and clipboard history/diary viewers.
 2. Rare input loss under continuous typing: the 24-hour soak re-run stayed
    alive with stable memory but lost 6 of 334365 spaces, so the remaining
    interleaving window is not fully closed.

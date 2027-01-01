@@ -420,6 +420,8 @@ pub enum InputEvent {
     Hotkey(String),
     /// The floating indicator was clicked.
     IndicatorClicked,
+    /// A mouse button was pressed; the caret may have moved.
+    PointerClick,
 }
 
 /// Capture input events from the OS.

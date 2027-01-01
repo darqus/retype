@@ -31,6 +31,8 @@ const MENU_QUIT: usize = 2;
 const MENU_UNDO: usize = 3;
 const MENU_ELEVATE: usize = 4;
 const MENU_UPDATE: usize = 5;
+const MENU_CONVERT: usize = 6;
+const MENU_SWITCH: usize = 7;
 
 /// Start the tray on a background thread.
 pub fn start() -> Result<()> {
@@ -160,11 +162,15 @@ unsafe fn show_menu(window: HWND) {
     }
     let toggle = wide("Toggle auto-switch");
     let undo = wide("Undo last switch");
+    let convert = wide("Convert last word");
+    let switch = wide("Switch layout");
     let elevate = wide("Restart as administrator");
     let update = wide("Check for updates");
     let quit = wide("Quit Retype");
     AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UNDO, undo.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_CONVERT, convert.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_SWITCH, switch.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_ELEVATE, elevate.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UPDATE, update.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
@@ -187,14 +193,9 @@ unsafe fn show_menu(window: HWND) {
     match command {
         MENU_TOGGLE => send_action("toggle-auto-switch"),
         MENU_UNDO => send_action("undo-conversion"),
-        MENU_ELEVATE => {
-            if let Err(error) = crate::backend::restart_elevated() {
-                eprintln!("retype: {error}");
-            } else {
-                send_action("quit");
-                PostQuitMessage(0);
-            }
-        }
+        MENU_CONVERT => send_action("convert-last-word"),
+        MENU_SWITCH => send_action("switch-layout"),
+        MENU_ELEVATE => send_action("restart-elevated"),
         MENU_UPDATE => send_action("update-check"),
         MENU_QUIT => {
             send_action("quit");

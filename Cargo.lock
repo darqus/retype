@@ -2761,6 +2761,7 @@ dependencies = [
  "retype-core",
  "retype-linux",
  "retype-platform",
+ "retype-sound",
  "retype-startup",
  "retype-update",
  "retype-wayland",
@@ -2792,6 +2793,7 @@ dependencies = [
  "retype-config",
  "retype-core",
  "retype-platform",
+ "retype-sound",
  "retype-startup",
  "retype-update",
  "retype-windows",
@@ -2831,6 +2833,14 @@ dependencies = [
 [[package]]
 name = "retype-platform"
 version = "0.1.1"
+
+[[package]]
+name = "retype-sound"
+version = "0.1.1"
+dependencies = [
+ "retype-config",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "retype-startup"

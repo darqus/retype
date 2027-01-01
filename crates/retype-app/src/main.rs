@@ -8,7 +8,6 @@
 mod commands;
 mod daemon;
 mod dialogs;
-mod dictionaries;
 mod field_text;
 mod i18n;
 mod ibus;
@@ -20,7 +19,8 @@ mod sound;
 mod text_history;
 mod tray;
 mod viewers;
-mod words;
+
+use retype_config::dictionaries;
 
 use commands::*;
 use daemon::*;

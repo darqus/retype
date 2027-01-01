@@ -129,6 +129,12 @@
 - Elevated foreground targets are detected with a process-token elevation
   query; the shell warns once per elevated context and shows the state in
   `--diagnose`.
+- Windows runtime hardening: key translation uses live modifier/Caps Lock
+  state, secure checks combine UIA and Win32 styles, injection is batched with
+  rollback, configured pairs/dictionaries/hotkeys/selection tools/sound are
+  wired, and the CLI covers config/rules/snippets/clipboard/sound/search.
+  Windows-target tests run with Wine 10 on Linux; the full EN↔RU switch and
+  layout change still require real Windows hardware verification.
 
 ## M3 - macOS agent
 

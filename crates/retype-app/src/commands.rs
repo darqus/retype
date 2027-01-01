@@ -932,7 +932,7 @@ pub(crate) fn run_words_command(args: &[String], path: Option<&std::path::Path>)
     };
     match args.first().map(String::as_str) {
         Some("list") | None => {
-            let all = super::words::list_all();
+            let all = retype_config::words::list_all();
             if all.is_empty() {
                 println!("no learned words");
             }
@@ -952,7 +952,7 @@ pub(crate) fn run_words_command(args: &[String], path: Option<&std::path::Path>)
                 .get(2)
                 .cloned()
                 .unwrap_or_else(|| default_language(word));
-            match super::words::add(&language, word) {
+            match retype_config::words::add(&language, word) {
                 Ok(true) => {
                     println!("learned: {language} {word}");
                     ExitCode::SUCCESS
@@ -976,7 +976,7 @@ pub(crate) fn run_words_command(args: &[String], path: Option<&std::path::Path>)
                 .get(2)
                 .cloned()
                 .unwrap_or_else(|| default_language(word));
-            match super::words::remove(&language, word) {
+            match retype_config::words::remove(&language, word) {
                 Ok(true) => {
                     println!("forgot: {language} {word}");
                     ExitCode::SUCCESS

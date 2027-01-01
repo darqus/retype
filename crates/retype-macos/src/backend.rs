@@ -23,6 +23,7 @@ use crate::keys::{key_for_event, language_for_id, modifier_keycode, K_VK_DELETE,
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
 type CFArrayRef = *const c_void;
+type CFDictionaryRef = *const c_void;
 type CFIndex = isize;
 type CFTypeID = usize;
 type Boolean = u8;
@@ -134,6 +135,17 @@ unsafe extern "C" {
     ) -> Boolean;
     fn CFArrayGetCount(array: CFArrayRef) -> CFIndex;
     fn CFArrayGetValueAtIndex(array: CFArrayRef, index: CFIndex) -> *const c_void;
+    fn CFDictionaryCreate(
+        allocator: CFAllocatorRef,
+        keys: *const *const c_void,
+        values: *const *const c_void,
+        num_values: CFIndex,
+        key_callbacks: *const c_void,
+        value_callbacks: *const c_void,
+    ) -> CFDictionaryRef;
+    static kCFTypeDictionaryKeyCallBacks: u8;
+    static kCFTypeDictionaryValueCallBacks: u8;
+    static kCFBooleanTrue: CFTypeRef;
     fn CFMachPortCreateRunLoopSource(
         allocator: CFAllocatorRef,
         port: CFMachPortRef,
@@ -156,6 +168,8 @@ unsafe extern "C" {
     ) -> AXError;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> AXError;
     fn AXIsProcessTrusted() -> Boolean;
+    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> Boolean;
+    static kAXTrustedCheckOptionPrompt: CFStringRef;
     fn AXUIElementIsAttributeSettable(
         element: AXUIElementRef,
         attribute: CFStringRef,
@@ -246,6 +260,31 @@ impl MacosPlatform {
         // SAFETY: the call takes no arguments and only reads the process's
         // trust state.
         unsafe { AXIsProcessTrusted() != 0 }
+    }
+
+    /// Ask macOS to show the Accessibility permission prompt and add this app
+    /// to the System Settings list. Returns the current trust state.
+    pub fn request_accessibility(&self) -> bool {
+        // SAFETY: the dictionary holds one static CFString key and the
+        // kCFBooleanTrue value, is checked before use, and is released here.
+        unsafe {
+            let keys = [kAXTrustedCheckOptionPrompt];
+            let values = [kCFBooleanTrue];
+            let options = CFDictionaryCreate(
+                std::ptr::null(),
+                keys.as_ptr(),
+                values.as_ptr(),
+                1,
+                &kCFTypeDictionaryKeyCallBacks as *const u8 as *const c_void,
+                &kCFTypeDictionaryValueCallBacks as *const u8 as *const c_void,
+            );
+            if options.is_null() {
+                return AXIsProcessTrusted() != 0;
+            }
+            let trusted = AXIsProcessTrustedWithOptions(options) != 0;
+            CFRelease(options);
+            trusted
+        }
     }
 
     /// Whether Input Monitoring permission is granted.

@@ -4,13 +4,24 @@
 //! The menu bar must run on the main thread; the agent runs on a worker.
 
 use std::ffi::{c_char, c_void, CString};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 type Id = *mut c_void;
 type Sel = *mut c_void;
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
+
+#[link(name = "System")]
+unsafe extern "C" {
+    fn dispatch_get_main_queue() -> *mut c_void;
+    fn dispatch_async_f(
+        queue: *mut c_void,
+        context: *mut c_void,
+        work: unsafe extern "C" fn(*mut c_void),
+    );
+}
 
 #[link(name = "objc")]
 unsafe extern "C" {
@@ -23,13 +34,163 @@ unsafe extern "C" {
 }
 
 static DELEGATE: AtomicUsize = AtomicUsize::new(0);
+static STATUS_BUTTON: AtomicUsize = AtomicUsize::new(0);
+static MENU: AtomicUsize = AtomicUsize::new(0);
+static AUTO_SWITCH: AtomicBool = AtomicBool::new(true);
+/// Interface language for menu bar titles (0 = English, 1 = Russian).
+static UI_LANGUAGE: AtomicU8 = AtomicU8::new(0);
+/// Active layout language tag shown in the menu bar (`en`, `ru`, ...).
+static LAYOUT_LABEL: Mutex<Option<String>> = Mutex::new(None);
 
 type Msg0 = unsafe extern "C" fn(Id, Sel) -> Id;
 type Msg1Obj = unsafe extern "C" fn(Id, Sel, Id) -> Id;
 type Msg1Int = unsafe extern "C" fn(Id, Sel, isize) -> i32;
+type Msg1IndexObj = unsafe extern "C" fn(Id, Sel, isize) -> Id;
 type Msg1F64 = unsafe extern "C" fn(Id, Sel, f64) -> Id;
 type Msg3Obj = unsafe extern "C" fn(Id, Sel, Id, Sel, Id) -> Id;
 type MsgCStr = unsafe extern "C" fn(Id, Sel, *const c_char) -> Id;
+
+fn is_russian() -> bool {
+    UI_LANGUAGE.load(Ordering::SeqCst) == 1
+}
+
+fn tr(en: &'static str, ru: &'static str) -> &'static str {
+    if is_russian() {
+        ru
+    } else {
+        en
+    }
+}
+
+fn layout_code() -> String {
+    LAYOUT_LABEL
+        .lock()
+        .ok()
+        .and_then(|label| label.clone())
+        .filter(|label| !label.is_empty())
+        .map(|label| label.to_uppercase())
+        .unwrap_or_else(|| "RT".to_string())
+}
+
+fn toggle_label(enabled: bool) -> &'static str {
+    match (is_russian(), enabled) {
+        (false, true) => "Auto-switch: on",
+        (false, false) => "Auto-switch: off",
+        (true, true) => "Автопереключение: вкл",
+        (true, false) => "Автопереключение: выкл",
+    }
+}
+
+fn tray_tip() -> String {
+    format!(
+        "Retype - {} - {} {}",
+        layout_code(),
+        tr("auto-switch", "автопереключение"),
+        if AUTO_SWITCH.load(Ordering::SeqCst) {
+            tr("on", "вкл")
+        } else {
+            tr("off", "выкл")
+        }
+    )
+}
+
+fn menu_titles() -> Vec<String> {
+    let enabled = AUTO_SWITCH.load(Ordering::SeqCst);
+    vec![
+        toggle_label(enabled).to_string(),
+        tr("Undo last switch", "Отменить переключение").to_string(),
+        tr("Convert last word", "Преобразовать слово").to_string(),
+        tr("Convert clipboard", "Преобразовать буфер").to_string(),
+        tr("Switch layout", "Переключить раскладку").to_string(),
+        tr("Open search", "Открыть поиск").to_string(),
+        tr("Settings", "Настройки").to_string(),
+        tr("Clipboard history", "История буфера").to_string(),
+        tr("Diary", "Дневник").to_string(),
+        tr("Reload configuration", "Перезагрузить настройки").to_string(),
+        tr("Restart Retype", "Перезапустить Retype").to_string(),
+        tr("Check for updates", "Проверить обновления").to_string(),
+        tr("Quit Retype", "Выйти из Retype").to_string(),
+    ]
+}
+
+/// Set the layout code shown in the menu bar.
+pub fn set_layout_label(language: &str) {
+    let label = language.trim().to_ascii_lowercase();
+    let label = if label.is_empty() || label == "?" {
+        None
+    } else {
+        Some(label)
+    };
+    let changed = LAYOUT_LABEL.lock().ok().is_some_and(|mut current| {
+        let changed = *current != label;
+        *current = label.clone();
+        changed
+    });
+    if changed {
+        schedule_refresh();
+    }
+}
+
+/// Update the auto-switch state shown in the menu bar menu and tooltip.
+pub fn set_auto_switch_state(enabled: bool) {
+    if AUTO_SWITCH.swap(enabled, Ordering::SeqCst) != enabled {
+        schedule_refresh();
+    }
+}
+
+/// Set the menu bar interface language (`en` or `ru`).
+pub fn set_ui_language(language: &str) {
+    let value = u8::from(!language.trim().eq_ignore_ascii_case("en"));
+    if UI_LANGUAGE.swap(value, Ordering::SeqCst) != value {
+        schedule_refresh();
+    }
+}
+
+fn schedule_refresh() {
+    // SAFETY: dispatch_get_main_queue and dispatch_async_f are libdispatch's
+    // standard API; the callback touches AppKit only on the main thread.
+    unsafe {
+        dispatch_async_f(
+            dispatch_get_main_queue(),
+            std::ptr::null_mut(),
+            refresh_on_main,
+        );
+    }
+}
+
+unsafe extern "C" fn refresh_on_main(_context: *mut c_void) {
+    // SAFETY: this callback runs on the main thread, which owns all AppKit
+    // objects created by `run_inner`.
+    unsafe {
+        refresh_ui();
+    }
+}
+
+/// Update the status button title/tooltip and every menu item caption.
+///
+/// # Safety
+/// Must be called on the main thread after `run_inner` has created the UI.
+unsafe fn refresh_ui() {
+    let button = STATUS_BUTTON.load(Ordering::SeqCst) as Id;
+    if !button.is_null() {
+        let code = layout_code();
+        let tooltip = tray_tip();
+        msg1_obj(button, selector("setTitle:"), string(&code));
+        msg1_obj(button, selector("setToolTip:"), string(&tooltip));
+    }
+
+    let menu = MENU.load(Ordering::SeqCst) as Id;
+    if menu.is_null() {
+        return;
+    }
+    for (index, title) in menu_titles().iter().enumerate() {
+        let send: Msg1IndexObj = std::mem::transmute(objc_msgSend as *const ());
+        let item = send(menu, selector("itemAtIndex:"), index as isize);
+        if !item.is_null() {
+            msg1_obj(item, selector("setTitle:"), string(title));
+        }
+    }
+}
 
 /// Run the menu bar. Blocks until the application exits.
 pub fn run() -> Result<(), String> {
@@ -44,87 +205,26 @@ unsafe fn run_inner() -> Result<(), String> {
         return Err("cannot create the menu bar delegate".into());
     }
     let types = c"v@:@".as_ptr();
-    class_addMethod(
-        delegate_class,
-        selector("toggle:"),
-        on_toggle as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("undo:"),
-        on_undo as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("convert:"),
-        on_convert as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("switchLayout:"),
-        on_switch_layout as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("settings:"),
-        on_settings as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("history:"),
-        on_history as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("diary:"),
-        on_diary as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("convertClipboard:"),
-        on_convert_clipboard as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("openSearch:"),
-        on_open_search as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("reload:"),
-        on_reload as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("restart:"),
-        on_restart as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("checkUpdates:"),
-        on_check_updates as *const c_void,
-        types,
-    );
-    class_addMethod(
-        delegate_class,
-        selector("quit:"),
-        on_quit as *const c_void,
-        types,
-    );
+    for (method, implementation) in [
+        ("toggle:", on_toggle as *const c_void),
+        ("undo:", on_undo as *const c_void),
+        ("convert:", on_convert as *const c_void),
+        ("convertClipboard:", on_convert_clipboard as *const c_void),
+        ("switchLayout:", on_switch_layout as *const c_void),
+        ("openSearch:", on_open_search as *const c_void),
+        ("settings:", on_settings as *const c_void),
+        ("history:", on_history as *const c_void),
+        ("diary:", on_diary as *const c_void),
+        ("reload:", on_reload as *const c_void),
+        ("restart:", on_restart as *const c_void),
+        ("checkUpdates:", on_check_updates as *const c_void),
+        ("quit:", on_quit as *const c_void),
+    ] {
+        class_addMethod(delegate_class, selector(method), implementation, types);
+    }
     objc_registerClassPair(delegate_class);
     let delegate = msg0(msg0(delegate_class, selector("alloc")), selector("init"));
-    DELEGATE.store(delegate as usize, Ordering::Relaxed);
+    DELEGATE.store(delegate as usize, Ordering::SeqCst);
 
     let app = msg0(class("NSApplication"), selector("sharedApplication"));
     {
@@ -138,179 +238,39 @@ unsafe fn run_inner() -> Result<(), String> {
         send(status_bar, selector("statusItemWithLength:"), -1.0)
     };
     let button = msg0(status_item, selector("button"));
-    let title = string("RT");
-    msg1_obj(button, selector("setTitle:"), title);
+    STATUS_BUTTON.store(button as usize, Ordering::SeqCst);
 
     let menu = msg0(msg0(class("NSMenu"), selector("alloc")), selector("init"));
+    MENU.store(menu as usize, Ordering::SeqCst);
 
-    let toggle = {
+    for (title, action, key) in [
+        ("Auto-switch: on", "toggle:", ""),
+        ("Undo last switch", "undo:", ""),
+        ("Convert last word", "convert:", ""),
+        ("Convert clipboard", "convertClipboard:", ""),
+        ("Switch layout", "switchLayout:", ""),
+        ("Open search", "openSearch:", ""),
+        ("Settings", "settings:", ""),
+        ("Clipboard history", "history:", ""),
+        ("Diary", "diary:", ""),
+        ("Reload configuration", "reload:", ""),
+        ("Restart Retype", "restart:", ""),
+        ("Check for updates", "checkUpdates:", ""),
+        ("Quit Retype", "quit:", "q"),
+    ] {
         let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
+        let item = send(
             msg0(class("NSMenuItem"), selector("alloc")),
             selector("initWithTitle:action:keyEquivalent:"),
-            string("Toggle auto-switch"),
-            selector("toggle:"),
-            string(""),
-        )
-    };
-    msg1_obj(toggle, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), toggle);
+            string(title),
+            selector(action),
+            string(key),
+        );
+        msg1_obj(item, selector("setTarget:"), delegate);
+        msg1_obj(menu, selector("addItem:"), item);
+    }
 
-    let undo = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Undo last switch"),
-            selector("undo:"),
-            string(""),
-        )
-    };
-    msg1_obj(undo, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), undo);
-
-    let convert = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Convert last word"),
-            selector("convert:"),
-            string(""),
-        )
-    };
-    msg1_obj(convert, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), convert);
-
-    let switch_layout = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Switch layout"),
-            selector("switchLayout:"),
-            string(""),
-        )
-    };
-    msg1_obj(switch_layout, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), switch_layout);
-
-    let settings = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Settings"),
-            selector("settings:"),
-            string(""),
-        )
-    };
-    msg1_obj(settings, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), settings);
-
-    let history = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Clipboard history"),
-            selector("history:"),
-            string(""),
-        )
-    };
-    msg1_obj(history, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), history);
-
-    let diary = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Diary"),
-            selector("diary:"),
-            string(""),
-        )
-    };
-    msg1_obj(diary, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), diary);
-
-    let convert_clipboard = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Convert clipboard"),
-            selector("convertClipboard:"),
-            string(""),
-        )
-    };
-    msg1_obj(convert_clipboard, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), convert_clipboard);
-
-    let open_search = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Open search"),
-            selector("openSearch:"),
-            string(""),
-        )
-    };
-    msg1_obj(open_search, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), open_search);
-
-    let reload = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Reload configuration"),
-            selector("reload:"),
-            string(""),
-        )
-    };
-    msg1_obj(reload, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), reload);
-
-    let restart = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Restart Retype"),
-            selector("restart:"),
-            string(""),
-        )
-    };
-    msg1_obj(restart, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), restart);
-
-    let updates = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Check for updates"),
-            selector("checkUpdates:"),
-            string(""),
-        )
-    };
-    msg1_obj(updates, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), updates);
-
-    let quit = {
-        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
-        send(
-            msg0(class("NSMenuItem"), selector("alloc")),
-            selector("initWithTitle:action:keyEquivalent:"),
-            string("Quit Retype"),
-            selector("quit:"),
-            string("q"),
-        )
-    };
-    msg1_obj(quit, selector("setTarget:"), delegate);
-    msg1_obj(menu, selector("addItem:"), quit);
+    refresh_ui();
 
     msg1_obj(status_item, selector("setMenu:"), menu);
     let _ = msg0(app, selector("run"));
@@ -366,8 +326,9 @@ unsafe extern "C" fn on_check_updates(_this: Id, _cmd: Sel, _sender: Id) {
 }
 
 unsafe extern "C" fn on_quit(_this: Id, _cmd: Sel, _sender: Id) {
-    crate::backend::send_action("quit");
-    std::process::exit(0);
+    if !crate::backend::send_action("quit") {
+        std::process::exit(0);
+    }
 }
 
 unsafe fn class(name: &str) -> Id {

@@ -277,7 +277,18 @@ fn cache_dir() -> PathBuf {
             .unwrap_or_else(std::env::temp_dir)
             .join("cache")
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .map(|home| {
+                PathBuf::from(home)
+                    .join("Library")
+                    .join("Caches")
+                    .join("retype")
+            })
+            .unwrap_or_else(std::env::temp_dir)
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         std::env::var_os("XDG_CACHE_HOME")
             .filter(|dir| !dir.is_empty())

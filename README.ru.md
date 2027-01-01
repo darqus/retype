@@ -216,32 +216,59 @@ cargo test -p retype-windows --test windows_runtime -- --ignored --test-threads=
 
 ### Установка из релиза
 
-Скачайте `Retype-<version>.zip` со страницы
-[GitHub Releases](https://github.com/darqus/retype/releases/latest) и распакуйте
-`Retype.app`. В текущем релизе — приложение под **Apple Silicon (`arm64`)** и
-`update-macos-aarch64.txt`; сборки под Intel (`x86_64`) пока нет. Приложение
-подписано ad-hoc, без Developer ID и нотаризации, поэтому macOS может попросить
-подтвердить первый запуск.
+Скачайте macOS DMG или zip со страницы
+[GitHub Releases](https://github.com/darqus/retype/releases/latest). Новые
+релизы публикуют `Retype-<version>-macos-universal.zip` и
+`Retype-<version>-macos-universal.dmg` (Apple Silicon + Intel), а также
+`update-macos-aarch64.txt` и `update-macos-x86_64.txt`. В старом релизе `v0.1.3`
+есть только arm64-архив `Retype-0.1.3.zip`.
 
-При первом запуске выдайте разрешения **Accessibility** и **Input Monitoring** в
-System Settings → Privacy & Security. Состояние разрешений показывает
-`retype-mac --diagnose`.
+Откройте DMG и перетащите `Retype.app` в Applications либо распакуйте архив и
+выполните:
+
+```sh
+./packaging/macos/install.sh /path/to/Retype.app
+```
+
+При первом запуске выдайте разрешения **Accessibility**, **Input Monitoring** и
+отправку событий в System Settings → Privacy & Security. Приложение запрашивает
+их при старте, `retype-mac --diagnose` показывает их состояние, а страница
+Troubleshooting в настройках выводит статус разрешений macOS. Релизные сборки
+подписываются Developer ID и нотаризуются, если настроены секреты `MACOS_*`; без
+них сборка подписывается ad-hoc, и macOS может попросить подтвердить первый запуск.
 
 ### Сборка из исходников
 
 ```sh
 ./packaging/macos/make-app.sh
-# Создаёт dist/Retype.app (агент в меню-баре, ad-hoc подпись, если доступен codesign)
+# Создаёт dist/Retype.app (агент в меню-баре; universal arm64+x86_64, если
+# установлены оба Rust-таргета, или задайте RETYPE_UNIVERSAL=1)
 ```
 
-Скрипт собирает release-бинарник `retype-mac`, записывает версию из `Cargo.toml`
-в `Info.plist` и выполняет `codesign --sign -`, если доступен `codesign`. Для
-распространения нужно подписать приложение сертификатом Developer ID и нотаризовать.
+`RETYPE_UNIVERSAL=1` собирает и `aarch64-apple-darwin`, и `x86_64-apple-darwin`,
+объединяя их через `lipo`. `RETYPE_CODESIGN_IDENTITY` задаёт сертификат
+Developer ID; без него приложение подписывается ad-hoc.
+`packaging/macos/package-dmg.sh` создаёт universal DMG и zip, а
+`packaging/macos/notarize.sh` отправляет приложение или DMG в Apple notary
+service и закрепляет тикет.
+
+### Удаление
+
+```sh
+./packaging/macos/uninstall.sh --purge-data
+```
+
+Скрипт завершает Retype, удаляет LaunchAgent `com.retype.agent`, удаляет
+`Retype.app`, а с `--purge-data` также настройки, историю буфера обмена, дневник
+и кэши. Без `--purge-data` пользовательские данные сохраняются. Флаг `--keep-app`
+удаляет только LaunchAgent и состояние агента.
+
+### CLI и тесты
 
 Бинарник поддерживает `run`, `--diagnose`, `--config <path>`, текстовые
 инструменты, `config`, `rules`, `snippets`, `clipboard`, `history`, `diary`,
 `sound`, `search`, `verify`, `layouts`, `suggestions`, `words`, `update`, `data`,
-`--settings`, `reload`, `restart`, `layout`, автозапуск, а также агент в
+`--settings`, `reload`, `restart`, `quit`, `layout`, автозапуск, а также агент в
 меню-баре с горячими клавишами.
 
 Оболочка macOS проходит кросс-сборку и строгий Clippy, а её чистые таблицы клавиш
@@ -254,7 +281,10 @@ cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p 
 ### Ограничения
 
 - Ещё не проверено в рантайме на реальном железе macOS.
-- Релизное приложение только для `arm64` и подписано ad-hoc (без нотаризации).
+- Подпись/нотаризация требуют секретов Apple Developer; без них сборка подписана
+  ad-hoc.
+- `v0.1.3` опубликован как arm64-only ad-hoc zip; для Intel Mac нужен universal
+  build из более нового релиза.
 
 </details>
 

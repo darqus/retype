@@ -22,6 +22,9 @@ ring = "0.17"
 [target.'cfg(unix)'.dependencies]
 retype-startup = { path = "../retype-startup" }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+retype-macos = { path = "../retype-macos" }
+
 [target.'cfg(windows)'.dependencies]
 retype-windows = { path = "../retype-windows" }
 windows-sys = { workspace = true, features = [

@@ -105,6 +105,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p retype-app-macos --all-targets -- -D warnings
-      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p retype-startup -p retype-update -p retype-macos -p retype-sound -p retype-app-macos
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Build the universal macOS app
+        run: |
+          bash -n packaging/macos/*.sh
+          RETYPE_UNIVERSAL=1 packaging/macos/make-app.sh
+          dist/Retype.app/Contents/MacOS/retype-mac --version
+          lipo -info dist/Retype.app/Contents/MacOS/retype-mac
+          codesign --verify --deep --strict --verbose=2 dist/Retype.app

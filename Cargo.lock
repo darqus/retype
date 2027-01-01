@@ -2827,6 +2827,7 @@ dependencies = [
  "retype-agent",
  "retype-config",
  "retype-core",
+ "retype-macos",
  "retype-platform",
  "retype-sound",
  "retype-startup",

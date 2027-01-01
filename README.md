@@ -208,34 +208,61 @@ cargo test -p retype-windows --test windows_runtime -- --ignored --test-threads=
 
 ### Install from a release
 
-Download `Retype-<version>.zip` from
-[GitHub Releases](https://github.com/darqus/retype/releases/latest) and unzip
-`Retype.app`. The current release contains an **Apple Silicon (`arm64`)** app
-and `update-macos-aarch64.txt`; there is no Intel (`x86_64`) build yet. The app
-is ad-hoc signed, not Developer ID signed or notarized, so macOS may ask you to
-confirm the first launch.
+Download the macOS DMG or zip from
+[GitHub Releases](https://github.com/darqus/retype/releases/latest). New
+releases publish `Retype-<version>-macos-universal.zip` and
+`Retype-<version>-macos-universal.dmg` (Apple Silicon + Intel) plus
+`update-macos-aarch64.txt` and `update-macos-x86_64.txt`. The older `v0.1.3`
+release contains only the arm64 `Retype-0.1.3.zip`.
 
-On first launch, grant **Accessibility** and **Input Monitoring** in
-System Settings → Privacy & Security. `retype-mac --diagnose` reports their
-state.
+Open the DMG and drag `Retype.app` into Applications, or unzip the archive and
+run:
+
+```sh
+./packaging/macos/install.sh /path/to/Retype.app
+```
+
+On first launch, grant **Accessibility**, **Input Monitoring**, and event
+posting in System Settings → Privacy & Security. The app asks for them on
+startup, and `retype-mac --diagnose` reports their state; the Settings →
+Troubleshooting page also shows them on macOS. Release builds are Developer ID
+signed and notarized when the `MACOS_*` repository secrets are configured;
+otherwise they are ad-hoc signed and macOS may ask you to confirm the first
+launch.
 
 ### Build from source
 
 ```sh
 ./packaging/macos/make-app.sh
-# Produces dist/Retype.app (menu bar agent, ad-hoc signed when codesign is available)
+# Produces dist/Retype.app (menu bar agent; universal arm64+x86_64 when both
+# Rust targets are installed, or set RETYPE_UNIVERSAL=1)
 ```
 
-The script builds a release `retype-mac` binary, writes `Info.plist` with
-version fields from `Cargo.toml`, and runs `codesign --sign -` when `codesign`
-is available. For distribution, sign with a Developer ID certificate and
-notarize.
+`RETYPE_UNIVERSAL=1` builds both `aarch64-apple-darwin` and
+`x86_64-apple-darwin` and joins them with `lipo`. `RETYPE_CODESIGN_IDENTITY`
+selects a Developer ID certificate; without it the app is ad-hoc signed.
+`packaging/macos/package-dmg.sh` creates the universal DMG and zip, and
+`packaging/macos/notarize.sh` submits an app or DMG to Apple's notary service
+and staples the ticket.
+
+### Uninstall
+
+```sh
+./packaging/macos/uninstall.sh --purge-data
+```
+
+The script quits Retype, removes the `com.retype.agent` LaunchAgent, removes
+`Retype.app`, and with `--purge-data` removes settings, clipboard history,
+diary, and caches. Without `--purge-data`, user data is kept. Use `--keep-app`
+to remove only the LaunchAgent/agent state.
+
+### CLI and tests
 
 The binary supports `run`, `--diagnose`, `--config <path>`, text tools,
 `config`, `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`,
 `search`, `verify`, `layouts`, `suggestions`, `words`, `update`, `data`,
-`--settings`, `reload`, `restart`, `layout`, autostart, and the menu bar/hotkey
-agent.
+`--settings`, `reload`, `restart`, `quit`, `layout`, autostart, and the menu
+bar/hotkey agent.
 
 The macOS shell is cross-built and cross-Clippy checked, and its pure
 key/layout tables are tested on Linux:
@@ -247,7 +274,10 @@ cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p 
 ### Limitations
 
 - Not yet runtime-tested on real macOS hardware.
-- The release app is `arm64` only and ad-hoc signed (not notarized).
+- Signing/notarization requires Apple Developer secrets; without them the build
+  is ad-hoc signed.
+- `v0.1.3` was published as an `arm64`-only ad-hoc signed zip; use the
+  universal build from a later release for Intel Macs.
 
 </details>
 

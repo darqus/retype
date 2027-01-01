@@ -289,16 +289,33 @@ pub fn user_data_paths() -> Vec<PathBuf> {
     if let Some(dir) = retype_config::data_dir() {
         paths.push(dir);
     }
-    let cache = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
-    if let Some(cache) = cache {
-        paths.push(cache.join("retype"));
+    if let Some(cache) = cache_dir() {
+        paths.push(cache);
     }
     paths.sort();
     paths.dedup();
     paths
+}
+
+/// Directory holding Retype's cache files.
+fn cache_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Caches")
+                .join("retype")
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var_os("XDG_CACHE_HOME")
+            .filter(|dir| !dir.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")))
+            .map(|cache| cache.join("retype"))
+    }
 }
 
 /// Remove the given user data directories.

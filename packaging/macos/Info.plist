@@ -8,6 +8,8 @@
   <string>retype-mac</string>
   <key>CFBundleIdentifier</key>
   <string>com.retype.agent</string>
+  <key>CFBundleIconFile</key>
+  <string>retype.icns</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
@@ -20,6 +22,8 @@
   <string>0.1.3</string>
   <key>CFBundleVersion</key>
   <string>1</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.utilities</string>
   <key>LSMinimumSystemVersion</key>
   <string>12.0</string>
   <key>LSUIElement</key>

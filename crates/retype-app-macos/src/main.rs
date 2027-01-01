@@ -159,6 +159,12 @@ mod app {
         }
     }
 
+    fn sync_menu_state(config: &Config) {
+        retype_macos::menu_bar::set_ui_language(config.ui_language.as_str());
+        retype_macos::menu_bar::set_auto_switch_state(config.auto_switch);
+        retype_macos::menu_bar::set_layout_label(&config.layout_a);
+    }
+
     fn configure_agent(agent: &mut Agent, config: &Config, pair: &LayoutPair) {
         agent.set_pair(pair.clone());
         agent.set_exclusions(ExclusionSet::new(
@@ -331,6 +337,21 @@ mod app {
         }
     }
 
+    /// Show a native alert, so permission errors are visible when the app is
+    /// started from Finder rather than a terminal.
+    fn show_alert(message: &str) {
+        let script = "on run argv\ndisplay alert (item 1 of argv) as critical\nend run";
+        if let Err(error) = std::process::Command::new("/usr/bin/osascript")
+            .arg("-e")
+            .arg(script)
+            .arg("--")
+            .arg(message)
+            .status()
+        {
+            eprintln!("retype: {message} ({error})");
+        }
+    }
+
     pub fn run(config_path: Option<&Path>) -> Result<(), Box<dyn Error>> {
         // One agent per session: a second copy would install a second tap.
         let instance = match InstanceGuard::acquire() {
@@ -342,6 +363,7 @@ mod app {
             Err(error) => return Err(error.into()),
         };
         let mut config = load_config(config_path);
+        sync_menu_state(&config);
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
         let mut pair = pair_for_config(&config);
         configure_transliteration(&config);
@@ -351,22 +373,39 @@ mod app {
         if !platform.accessibility_trusted() {
             eprintln!(
                 "macOS: Accessibility permission lets Retype capture keys and \
-                 read the focused control; opening the System Settings pane."
+                 read the focused control; requesting it and opening System Settings."
             );
+            let _ = platform.request_accessibility();
             open_privacy_pane("Privacy_Accessibility");
         }
         if !platform.input_monitoring_granted() {
             eprintln!("macOS: Input Monitoring permission is required to capture keys.");
             let _ = platform.request_input_monitoring();
+            open_privacy_pane("Privacy_ListenEvent");
         }
         if !platform.post_event_access() {
+            eprintln!("macOS: permission to post keyboard events is required.");
             let _ = platform.request_post_event_access();
         }
-        if !platform.accessibility_trusted() || !platform.input_monitoring_granted() {
+        if !platform.accessibility_trusted()
+            || !platform.input_monitoring_granted()
+            || !platform.post_event_access()
+        {
+            let message = if config.ui_language.as_str() == "ru" {
+                "Retype нужно разрешение в System Settings → Privacy & Security: \
+                 Accessibility, Input Monitoring и отправка событий клавиатуры. \
+                 Выдайте разрешения и перезапустите Retype."
+            } else {
+                "Retype needs permission in System Settings → Privacy & Security: \
+                 Accessibility, Input Monitoring, and Post Event access. \
+                 Grant them and restart Retype."
+            };
             eprintln!(
-                "Grant both permissions to `retype-mac`, then restart it: \
+                "Grant Accessibility, Input Monitoring, and event-posting access to \
+                 `retype-mac` in System Settings → Privacy & Security, then restart it: \
                  nothing is switched until they are verified."
             );
+            show_alert(message);
             return Err(std::io::Error::new(
                 std::io::ErrorKind::PermissionDenied,
                 "missing macOS input permissions",
@@ -375,7 +414,19 @@ mod app {
         }
         // Startup check only; off unless `update-check = true`, no timer.
         retype_update::spawn_auto_check(VERSION, config_path.map(Path::to_path_buf));
-        let mut capture = MacosKeyCapture::start()?;
+        let mut capture = match MacosKeyCapture::start() {
+            Ok(capture) => capture,
+            Err(error) => {
+                show_alert(if config.ui_language.as_str() == "ru" {
+                    "Не удалось создать перехват клавиатуры macOS. \
+                     Проверьте Accessibility и Input Monitoring и перезапустите Retype."
+                } else {
+                    "Could not start the macOS keyboard event tap. \
+                     Check Accessibility and Input Monitoring, then restart Retype."
+                });
+                return Err(error.into());
+            }
+        };
         #[cfg(unix)]
         if let Some(listener) = instance.command_listener() {
             let _ = std::thread::Builder::new()
@@ -422,6 +473,7 @@ mod app {
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
                 agent.set_active_layout(&language);
+                retype_macos::menu_bar::set_layout_label(&language);
             }
         }
 
@@ -534,6 +586,7 @@ mod app {
                 if let Ok(active) = platform.active_layout() {
                     if let Some(language) = active.language {
                         agent.set_active_layout(&language);
+                        retype_macos::menu_bar::set_layout_label(&language);
                     }
                 }
             }
@@ -577,6 +630,7 @@ mod app {
                         match platform.set_layout(&layout.id) {
                             Ok(()) => {
                                 agent.set_active_layout(target_language);
+                                retype_macos::menu_bar::set_layout_label(target_language);
                                 if let Some(event) = layout_sound(target_language) {
                                     sound::play(event);
                                 }
@@ -621,6 +675,7 @@ mod app {
         *pair = pair_for_config(&fresh);
         configure_transliteration(&fresh);
         configure_sounds(&fresh);
+        sync_menu_state(&fresh);
         let exclusions = ExclusionSet::new(fresh.exclusions.clone(), fresh.hard_exclusions);
         let mut fresh_agent = install_agent(&fresh, exclusions, pair);
         if let Some(language) = platform
@@ -629,6 +684,7 @@ mod app {
             .and_then(|layout| layout.language)
         {
             fresh_agent.set_active_layout(&language);
+            retype_macos::menu_bar::set_layout_label(&language);
         }
         *agent = fresh_agent;
         text_history::configure_diary(diary, &fresh);
@@ -649,6 +705,7 @@ mod app {
         agent.reset();
         if let Some(language) = language {
             agent.set_active_layout(&language);
+            retype_macos::menu_bar::set_layout_label(&language);
         }
     }
 
@@ -681,6 +738,7 @@ mod app {
                 {
                     if let Some(language) = layout.language {
                         agent.set_active_layout(&language);
+                        retype_macos::menu_bar::set_layout_label(&language);
                     }
                 }
             }
@@ -715,6 +773,7 @@ mod app {
             Ok(()) => {
                 if let Some(language) = &layout.language {
                     agent.set_active_layout(language);
+                    retype_macos::menu_bar::set_layout_label(language);
                     if let Some(event) = layout_sound(language) {
                         sound::play(event);
                     }
@@ -948,6 +1007,7 @@ mod app {
                 if agent.auto_switch() { "on" } else { "off" }
             );
         }
+        retype_macos::menu_bar::set_auto_switch_state(agent.auto_switch());
         Ok(HotkeyOutcome::Continue)
     }
 
@@ -1648,6 +1708,13 @@ fn main() {
                 Err("no running instance to reload".into())
             }
         }
+        Some("--quit") | Some("quit") => {
+            if retype_desktop::send_daemon_command("quit") {
+                Ok(())
+            } else {
+                Err("no running instance to quit".into())
+            }
+        }
         Some("restart") => {
             if retype_desktop::send_daemon_command("restart") {
                 Ok(())
@@ -1822,6 +1889,7 @@ USAGE:
     retype-mac diary list|search <query>|export <path>|pick|save <n>|view|clear
     retype-mac sound list|preview <value>|set <event> <value>|reset [event]
     retype-mac --settings [section]  open the settings window
+    retype-mac --quit               stop the running macOS agent
     retype-mac data status|delete
     retype-mac search <text>
     retype-mac update check|download [dir]|verify <manifest> <file>

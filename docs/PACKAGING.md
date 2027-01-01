@@ -90,15 +90,50 @@ Build on macOS:
 
 This produces `dist/Retype.app` with:
 
-- `Info.plist` using `LSUIElement` (menu bar agent, no Dock icon)
+- `Info.plist` using `LSUIElement` (menu bar agent, no Dock icon) and
+  `packaging/macos/retype.icns`
 - the `retype-mac` binary
-- an ad-hoc code signature when `codesign` is available
+- a Developer ID signature when `RETYPE_CODESIGN_IDENTITY` is set, otherwise an
+  ad-hoc signature
 
-For distribution, sign with a Developer ID certificate and notarize.
+Build environment variables:
 
-The first launch needs **Accessibility** and **Input Monitoring** permissions
-in System Settings → Privacy & Security. `retype-mac --diagnose` reports the
-current state.
+- `RETYPE_UNIVERSAL=auto|0|1` — `1` builds both `aarch64-apple-darwin` and
+  `x86_64-apple-darwin` and joins them with `lipo`; `auto` does this when both
+  targets are installed; `0` builds the host target only.
+- `RETYPE_CODESIGN_IDENTITY` — Developer ID Application identity. When it is
+  unset or `-`, the script uses `codesign --sign -`.
+- `RETYPE_VERSION` — overrides the version copied from `Cargo.toml`.
+
+Packaging helpers:
+
+```sh
+./packaging/macos/package-dmg.sh
+# dist/Retype-<version>-macos-universal.dmg and .zip (or -arm64 / -x86_64)
+
+./packaging/macos/notarize.sh dist/Retype.app
+./packaging/macos/notarize.sh dist/Retype-0.1.4-macos-universal.dmg
+
+./packaging/macos/install.sh [dist/Retype.app]
+# /Applications/Retype.app, or ~/Applications/Retype.app without write access
+
+./packaging/macos/uninstall.sh [--purge-data] [--keep-app] [--app=<path>]
+# Stops the agent, removes the LaunchAgent, removes Retype.app, and only removes
+# user data with --purge-data.
+```
+
+Notarization reads either `RETYPE_NOTARY_KEYCHAIN_PROFILE` or
+`RETYPE_NOTARY_APPLE_ID`, `RETYPE_NOTARY_TEAM_ID`, and `RETYPE_NOTARY_PASSWORD`.
+
+The first launch needs **Accessibility**, **Input Monitoring**, and event
+posting permissions in System Settings → Privacy & Security. `retype-mac
+--diagnose` and Settings → Troubleshooting report the current state.
+
+`packaging/macos/uninstall.sh` removes the LaunchAgent
+`~/Library/LaunchAgents/com.retype.agent.plist`; without it, dragging the app
+to the Trash leaves the login job pointing at a missing executable. With
+`--purge-data` it also removes `~/Library/Application Support/Retype`,
+`~/Library/Caches/retype`, and legacy `~/.cache/retype`.
 
 ## Versioning
 
@@ -116,10 +151,15 @@ Pushing a tag `v<version>` runs `.github/workflows/release.yml`:
 - **Windows** checks and builds `retype-app-windows`, compiles
   `packaging/windows/retype.iss` with Inno Setup into
   `retype-<version>-setup.exe`, and signs `update-windows-x86_64.txt`.
-- **macOS** checks and tests the macOS crates, builds and archives
-  `Retype.app` as `Retype-<version>.zip`, and signs
-  `update-macos-<arch>.txt` (typically `update-macos-aarch64.txt` on Apple
-  Silicon runners).
+- **macOS** checks and tests the workspace, builds a universal `Retype.app`
+  (arm64 + x86_64), optionally imports a Developer ID certificate and
+  notarizes the app, packages `Retype-<version>-macos-universal.dmg` and `.zip`,
+  and signs both `update-macos-aarch64.txt` and `update-macos-x86_64.txt`.
+  Optional repository secrets: `MACOS_CERTIFICATE` (base64 `.p12`),
+  `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY`, and either
+  `MACOS_NOTARY_KEYCHAIN_PROFILE` or `MACOS_NOTARY_APPLE_ID` +
+  `MACOS_NOTARY_TEAM_ID` + `MACOS_NOTARY_PASSWORD`. Without them the build is
+  ad-hoc signed and not notarized.
 - **Release** collects every artifact and manifest and publishes them on the
   GitHub Release for that tag.
 
@@ -162,7 +202,8 @@ Each target publishes its own signed manifest on GitHub Releases:
 
 - `update-linux-x86_64.txt`
 - `update-windows-x86_64.txt`
-- `update-macos-aarch64.txt` (or `update-macos-x86_64.txt` on an Intel runner)
+- `update-macos-aarch64.txt` and `update-macos-x86_64.txt` (both point at the
+  universal macOS zip)
 
 The names use Rust's `std::env::consts::OS` and `ARCH`, matching the default URL
 `https://github.com/darqus/retype/releases/latest/download/update-<os>-<arch>.txt`.

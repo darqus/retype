@@ -225,7 +225,34 @@ cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p 
 ```
 
 The macOS shell shares the Windows/CLI feature set, but real-hardware runtime
-testing is still required. Manual matrix:
+testing is still required.
+
+Build and bundle checks that can run on a macOS runner/VM without granting TCC
+permissions:
+
+```sh
+bash -n packaging/macos/*.sh
+RETYPE_UNIVERSAL=1 packaging/macos/make-app.sh
+dist/Retype.app/Contents/MacOS/retype-mac --version
+lipo -info dist/Retype.app/Contents/MacOS/retype-mac
+codesign --verify --deep --strict --verbose=2 dist/Retype.app
+packaging/macos/package-dmg.sh
+```
+
+For a Developer ID build, set `RETYPE_CODESIGN_IDENTITY` and verify with
+`spctl -a -vv dist/Retype.app` after notarization/stapling.
+
+Uninstall check:
+
+```sh
+packaging/macos/install.sh dist/Retype.app
+# start it, then:
+packaging/macos/uninstall.sh --purge-data
+# verify ~/Library/LaunchAgents/com.retype.agent.plist and
+# ~/Library/Application Support/Retype are gone
+```
+
+Manual runtime matrix:
 
 1. Grant Accessibility and Input Monitoring in System Settings.
 2. `retype-mac --diagnose`

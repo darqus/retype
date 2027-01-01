@@ -116,24 +116,68 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    env:
+      MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+      MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+      MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+      MACOS_NOTARY_KEYCHAIN_PROFILE: ${{ secrets.MACOS_NOTARY_KEYCHAIN_PROFILE }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p retype-app-macos --all-targets -- -D warnings
-      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p retype-startup -p retype-update -p retype-macos -p retype-sound -p retype-app-macos
-      - name: Build and archive the macOS app
-        env:
-          RETYPE_UPDATE_KEY: ${{ secrets.RETYPE_UPDATE_KEY }}
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: Import macOS signing certificate
+        if: env.MACOS_CERTIFICATE != ''
         run: |
           set -euo pipefail
-          packaging/macos/make-app.sh
+          cert="$RUNNER_TEMP/retype-signing.p12"
+          keychain="$RUNNER_TEMP/retype-signing.keychain-db"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 -D > "$cert"
+          security create-keychain -p retype-ci "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p retype-ci "$keychain"
+          security default-keychain -s "$keychain"
+          security import "$cert" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k retype-ci "$keychain"
+          rm -f "$cert"
+      - name: Build the universal macOS app
+        env:
+          RETYPE_UPDATE_KEY: ${{ secrets.RETYPE_UPDATE_KEY }}
+          RETYPE_UNIVERSAL: "1"
+          RETYPE_CODESIGN_IDENTITY: ${{ env.MACOS_CERTIFICATE != '' && env.MACOS_SIGN_IDENTITY || '' }}
+        run: packaging/macos/make-app.sh
+      - name: Notarize the macOS app
+        if: env.MACOS_CERTIFICATE != '' && (env.MACOS_NOTARY_KEYCHAIN_PROFILE != '' || (env.MACOS_NOTARY_APPLE_ID != '' && env.MACOS_NOTARY_TEAM_ID != '' && env.MACOS_NOTARY_PASSWORD != ''))
+        env:
+          RETYPE_NOTARY_KEYCHAIN_PROFILE: ${{ env.MACOS_NOTARY_KEYCHAIN_PROFILE }}
+          RETYPE_NOTARY_APPLE_ID: ${{ env.MACOS_NOTARY_APPLE_ID }}
+          RETYPE_NOTARY_TEAM_ID: ${{ env.MACOS_NOTARY_TEAM_ID }}
+          RETYPE_NOTARY_PASSWORD: ${{ env.MACOS_NOTARY_PASSWORD }}
+        run: packaging/macos/notarize.sh dist/Retype.app
+      - name: Package the macOS DMG and zip
+        env:
+          RETYPE_CODESIGN_IDENTITY: ${{ env.MACOS_CERTIFICATE != '' && env.MACOS_SIGN_IDENTITY || '' }}
+        run: packaging/macos/package-dmg.sh
+      - name: Notarize the macOS DMG
+        if: env.MACOS_CERTIFICATE != '' && (env.MACOS_NOTARY_KEYCHAIN_PROFILE != '' || (env.MACOS_NOTARY_APPLE_ID != '' && env.MACOS_NOTARY_TEAM_ID != '' && env.MACOS_NOTARY_PASSWORD != ''))
+        env:
+          RETYPE_NOTARY_KEYCHAIN_PROFILE: ${{ env.MACOS_NOTARY_KEYCHAIN_PROFILE }}
+          RETYPE_NOTARY_APPLE_ID: ${{ env.MACOS_NOTARY_APPLE_ID }}
+          RETYPE_NOTARY_TEAM_ID: ${{ env.MACOS_NOTARY_TEAM_ID }}
+          RETYPE_NOTARY_PASSWORD: ${{ env.MACOS_NOTARY_PASSWORD }}
+        run: |
+          set -euo pipefail
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          mkdir -p dist
-          ditto -c -k --keepParent dist/Retype.app "dist/Retype-${version}.zip"
-      - name: Sign the macOS update manifest
+          dmg=$(ls dist/Retype-${version}-macos-*.dmg | head -1)
+          packaging/macos/notarize.sh "$dmg"
+      - name: Sign the macOS update manifests
         env:
           RETYPE_UPDATE_SIGNING_KEY: ${{ secrets.RETYPE_UPDATE_SIGNING_KEY }}
         run: |
@@ -146,15 +190,12 @@ jobs:
           ( umask 077; printf '%s\n' "$RETYPE_UPDATE_SIGNING_KEY" > "$key" )
           trap 'rm -f "$key"' EXIT
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          case "$(uname -m)" in
-            arm64|aarch64) arch=aarch64 ;;
-            x86_64) arch=x86_64 ;;
-            *) echo "::error::unsupported macOS architecture: $(uname -m)"; exit 1 ;;
-          esac
-          package="dist/Retype-${version}.zip"
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Retype-${version}.zip"
-          scripts/release-manifest.sh "macos-${arch}" "$version" "$url" "$package" "$key" \
-            "dist/update-macos-${arch}.txt" "dist/Retype.app/Contents/MacOS/retype-mac"
+          package=$(ls dist/Retype-${version}-macos-*.zip | head -1)
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$package")"
+          for arch in aarch64 x86_64; do
+            scripts/release-manifest.sh "macos-${arch}" "$version" "$url" "$package" "$key" \
+              "dist/update-macos-${arch}.txt" "dist/Retype.app/Contents/MacOS/retype-mac"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: macos

@@ -1906,6 +1906,91 @@ impl SettingsApp {
                 });
             }
         });
+        #[cfg(target_os = "macos")]
+        self.page_macos_permissions(ui, language);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn page_macos_permissions(&self, ui: &mut egui::Ui, language: UiLanguage) {
+        use retype_macos::MacosPlatform;
+
+        let platform = MacosPlatform::new();
+        let accessibility = platform.accessibility_trusted();
+        let input_monitoring = platform.input_monitoring_granted();
+        let post_events = platform.post_event_access();
+        let status = |granted: bool| {
+            if granted {
+                t(language, "Granted", "Разрешено")
+            } else {
+                t(language, "Not granted", "Не разрешено")
+            }
+        };
+
+        ui.separator();
+        ui.label(
+            egui::RichText::new(t(language, "macOS permissions", "Разрешения macOS")).strong(),
+        );
+        ui.label(format!(
+            "{}: {}",
+            t(language, "Accessibility", "Универсальный доступ"),
+            status(accessibility)
+        ));
+        ui.label(format!(
+            "{}: {}",
+            t(language, "Input Monitoring", "Мониторинг ввода"),
+            status(input_monitoring)
+        ));
+        ui.label(format!(
+            "{}: {}",
+            t(
+                language,
+                "Post keyboard events",
+                "Отправка событий клавиатуры"
+            ),
+            status(post_events)
+        ));
+        if accessibility && input_monitoring && post_events {
+            ui.label(t(
+                language,
+                "macOS permissions are granted.",
+                "Разрешения macOS выданы.",
+            ));
+            return;
+        }
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            t(
+                language,
+                "Grant the missing permissions in System Settings → Privacy & Security, then restart Retype.",
+                "Выдайте недостающие разрешения в System Settings → Privacy & Security и перезапустите Retype.",
+            ),
+        );
+        ui.horizontal(|ui| {
+            if ui
+                .button(t(
+                    language,
+                    "Open Accessibility settings",
+                    "Открыть Универсальный доступ",
+                ))
+                .clicked()
+            {
+                let _ = std::process::Command::new("open")
+                    .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                    .spawn();
+            }
+            if ui
+                .button(t(
+                    language,
+                    "Open Input Monitoring settings",
+                    "Открыть Мониторинг ввода",
+                ))
+                .clicked()
+            {
+                let _ = std::process::Command::new("open")
+                    .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
+                    .spawn();
+            }
+        });
     }
 
     fn page_about(&mut self, ui: &mut egui::Ui) {

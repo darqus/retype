@@ -1,0 +1,8 @@
+# Any accidental Claude/Anthropic commit identity is normalized to the repository
+# owner so it can never show up as a separate contributor.
+darqus <voladores@inbox.ru> <noreply@anthropic.com>
+darqus <voladores@inbox.ru> Claude <noreply@anthropic.com>
+darqus <voladores@inbox.ru> Claude Code <noreply@anthropic.com>
+darqus <voladores@inbox.ru> <claude@anthropic.com>
+darqus <voladores@inbox.ru> Claude <claude@anthropic.com>
+darqus <voladores@inbox.ru> Claude Code <claude@anthropic.com>

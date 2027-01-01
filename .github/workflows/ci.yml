@@ -11,6 +11,22 @@ permissions:
   contents: read
 
 jobs:
+  contributors:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Reject Claude/Anthropic commit attribution
+        run: |
+          bad=$(git log --all --format='%H%x09%an <%ae>%x09%cn <%ce>' | grep -iE 'claude|anthropic' || true)
+          bad_trailers=$(git log --all --format='%H%x09%B' | grep -iE 'co-authored-by:.*(claude|anthropic)|generated with .*claude' || true)
+          if [ -n "$bad$bad_trailers" ]; then
+            printf '%s\n%s\n' "$bad" "$bad_trailers"
+            echo "::error::Commits attributed to Claude/Anthropic are not allowed in this repository."
+            exit 1
+          fi
+
   linux:
     runs-on: ubuntu-latest
     steps:

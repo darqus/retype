@@ -15,7 +15,9 @@ unsafe extern "C" {}
 
 #[link(name = "System")]
 unsafe extern "C" {
-    fn dispatch_get_main_queue() -> *mut c_void;
+    /// The main queue object. `dispatch_get_main_queue()` is a header macro on
+    /// macOS and does not exist as an exported symbol.
+    static dispatch_main_q: c_void;
     fn dispatch_async_f(
         queue: *mut c_void,
         context: *mut c_void,
@@ -147,11 +149,11 @@ pub fn set_ui_language(language: &str) {
 }
 
 fn schedule_refresh() {
-    // SAFETY: dispatch_get_main_queue and dispatch_async_f are libdispatch's
-    // standard API; the callback touches AppKit only on the main thread.
+    // SAFETY: dispatch_main_q is libdispatch's main queue and dispatch_async_f
+    // is its standard API; the callback touches AppKit only on the main thread.
     unsafe {
         dispatch_async_f(
-            dispatch_get_main_queue(),
+            &dispatch_main_q as *const c_void as *mut c_void,
             std::ptr::null_mut(),
             refresh_on_main,
         );

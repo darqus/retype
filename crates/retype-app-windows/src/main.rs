@@ -248,7 +248,7 @@ mod app {
     ];
 
     pub fn diagnose(config_path: Option<&Path>) -> Result<(), Box<dyn Error>> {
-        println!("retype-win {VERSION}");
+        println!("retype-win {VERSION} (build {})", retype_desktop::BUILD);
         if let Some(path) = config_path
             .map(Path::to_path_buf)
             .or_else(retype_config::default_path)
@@ -395,18 +395,21 @@ mod app {
         // Fail closed until the first foreground check completes.
         secure_flag.set(true);
         let capture_pause = Arc::new(AtomicU64::new(0));
-        if config.clipboard_history {
+        let history_state = if config.clipboard_history {
             let history = Arc::new(Mutex::new(text_history::load_history(&config)));
             if !config.clipboard_persist {
                 text_history::remove_history_file(text_history::history_path());
             }
             text_history::spawn_clipboard_capture(
-                history,
+                Arc::clone(&history),
                 secure_flag.clone(),
                 Arc::clone(&capture_pause),
                 config.clipboard_persist,
             );
-        }
+            Some(history)
+        } else {
+            None
+        };
         if config.diary && config.diary_clipboard {
             text_history::spawn_clipboard_diary(
                 config.clone(),
@@ -419,6 +422,15 @@ mod app {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
                 InputEvent::Hotkey(id) => {
+                    if id == "clipboard-history" || id == "history-view" {
+                        match &history_state {
+                            Some(history) => {
+                                text_history::open_history_viewer(history, config.clipboard_persist)
+                            }
+                            None => retype_desktop::open_history_viewer(),
+                        }
+                        continue;
+                    }
                     if id == "reload" || id == "reload-config" {
                         reload_runtime_config(
                             &mut config,
@@ -782,6 +794,7 @@ mod app {
                 if !platform.wait_modifiers_released(Duration::from_millis(1500)) {
                     return Ok(HotkeyOutcome::Continue);
                 }
+                text_history::pause_capture(2500);
                 let selection = platform.copy_selection();
                 let Some(text) = selection.filter(|text| !text.trim().is_empty()) else {
                     eprintln!("retype: no selected text");
@@ -814,7 +827,7 @@ mod app {
                 return Ok(HotkeyOutcome::Continue);
             }
             "clipboard-history" => {
-                retype_desktop::spawn_self(&["history", "view"]);
+                retype_desktop::open_history_viewer();
                 return Ok(HotkeyOutcome::Continue);
             }
             "open-diary" => {
@@ -918,6 +931,7 @@ mod app {
             if !platform.wait_modifiers_released(Duration::from_millis(1500)) {
                 return Ok(HotkeyOutcome::Continue);
             }
+            text_history::pause_capture(2500);
             let selection = platform.copy_selection();
             let from = platform
                 .active_layout()
@@ -983,6 +997,7 @@ mod app {
             && platform.focused_is_editable().unwrap_or(true)
             && platform.wait_modifiers_released(Duration::from_millis(1500))
         {
+            text_history::pause_capture(2500);
             if let Some(selection) = platform.copy_selection() {
                 return Some(selection);
             }
@@ -1062,6 +1077,7 @@ mod app {
             .active_layout()
             .ok()
             .and_then(|layout| layout.language);
+        text_history::pause_capture(2500);
         let request = ReplacementRequest {
             target_layout,
             typed: typed.to_string(),
@@ -1411,6 +1427,9 @@ mod app {
                     for builtin in sound::Builtin::ALL {
                         println!("  {}", builtin.name());
                     }
+                    for system in sound::system_sounds() {
+                        println!("  system:{system}");
+                    }
                     println!("current:");
                     for event in SoundSettings::EVENTS {
                         println!("  {event} = {}", config.sounds.get(event));
@@ -1716,7 +1735,11 @@ fn main() {
             Ok(())
         }
         Some("--version") | Some("version") => {
-            println!("retype-win {}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "retype-win {} (build {})",
+                env!("CARGO_PKG_VERSION"),
+                retype_desktop::BUILD
+            );
             Ok(())
         }
         Some("--help") | Some("help") | Some("-h") => {

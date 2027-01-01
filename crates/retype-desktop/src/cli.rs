@@ -43,30 +43,6 @@ pub fn write_private(path: &str, text: &str) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn yes_flag_confirms_without_prompt() {
-        assert!(confirm(&["--yes".to_string()], "Continue?"));
-        assert!(confirm(&["yes".to_string()], "Continue?"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn exported_files_are_private() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let path =
-            std::env::temp_dir().join(format!("retype-cli-export-{}.conf", std::process::id()));
-        let _ = std::fs::remove_file(&path);
-        write_private(&path.to_string_lossy(), "version = 1\n").unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(mode, 0o600);
-    }
-}
-
 /// List built-in and user layout definitions (`layouts list`).
 pub fn run_layouts_command(args: &[String]) -> ExitCode {
     match args.first().map(String::as_str) {
@@ -355,5 +331,29 @@ pub fn run_verify_command(path: Option<&Path>) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yes_flag_confirms_without_prompt() {
+        assert!(confirm(&["--yes".to_string()], "Continue?"));
+        assert!(confirm(&["yes".to_string()], "Continue?"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exported_files_are_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path =
+            std::env::temp_dir().join(format!("retype-cli-export-{}.conf", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        write_private(&path.to_string_lossy(), "version = 1\n").unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mode, 0o600);
     }
 }

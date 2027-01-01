@@ -12,10 +12,10 @@ cargo fmt --all -- --check
 ```
 
 The shared desktop settings/history/diary crate (`retype-desktop`) is tested on
-every target; its 45 unit tests (44 on Windows, where the Unix file-permission
-test is not compiled) cover settings pages, history/diary storage, encryption,
-filtering, learning prompts, CLI helpers, and viewer state without opening a
-real window.
+every target; its 46 unit tests (45 on Windows, where the Unix file-permission
+test is not compiled) cover settings pages and platform filtering,
+history/diary storage, encryption, filtering, learning prompts, CLI helpers,
+and viewer state without opening a real window.
 
 Cross-target type checks (no runtime):
 
@@ -56,10 +56,10 @@ the `x86_64-pc-windows-gnu` target, `x86_64-w64-mingw32-gcc` as linker, and
 - Secure/read-only field checks (`ES_PASSWORD`/`ES_READONLY`), platform
   context lookup, and clipboard-backed selection copy/restore.
 - Tray creation and the agent loop starting without crashing.
-- All 44 `retype-desktop` tests (settings, clipboard history, diary,
-  encryption, viewers, learning, CLI helpers) on the Windows target, plus
-  opening the shared `--settings`, `history view`, and `diary view` egui
-  windows under Xvfb+Wine without errors.
+- All 45 `retype-desktop` tests (settings, platform filtering, clipboard
+  history, diary, encryption, viewers, learning, CLI helpers) on the Windows
+  target, plus opening the shared `--settings`, `history view`, and
+  `diary view` egui windows under Xvfb+Wine without errors.
 
 Wine exposes only the active X11 keyboard layout group, so the complete
 EN↔RU automatic switch and OS layout switch still need a real Windows
@@ -130,6 +130,19 @@ machine. Manual matrix on Windows:
       `config export <file>` creates a file with mode 0600 on Unix
     - with `clipboard-result = true`, `convert-clipboard` opens the result
       window; `open-search` hotkey opens the search prompt
+- Platform-specific settings and live history:
+    - on Windows/macOS, `--settings` hides floating-indicator, injection
+      mode, paste shortcut, compositor layout shortcut, unreachable-paste, and
+      selection-layout; `indicator` / `injection` search returns nothing
+    - with `clipboard-history = true` and `clipboard-persist = false`, copy
+      something, open Clipboard history from tray/menu/settings, and verify the
+      entry is shown and no `history.txt` is left behind after closing
+    - during selection-tool use the intermediate Ctrl+C text is not added to
+      history
+    - `sound list` shows `windows/*` on Windows or `macos/*` on macOS, and
+      `sound preview system:windows/...` / `system:macos/...` plays it
+    - `retype-win --version` / `retype-mac --version` prints version and build
+      hash
 12. Hotkeys (none are bound by default):
     - configure e.g. `retype-win config set hotkey-toggle-auto-switch ctrl-alt-super-k`
     - pressing the chord toggles auto-switch and does not type the chord key

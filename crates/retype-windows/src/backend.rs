@@ -405,7 +405,20 @@ impl LayoutController for WindowsPlatform {
                 "cannot request a Windows keyboard layout change",
             ));
         }
-        Ok(())
+        // WM_INPUTLANGCHANGEREQUEST is asynchronous. Confirm that the target
+        // thread actually switched before a replacement deletes any text.
+        let deadline = Instant::now() + Duration::from_millis(200);
+        loop {
+            if self.active_layout().is_ok_and(|active| active.id == id) {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                return Err(PlatformError::new(format!(
+                    "Windows did not activate layout `{id}`"
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
     }
 }
 

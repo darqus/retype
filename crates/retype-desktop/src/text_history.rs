@@ -18,8 +18,23 @@ use retype_core::diary::{Diary, DiaryRecord, SearchOptions};
 use retype_core::history::ClipboardHistory;
 use retype_platform::{Clipboard as _, Key};
 
+/// Pause clipboard capture until the given moment (epoch milliseconds).
+static CAPTURE_PAUSE_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// Pause clipboard capture for `milliseconds`.
+pub fn pause_capture(milliseconds: u64) {
+    CAPTURE_PAUSE_UNTIL.store(now_ms() + milliseconds, Ordering::Relaxed);
+}
+
+fn capture_paused() -> bool {
+    now_ms() < CAPTURE_PAUSE_UNTIL.load(Ordering::Relaxed)
+}
+
 /// Path of the persisted clipboard history.
 pub fn history_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("RETYPE_HISTORY_FILE").filter(|path| !path.is_empty()) {
+        return Some(PathBuf::from(path));
+    }
     retype_config::data_dir().map(|dir| dir.join("history.txt"))
 }
 
@@ -355,7 +370,9 @@ pub fn spawn_clipboard_diary<S: SecureState + 'static>(
             let mut capture = ClipboardCapture::default();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let paused = secure.get() || now_ms() < pause_until.load(Ordering::Relaxed);
+                let paused = secure.get()
+                    || capture_paused()
+                    || now_ms() < pause_until.load(Ordering::Relaxed);
                 let text = SystemClipboard::open()
                     .ok()
                     .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
@@ -386,7 +403,9 @@ pub fn spawn_clipboard_capture<S: SecureState + 'static>(
             let mut capture = ClipboardCapture::default();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let paused = secure.get() || now_ms() < pause_until.load(Ordering::Relaxed);
+                let paused = secure.get()
+                    || capture_paused()
+                    || now_ms() < pause_until.load(Ordering::Relaxed);
                 let text = SystemClipboard::open()
                     .ok()
                     .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
@@ -415,7 +434,9 @@ pub fn spawn_clipboard_events<S: SecureState + 'static>(
             let mut capture = ClipboardCapture::default();
             loop {
                 std::thread::sleep(Duration::from_millis(500));
-                let paused = secure.get() || now_ms() < pause_until.load(Ordering::Relaxed);
+                let paused = secure.get()
+                    || capture_paused()
+                    || now_ms() < pause_until.load(Ordering::Relaxed);
                 let text = SystemClipboard::open()
                     .ok()
                     .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
@@ -426,6 +447,46 @@ pub fn spawn_clipboard_events<S: SecureState + 'static>(
                 }
             }
         });
+}
+
+/// Open the history viewer with a live snapshot of an in-memory history.
+///
+/// When history persistence is enabled the viewer reads the persisted file
+/// directly. Otherwise a private temporary file is written just for the viewer
+/// process and removed when that process exits, so memory-only history never
+/// gets left on disk.
+pub fn open_history_viewer(history: &Arc<Mutex<ClipboardHistory>>, persist: bool) {
+    if persist {
+        crate::spawn_self(&["history", "view"]);
+        return;
+    }
+    let text = history
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .to_text();
+    let path = std::env::temp_dir().join(format!(
+        "retype-history-view-{}-{}.txt",
+        std::process::id(),
+        now_ms()
+    ));
+    if write_private(Some(path.clone()), &text).is_err() {
+        crate::spawn_self(&["history", "view"]);
+        return;
+    }
+    let env = [("RETYPE_HISTORY_FILE", path.to_string_lossy().into_owned())];
+    match crate::spawn_self_with_env(&["history", "view"], &env) {
+        Some(mut child) => {
+            let _ = std::thread::Builder::new()
+                .name("retype-history-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                    let _ = fs::remove_file(&path);
+                });
+        }
+        None => {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 /// Delete the persisted history file. Returns whether a file was removed.

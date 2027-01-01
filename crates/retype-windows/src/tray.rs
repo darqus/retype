@@ -40,6 +40,10 @@ const MENU_SWITCH: usize = 7;
 const MENU_SETTINGS: usize = 8;
 const MENU_HISTORY: usize = 9;
 const MENU_DIARY: usize = 10;
+const MENU_CONVERT_CLIPBOARD: usize = 11;
+const MENU_SEARCH: usize = 12;
+const MENU_RELOAD: usize = 13;
+const MENU_RESTART: usize = 14;
 
 /// Send a control command (`reload`, `restart`, `switch-layout ...`) to the
 /// running agent's tray window.
@@ -223,20 +227,33 @@ unsafe fn show_menu(window: HWND) {
     let toggle = wide("Toggle auto-switch");
     let undo = wide("Undo last switch");
     let convert = wide("Convert last word");
+    let convert_clipboard = wide("Convert clipboard");
     let switch = wide("Switch layout");
     let settings = wide("Settings");
     let history = wide("Clipboard history");
     let diary = wide("Diary");
+    let search = wide("Open search");
+    let reload = wide("Reload configuration");
+    let restart = wide("Restart Retype");
     let elevate = wide("Restart as administrator");
     let update = wide("Check for updates");
     let quit = wide("Quit Retype");
     AppendMenuW(menu, MF_STRING, MENU_TOGGLE, toggle.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UNDO, undo.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_CONVERT, convert.as_ptr());
+    AppendMenuW(
+        menu,
+        MF_STRING,
+        MENU_CONVERT_CLIPBOARD,
+        convert_clipboard.as_ptr(),
+    );
     AppendMenuW(menu, MF_STRING, MENU_SWITCH, switch.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_SEARCH, search.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_SETTINGS, settings.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_HISTORY, history.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_DIARY, diary.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_RELOAD, reload.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_RESTART, restart.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_ELEVATE, elevate.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UPDATE, update.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
@@ -260,10 +277,14 @@ unsafe fn show_menu(window: HWND) {
         MENU_TOGGLE => send_action("toggle-auto-switch"),
         MENU_UNDO => send_action("undo-conversion"),
         MENU_CONVERT => send_action("convert-last-word"),
+        MENU_CONVERT_CLIPBOARD => send_action("convert-clipboard"),
         MENU_SWITCH => send_action("switch-layout"),
+        MENU_SEARCH => send_action("open-search"),
         MENU_SETTINGS => send_action("open-settings"),
         MENU_HISTORY => send_action("clipboard-history"),
         MENU_DIARY => send_action("open-diary"),
+        MENU_RELOAD => send_action("reload-config"),
+        MENU_RESTART => send_action("restart-agent"),
         MENU_ELEVATE => send_action("restart-elevated"),
         MENU_UPDATE => send_action("update-check"),
         MENU_QUIT => {

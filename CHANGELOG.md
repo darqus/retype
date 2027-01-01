@@ -18,6 +18,23 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The shared settings window now hides Linux/X11/Wayland-only controls on Windows
+  and macOS (floating indicator, paste/injection modes, compositor layout
+  shortcut, unreachable-paste, selection-layout), including in settings search.
+- Clipboard history opened from the Windows/macOS agent now shows in-memory
+  history even when `clipboard-persist = false`: a private temporary snapshot is
+  passed through `RETYPE_HISTORY_FILE` and removed when the viewer exits.
+  Clipboard capture is paused during replacements, selection tools,
+  search-selection, and clipboard conversions.
+- Native system sounds are discovered as `system:windows/<name>` from
+  `%WINDIR%\Media` and `system:macos/<name>` from `/System/Library/Sounds`.
+- Windows tray and macOS menu bar gained Convert clipboard, Open search, Reload
+  configuration, and Restart Retype actions.
+- Windows `set_layout` now confirms the asynchronous layout switch before a
+  replacement deletes text (bounded 200 ms wait).
+- `retype-win --version`/`--diagnose` and `retype-mac --version`/`--diagnose`
+  include the build hash.
+
 - Windows and macOS shells now handle learning outputs: repeated undos are
   recorded as rule suggestions, and repeated unknown words open a non-blocking
   `--ui-confirm` dialog that adds the word and teaches the running detector.

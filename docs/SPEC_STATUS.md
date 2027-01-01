@@ -80,9 +80,9 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Tray indicator | ✅ |  |
+| Tray indicator | ✅ | Linux StatusNotifier; Windows native tray; macOS menu bar |
 | Indicator click behavior | ✅ | Floating indicator click cycles the layout (verified on Xvfb); the tray gesture opens the menu |
-| Application menu | ✅ | Auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit |
+| Application menu | ✅ | Linux StatusNotifier: auto-switch, sound, layout submenu, convert clipboard, history, diary, settings, about, quit. Windows tray/macOS menu bar: toggle auto-switch, undo, convert last word, convert clipboard, switch layout, open search, settings, history, diary, reload, restart, updates, quit (Windows also restart as administrator) |
 | Floating indicator | ✅ |  |
 | Indicator appearance | ✅ | Text or flag style (`indicator-flags`), `indicator-bright`, drag/pin, and a DPI-derived scale (verified 80x32 at 96 dpi, 160x64 at 192 dpi) |
 | Indicator accessibility and localization | ✅ | The floating indicator is published on the AT-SPI bus as a status-bar object of a `Retype` application: its name reports the layout, auto-switch and secure-input state (verified through the registry, with a `PropertyChange` event on change) and `ui-language = en|ru` localizes the tray and the name, live on reload. Secure input also tints the indicator |
@@ -121,7 +121,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | Crash isolation | ✅ | Release builds unwind. `retype translit en` Unicode lowercase-expansion panic and Hunspell >64-flag shift panic are fixed with regression tests. Corrupt config recovery is fail-closed (`auto_switch = false`). `Agent::on_hotkey` guards hard exclusions and secure input. Background reaper `wait()`s spawned children so sound/dialog processes do not accumulate as zombies. Config/history/diary writes are atomic |
 | Startup time | ✅ | Daemon ready in 124 ms (release, Xvfb, loaded machine) including tray registration (budget 1 s); the settings window is interactive in 222–234 ms over three runs (budget 500 ms) |
 | Soak and stress verification | 🟠 | 2026-12-24 stabilization build verified in isolated sessions: workspace tests and strict Clippy (Linux and cross-target Windows/macOS) green; live X11 ignored tests 8/8; e2e matrix 33/33; stress 20/20; slow-typing 14 cases pass; snippet-e2e, settings-smoke (clean Escape close, release and debug), and focus-e2e (debug and release) pass. Soak at 1 ms paste burst 60 s: 1383 phrases, 26514/26514 characters, 4842/4842 spaces, RSS 48748–48808 kB; exact-text auto-switch off 30 s (0 ms): 21505/21505 bytes, RSS 48512–48728 kB; layout-switch at 1 ms 30 s: 6521/6521 characters, 1191/1191 spaces, flat RSS 48560 kB. All passed without panics, `internal error at`, zombies, or RSS bound failures. Isolated Wayland uinput E2E (`scripts/wayland-e2e.sh`) passes (EN↔RU conversion, Shift autorepeat, focus guard, ~1 ms burst exact text with auto-switch off, clean SIGTERM). Historical 24 h xdotool run lost 6/334365 spaces; the full 24 h physical-typing soak gate remains open (24 h not re-run in this batch) |
-| Cross-platform verification | 🟠 | `cargo check` and strict Clippy pass for `x86_64-pc-windows-gnu` (including `retype-windows`, `retype-app-windows`, `retype-desktop`, `retype-sound`, `retype-startup`, `retype-update`) and `aarch64-apple-darwin` (including `retype-macos`, `retype-app-macos`, `retype-desktop`, `retype-sound`, `retype-config`, `retype-agent`). Windows-target unit tests run under Wine 10, including all 44 `retype-desktop` settings/history/diary/learning tests; Wine runtime checks covered the CLI, config/rules/snippets, autostart registry, `WH_KEYBOARD_LL` capture (including Shift/Caps Lock/Russian), `SendInput` Unicode/Backspace/caret/rollback, secure/read-only checks, clipboard selection copy/restore, tray/agent startup, opening the shared settings/history/diary windows, and live `reload`/`restart`/`layout` IPC against a running agent (including reload after changing a hotkey). macOS pure key/input-source tables are tested on Linux; real Windows/macOS hardware runtime is still untested |
+| Cross-platform verification | 🟠 | `cargo check` and strict Clippy pass for `x86_64-pc-windows-gnu` (including `retype-windows`, `retype-app-windows`, `retype-desktop`, `retype-sound`, `retype-startup`, `retype-update`) and `aarch64-apple-darwin` (including `retype-macos`, `retype-app-macos`, `retype-desktop`, `retype-sound`, `retype-config`, `retype-agent`). Windows-target unit tests run under Wine 10, including all 45 `retype-desktop` settings/history/diary/learning tests; Wine runtime checks covered the CLI, config/rules/snippets, autostart registry, `WH_KEYBOARD_LL` capture (including Shift/Caps Lock/Russian), `SendInput` Unicode/Backspace/caret/rollback, secure/read-only checks, clipboard selection copy/restore, tray/agent startup, opening the shared settings/history/diary windows, and live `reload`/`restart`/`layout` IPC against a running agent (including reload after changing a hotkey). macOS pure key/input-source tables are tested on Linux; real Windows/macOS hardware runtime is still untested |
 
 ## platform-support
 
@@ -158,7 +158,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 
 | Requirement | Status | Note |
 | --- | --- | --- |
-| Settings interface | ✅ | One egui window with a section sidebar and a page for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; the tray's About entry and `retype --settings <section>` open it at a section; every label follows `ui-language` (English or Russian) |
+| Settings interface | ✅ | One egui window with a section sidebar and a page for every feature area plus Updates and Troubleshooting; Search lists matching setting keys and jumps to their section; the tray's About entry and `retype --settings <section>` open it at a section; every label follows `ui-language` (English or Russian). Shared across Linux/Windows/macOS through `retype-desktop`; Linux-only controls (floating indicator, injection/paste mode, compositor layout shortcut, unreachable-paste, selection-layout) are hidden on Windows/macOS |
 | Versioned configuration | ✅ | `version = N`; older files load with defaults for new keys, newer files are refused and left untouched |
 | Validation and defaults | ✅ | Versioned schema (`version = N`), unknown config keys and unknown `hotkey-*` action ids are rejected by `parse`/`set`, `ExclusionEntry.enabled` round-trips via `*-off` keys, newline injection rejected before save; failing `load_recovering` falls back with `auto_switch = false` |
 | Atomic persistence | ✅ |  |
@@ -167,7 +167,7 @@ search entries, whose spec file is not in the tree) — ✅ 99 · 🟡 14 · �
 | Export, import, and reset | ✅ | `retype config export|import|reset` |
 | Platform data locations | ✅ |  |
 | Autostart | ✅ |  |
-| Sound events | ✅ | `sound-<event> = off|beep|click|tick|chime|pop|system:<theme>/<name>|/path` per event; `retype sound list|preview|set|import|reset`; master toggle keeps the choices |
+| Sound events | ✅ | `sound-<event> = off|beep|click|tick|chime|pop|system:<theme>/<name>|/path` per event; `retype sound list|preview|set|import|reset`; master toggle keeps the choices. Windows/macOS expose native `windows/*` and `macos/*` system sounds; playback uses `PlaySoundW`/`afplay` |
 | Non-blocking sound playback | ✅ |  |
 
 ## text-history

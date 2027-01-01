@@ -341,9 +341,65 @@ fn sound_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// Native OS sound directories exposed as extra `theme/name` entries.
+fn platform_sound_dirs() -> Vec<(String, PathBuf)> {
+    #[cfg(target_os = "macos")]
+    {
+        vec![("macos".to_string(), PathBuf::from("/System/Library/Sounds"))]
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let windows = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("C:\\Windows"));
+        vec![("windows".to_string(), windows.join("Media"))]
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        Vec::new()
+    }
+}
+
+fn platform_sounds() -> Vec<(String, String, PathBuf)> {
+    let mut found = Vec::new();
+    for (theme, dir) in platform_sound_dirs() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let known_extension = path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    ["aiff", "aif", "wav", "mp3", "m4a"]
+                        .iter()
+                        .any(|known| known.eq_ignore_ascii_case(extension))
+                });
+            if !known_extension {
+                continue;
+            }
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            found.push((theme.clone(), name.to_string(), path));
+        }
+    }
+    found.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    found
+}
+
 /// Installed system sounds as `theme/name`, sorted and unique.
 pub fn system_sounds() -> Vec<String> {
-    system_sounds_in(&sound_roots())
+    let mut found = system_sounds_in(&sound_roots());
+    found.extend(
+        platform_sounds()
+            .into_iter()
+            .map(|(theme, name, _)| format!("{theme}/{name}")),
+    );
+    found.sort();
+    found.dedup();
+    found
 }
 
 fn system_sounds_in(roots: &[PathBuf]) -> Vec<String> {
@@ -388,7 +444,13 @@ fn system_sounds_in(roots: &[PathBuf]) -> Vec<String> {
 
 /// Resolve `system:<theme>/<name>` to a file path.
 pub fn resolve_system(theme: &str, name: &str) -> Option<PathBuf> {
-    resolve_system_in(&sound_roots(), theme, name)
+    if let Some(path) = resolve_system_in(&sound_roots(), theme, name) {
+        return Some(path);
+    }
+    platform_sounds()
+        .into_iter()
+        .find(|(known_theme, known_name, _)| known_theme == theme && known_name == name)
+        .map(|(_, _, path)| path)
 }
 
 fn resolve_system_in(roots: &[PathBuf], theme: &str, name: &str) -> Option<PathBuf> {

@@ -60,11 +60,9 @@ impl SecureState for SecureFlag {
     }
 }
 
-/// Start another copy of this binary with the given arguments.
-pub fn spawn_self(args: &[&str]) {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
+/// Start another copy of this binary with the given arguments and env vars.
+pub fn spawn_self_with_env(args: &[&str], envs: &[(&str, String)]) -> Option<std::process::Child> {
+    let exe = std::env::current_exe().ok()?;
     let mut command = Command::new(exe);
     append_config_args(&mut command);
     command
@@ -73,13 +71,33 @@ pub fn spawn_self(args: &[&str]) {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     hide_console(&mut command);
-    if let Ok(mut child) = command.spawn() {
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    command.spawn().ok()
+}
+
+/// Start another copy of this binary with the given arguments.
+pub fn spawn_self(args: &[&str]) {
+    if let Some(mut child) = spawn_self_with_env(args, &[]) {
         let _ = std::thread::Builder::new()
             .name("retype-child-reap".into())
             .spawn(move || {
                 let _ = child.wait();
             });
     }
+}
+
+/// Open the clipboard history window, asking the running agent on Windows and
+/// macOS so in-memory (non-persisted) history is included.
+pub fn open_history_viewer() {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        if send_daemon_command("history-view") {
+            return;
+        }
+    }
+    spawn_self(&["history", "view"]);
 }
 
 /// The config file this process was started with, shared by child windows.

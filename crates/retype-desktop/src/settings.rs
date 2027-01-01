@@ -125,6 +125,36 @@ pub fn section_label(language: UiLanguage, section: &str) -> String {
     label.to_string()
 }
 
+/// Settings that are only meaningful on Linux/X11 or the Wayland daemon.
+///
+/// The shared window hides these on Windows and macOS instead of showing
+/// controls that do nothing there.
+pub fn platform_supports_on(key: &str, os: &str) -> bool {
+    match os {
+        "windows" | "macos" => !matches!(
+            key,
+            "indicator"
+                | "indicator-bright"
+                | "indicator-flags"
+                | "indicator-x"
+                | "indicator-y"
+                | "indicator-pinned"
+                | "floating-indicator"
+                | "unreachable-paste"
+                | "injection"
+                | "paste-shortcut"
+                | "layout-switch"
+                | "selection-layout"
+        ),
+        _ => true,
+    }
+}
+
+/// Whether a setting is supported on the current platform.
+pub fn platform_supports(key: &str) -> bool {
+    platform_supports_on(key, std::env::consts::OS)
+}
+
 pub fn section_for_key(key: &str) -> &'static str {
     match key {
         k if k.starts_with("layout")
@@ -176,7 +206,7 @@ pub fn matching_settings(query: &str) -> Vec<(String, String)> {
     keys.sort();
     keys.dedup();
     keys.into_iter()
-        .filter(|key| key.contains(&query))
+        .filter(|key| key.contains(&query) && platform_supports(key))
         .map(|key| (section_for_key(&key).to_string(), key))
         .collect()
 }
@@ -759,6 +789,9 @@ impl SettingsApp {
                 "Игнорировать горячие клавиши на паузе",
             ),
         ] {
+            if !platform_supports(key) {
+                continue;
+            }
             checkbox(ui, &mut self.config, key, t(language, en, ru));
         }
         ui.separator();
@@ -773,67 +806,69 @@ impl SettingsApp {
 
     fn page_layouts(&mut self, ui: &mut egui::Ui) {
         let language = self.config.ui_language;
-        radio_group(
-            ui,
-            &mut self.config,
-            "injection",
-            t(
-                language,
-                "How a switched word is rewritten",
-                "Как переписывается слово после переключения",
-            ),
-            &[
-                (
-                    "layout-switch",
-                    t(
-                        language,
-                        "Switch the layout and retype",
-                        "Переключить раскладку и перепечатать",
-                    ),
+        if platform_supports("injection") {
+            radio_group(
+                ui,
+                &mut self.config,
+                "injection",
+                t(
+                    language,
+                    "How a switched word is rewritten",
+                    "Как переписывается слово после переключения",
                 ),
-                (
-                    "paste",
-                    t(
-                        language,
-                        "Paste through the clipboard",
-                        "Вставить через буфер",
+                &[
+                    (
+                        "layout-switch",
+                        t(
+                            language,
+                            "Switch the layout and retype",
+                            "Переключить раскладку и перепечатать",
+                        ),
                     ),
+                    (
+                        "paste",
+                        t(
+                            language,
+                            "Paste through the clipboard",
+                            "Вставить через буфер",
+                        ),
+                    ),
+                ],
+            );
+            ui.add_space(4.0);
+            radio_group(
+                ui,
+                &mut self.config,
+                "layout-switch",
+                t(
+                    language,
+                    "Layout switch shortcut",
+                    "Сочетание переключения раскладки",
                 ),
-            ],
-        );
-        ui.add_space(4.0);
-        radio_group(
-            ui,
-            &mut self.config,
-            "layout-switch",
-            t(
-                language,
-                "Layout switch shortcut",
-                "Сочетание переключения раскладки",
-            ),
-            &[
-                ("super-space", "Super+Space"),
-                ("alt-shift", "Alt+Shift"),
-                ("ctrl-alt-k", "Ctrl+Alt+K"),
-            ],
-        );
-        ui.add_space(4.0);
-        radio_group(
-            ui,
-            &mut self.config,
-            "paste-shortcut",
-            t(
-                language,
-                "Paste shortcut (used by paste injection)",
-                "Сочетание вставки (для режима вставки)",
-            ),
-            &[
-                ("ctrl-v", "Ctrl+V"),
-                ("ctrl-shift-v", "Ctrl+Shift+V"),
-                ("shift-insert", "Shift+Insert"),
-            ],
-        );
-        ui.separator();
+                &[
+                    ("super-space", "Super+Space"),
+                    ("alt-shift", "Alt+Shift"),
+                    ("ctrl-alt-k", "Ctrl+Alt+K"),
+                ],
+            );
+            ui.add_space(4.0);
+            radio_group(
+                ui,
+                &mut self.config,
+                "paste-shortcut",
+                t(
+                    language,
+                    "Paste shortcut (used by paste injection)",
+                    "Сочетание вставки (для режима вставки)",
+                ),
+                &[
+                    ("ctrl-v", "Ctrl+V"),
+                    ("ctrl-shift-v", "Ctrl+Shift+V"),
+                    ("shift-insert", "Shift+Insert"),
+                ],
+            );
+            ui.separator();
+        }
         let layouts = self.layouts.clone();
         combo_row(
             ui,
@@ -1364,7 +1399,7 @@ impl SettingsApp {
             )
             .clicked()
             {
-                crate::spawn_self(&["history", "view"]);
+                crate::open_history_viewer();
             }
             if dialogs::action_button(ui, t(language, "Open diary viewer", "Открыть дневник"))
                 .clicked()
@@ -1485,6 +1520,9 @@ impl SettingsApp {
                 "Вставлять, когда цель недоступна",
             ),
         ] {
+            if !platform_supports(key) {
+                continue;
+            }
             checkbox(ui, &mut self.config, key, t(language, en, ru));
         }
         ui.separator();
@@ -2612,6 +2650,26 @@ fn shorten(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linux_only_settings_are_hidden_on_windows_and_macos() {
+        for key in [
+            "indicator",
+            "floating-indicator",
+            "injection",
+            "paste-shortcut",
+            "layout-switch",
+            "unreachable-paste",
+            "selection-layout",
+        ] {
+            assert!(!platform_supports_on(key, "windows"), "{key}");
+            assert!(!platform_supports_on(key, "macos"), "{key}");
+            assert!(platform_supports_on(key, "linux"), "{key}");
+        }
+        assert!(platform_supports_on("auto-switch", "windows"));
+        assert!(platform_supports_on("hotkey-toggle-auto-switch", "macos"));
+        assert!(platform_supports_on("clipboard-history", "windows"));
+    }
 
     #[test]
     fn section_ids_round_trip() {

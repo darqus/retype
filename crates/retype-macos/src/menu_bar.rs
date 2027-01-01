@@ -88,6 +88,30 @@ unsafe fn run_inner() -> Result<(), String> {
     );
     class_addMethod(
         delegate_class,
+        selector("convertClipboard:"),
+        on_convert_clipboard as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
+        selector("openSearch:"),
+        on_open_search as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
+        selector("reload:"),
+        on_reload as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
+        selector("restart:"),
+        on_restart as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
         selector("checkUpdates:"),
         on_check_updates as *const c_void,
         types,
@@ -210,6 +234,58 @@ unsafe fn run_inner() -> Result<(), String> {
     msg1_obj(diary, selector("setTarget:"), delegate);
     msg1_obj(menu, selector("addItem:"), diary);
 
+    let convert_clipboard = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Convert clipboard"),
+            selector("convertClipboard:"),
+            string(""),
+        )
+    };
+    msg1_obj(convert_clipboard, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), convert_clipboard);
+
+    let open_search = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Open search"),
+            selector("openSearch:"),
+            string(""),
+        )
+    };
+    msg1_obj(open_search, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), open_search);
+
+    let reload = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Reload configuration"),
+            selector("reload:"),
+            string(""),
+        )
+    };
+    msg1_obj(reload, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), reload);
+
+    let restart = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Restart Retype"),
+            selector("restart:"),
+            string(""),
+        )
+    };
+    msg1_obj(restart, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), restart);
+
     let updates = {
         let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
         send(
@@ -267,6 +343,22 @@ unsafe extern "C" fn on_history(_this: Id, _cmd: Sel, _sender: Id) {
 
 unsafe extern "C" fn on_diary(_this: Id, _cmd: Sel, _sender: Id) {
     crate::backend::send_action("open-diary");
+}
+
+unsafe extern "C" fn on_convert_clipboard(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_action("convert-clipboard");
+}
+
+unsafe extern "C" fn on_open_search(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_action("open-search");
+}
+
+unsafe extern "C" fn on_reload(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_action("reload-config");
+}
+
+unsafe extern "C" fn on_restart(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_action("restart-agent");
 }
 
 unsafe extern "C" fn on_check_updates(_this: Id, _cmd: Sel, _sender: Id) {

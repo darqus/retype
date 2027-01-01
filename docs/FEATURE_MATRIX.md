@@ -58,7 +58,7 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Tray indicator | ✅ | Linux StatusNotifier; Windows native tray |
+| Tray indicator | ✅ | Linux StatusNotifier; Windows native tray; macOS menu bar |
 | Temporarily pause auto-switch | ✅ | Tray action, inactive tray icon, `Ctrl+Alt+Super+K`; not persisted |
 | Per-app layout memory | ✅ | `per-app-layout = true`; restores the last layout of each running application |
 | Floating indicator | ✅ | X11 only |
@@ -67,7 +67,7 @@ Legend:
 | Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`, `scrolllock`; `none` disables an action. The Windows and macOS shells register the configured chords for the actions they support; macOS substitutes its documented fallback when a Mac keyboard lacks the key |
 | Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray/menu toggles. Shared by Linux, Windows, and macOS through `retype-desktop`; saving can reload a running Windows/macOS agent (including detector and hotkeys) through IPC and restart it when needed. Windows/macOS runtime windows still need real-hardware verification |
 | Sound on switch | ✅ | Linux, Windows, and macOS (`retype-sound`, with `PlaySoundW`/`afplay`); `sound = true` |
-| Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset` on Linux, `retype-win sound list|preview|set|reset` on Windows, and `retype-mac sound list|preview|set|reset` on macOS; the settings editor lists the choices |
+| Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset` on Linux, `retype-win sound list|preview|set|import|reset` on Windows, and `retype-mac sound list|preview|set|import|reset` on macOS (native `windows/*` and `macos/*` system sounds); the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` (XDG desktop entry, LaunchAgent, or Windows Run key) |
 | Search selected text | ✅ | Linux: `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11. Windows and macOS wire `search-selection` and their `search` CLI command |
 | Automatic search bar | ❌ | Out of scope: the spec marks it optional, no UI toolkit is present, and the core search features above already cover the requirement |

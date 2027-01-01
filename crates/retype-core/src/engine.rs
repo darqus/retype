@@ -501,7 +501,7 @@ impl Engine {
         }
         let active_id = self.active_layout.clone();
         let converted_raw =
-            self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id);
+            self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id, true);
         self.commit(target_id, token.raw, converted_raw, false)
     }
 
@@ -553,6 +553,7 @@ impl Engine {
                     &token.core,
                     &expansion.replacement,
                     &active_id,
+                    false,
                 );
                 let target = self.active_layout.clone();
                 // A held terminator is forwarded by the backend after the
@@ -633,8 +634,13 @@ impl Engine {
                 // The dictionary is lower-case; keep how the user typed it.
                 let corrected = crate::snippets::apply_case(&token.core, &corrected);
                 if corrected != token.core {
-                    let corrected_raw =
-                        self.raw_with_surroundings(&token.raw, &token.core, &corrected, &active_id);
+                    let corrected_raw = self.raw_with_surroundings(
+                        &token.raw,
+                        &token.core,
+                        &corrected,
+                        &active_id,
+                        false,
+                    );
                     let layout = self.active_layout.clone();
                     return self.commit(
                         layout,
@@ -716,8 +722,13 @@ impl Engine {
             } else {
                 converted_core
             };
-            let converted_raw =
-                self.raw_with_surroundings(&token.raw, &token.core, &converted_core, &active_id);
+            let converted_raw = self.raw_with_surroundings(
+                &token.raw,
+                &token.core,
+                &converted_core,
+                &active_id,
+                true,
+            );
             // A decision before the word ends has to switch the layout now:
             // the rest of the word arrives in the target layout.
             return self.commit(
@@ -740,8 +751,13 @@ impl Engine {
             && self.detector.knows(&converted, &target.language)
         {
             let converted_core = converted.clone();
-            let converted_raw =
-                self.raw_with_surroundings(&token.raw, &token.core, &converted_core, &active_id);
+            let converted_raw = self.raw_with_surroundings(
+                &token.raw,
+                &token.core,
+                &converted_core,
+                &active_id,
+                true,
+            );
             return self.commit(
                 target_id,
                 format!("{}{suffix}", token.raw),
@@ -778,8 +794,13 @@ impl Engine {
         let Some(expansion) = self.snippet_expansion(&token.core, &active_id) else {
             return EngineAction::None;
         };
-        let replacement_raw =
-            self.raw_with_surroundings(&token.raw, &token.core, &expansion.replacement, &active_id);
+        let replacement_raw = self.raw_with_surroundings(
+            &token.raw,
+            &token.core,
+            &expansion.replacement,
+            &active_id,
+            false,
+        );
         let target = self.active_layout.clone();
         with_cursor(
             self.commit(target, token.raw, replacement_raw, false),
@@ -853,7 +874,7 @@ impl Engine {
         }
         let active_id = self.active_layout.clone();
         let converted_raw =
-            self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id);
+            self.raw_with_surroundings(&token.raw, &token.core, &converted, &active_id, true);
         self.commit(
             target_id,
             format!("{}{suffix}", token.raw),
@@ -865,23 +886,36 @@ impl Engine {
     /// Replace the core of `raw` and convert surrounding punctuation only
     /// when its counterpart is punctuation too (so `&` becomes `?`, but the
     /// comma that would become a letter stays a comma).
+    ///
+    /// With `command_prefix`, leading punctuation may also follow the layout
+    /// when the target key is a command-prefix symbol, so a Russian-layout
+    /// `.ьщв` becomes `/mod` while a trailing `.` stays prose punctuation.
     fn raw_with_surroundings(
         &self,
         raw: &str,
         core: &str,
         converted_core: &str,
         from: &str,
+        command_prefix: bool,
     ) -> String {
         let Some(start) = raw.find(core) else {
             return converted_core.to_string();
         };
         let end = start + core.len();
+        let prefix = &raw[..start];
+        let suffix = &raw[end..];
         let mut out = String::with_capacity(raw.len());
-        for c in raw[..start].chars() {
+        for (offset, c) in prefix.char_indices() {
+            if command_prefix && !is_paired_prefix_quote(prefix, suffix, offset, c) {
+                if let Some(target) = self.pair.convert_command_prefix(c, from) {
+                    out.push(target);
+                    continue;
+                }
+            }
             out.push(self.convert_surrounding(c, from));
         }
         out.push_str(converted_core);
-        for c in raw[end..].chars() {
+        for c in suffix.chars() {
             out.push(self.convert_surrounding(c, from));
         }
         out
@@ -980,6 +1014,14 @@ fn is_technical(text: &str) -> bool {
         || text.contains('/')
         || text.contains('\\')
         || text.starts_with("www.")
+}
+
+/// Whether a leading quote already has a closing match in the token.
+///
+/// Paired quotes are prose (`"руддщ"` -> `"hello"`), not the `@` key typed
+/// in the wrong layout (`"гыук` -> `@user`).
+fn is_paired_prefix_quote(prefix: &str, suffix: &str, offset: usize, c: char) -> bool {
+    matches!(c, '"' | '\'') && (prefix[offset + c.len_utf8()..].contains(c) || suffix.contains(c))
 }
 
 /// Punctuation kept exactly as typed.
@@ -2039,6 +2081,84 @@ mod tests {
             EngineAction::Switch { converted, .. } => assert_eq!(converted, "hello, "),
             other => panic!("expected switch, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn manual_conversion_maps_the_leading_slash_key() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        type_text(&mut engine, ".ьщв");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: ".ьщв".into(),
+                converted: "/mod".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn automatic_conversion_maps_the_leading_slash_key() {
+        let detector = Detector::with_extra_words(["mod".to_string()], std::iter::empty());
+        let mut engine = Engine::new(default_pair(), RuleSet::default(), detector, "ru");
+        assert_eq!(
+            type_text(&mut engine, ".ьщв "),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: ".ьщв ".into(),
+                converted: "/mod ".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn leading_command_keys_convert_but_paired_quotes_stay_quotes() {
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        type_text(&mut engine, ";РЩЬУ");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: ";РЩЬУ".into(),
+                converted: "$HOME".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        type_text(&mut engine, "\"руддщ\"");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "\"руддщ\"".into(),
+                converted: "\"hello\"".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
+
+        let mut engine = Engine::default_ru_en();
+        engine.set_active_layout("ru");
+        type_text(&mut engine, "\"гыук");
+        assert_eq!(
+            engine.convert_last(),
+            EngineAction::Switch {
+                target_layout: "en".into(),
+                typed: "\"гыук".into(),
+                converted: "@user".into(),
+                early: false,
+                cursor_from_end: None,
+            }
+        );
     }
 
     #[test]

@@ -27,7 +27,8 @@ it in the target language, and switches your keyboard — without breaking your 
 
 - **Automatic layout switching & correction:** dictionary and n-gram scoring for
   RU/EN (with groundwork for additional languages); rewrites the last word at
-  word boundaries and switches the OS layout.
+  word boundaries and switches the OS layout. Leading terminal command keys
+  follow the layout too (`.ьщв` → `/mod`), while trailing punctuation stays prose.
 - **Manual control & undo:** convert the last word or selection, undo the last
   switch, or pause auto-switching from a hotkey or the tray menu.
 - **Typo & Caps Lock repair:** conservative double-capital (`WOrd` → `Word`)

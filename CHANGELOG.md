@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Leading command-prefix keys follow the target layout, so a Russian-layout
+  slash command `.ьщв` becomes `/mod` instead of `.mod` in automatic,
+  manual last-word, selection, clipboard, and CLI conversion. Trailing prose
+  punctuation and paired quotes stay as typed, and `$`, `@`, `#`, `^`, `&`,
+  `|`, `?`, `%`, `*`, `<`, `>` prefixes map the same way.
+
 ## [0.1.1] - 2026-12-31
 
 ### Fixed

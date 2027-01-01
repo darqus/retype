@@ -44,6 +44,12 @@ text mode as the default for manual conversion.
 - **THEN** the result is `Привет, мир!`
 - **AND** the comma is preserved instead of becoming the Russian letter `б`
 
+#### Scenario: Text mode maps a leading command key
+- **GIVEN** the text `.ьщв` typed on the Russian layout
+- **WHEN** the user converts it from Russian to English in text mode
+- **THEN** the result is `/mod`
+- **AND** a trailing `.` or a paired quote stays prose punctuation
+
 #### Scenario: Strict mode maps every key
 - **GIVEN** the text `Ghbdtn,`
 - **WHEN** the user converts it in strict mode

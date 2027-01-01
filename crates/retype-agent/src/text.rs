@@ -290,6 +290,14 @@ mod tests {
     }
 
     #[test]
+    fn converts_leading_command_punctuation() {
+        assert_eq!(convert("ru", ".ьщв").unwrap(), "/mod");
+        assert_eq!(force_convert("ru", ".ьщв").unwrap(), "/mod");
+        assert_eq!(force_convert("ru", ";РЩЬУ").unwrap(), "$HOME");
+        assert_eq!(force_convert("ru", "\"руддщ\"").unwrap(), "\"hello\"");
+    }
+
+    #[test]
     fn rejects_unknown_layout() {
         assert!(convert("de", "hallo").is_err());
         assert!(detect("de", "hallo").is_err());

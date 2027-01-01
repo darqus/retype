@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 /// How much text a conversion should rewrite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConversionMode {
-    /// Convert alphabetic characters only, preserving punctuation and spaces.
+    /// Convert alphabetic characters and leading command-prefix punctuation,
+    /// preserving other punctuation and spaces.
     Text,
     /// Map every character by its physical key.
     Strict,
@@ -233,27 +234,63 @@ fn apply_case(source: char, target: char) -> char {
     }
 }
 
+/// Symbols that commonly start a command, variable, path, or mention in a
+/// terminal or chat input.
+///
+/// A leading key typed in the wrong layout often lands on ordinary prose
+/// punctuation: Russian `.` is `/`, `;` is `$`, and `"` is `@`. Converting
+/// these only at the start of a token fixes commands such as `.ьщв` -> `/mod`
+/// while trailing prose punctuation stays as typed.
+pub(crate) fn is_command_prefix_symbol(c: char) -> bool {
+    matches!(
+        c,
+        '/' | '\\' | '~' | '$' | '@' | '#' | '^' | '&' | '|' | '!' | '?' | '%' | '*' | '<' | '>'
+    )
+}
+
+/// Whether `source` at `text[index..]` is an opening quote with a closing
+/// quote later in the same token.
+fn is_paired_quote(text: &str, index: usize, source: char) -> bool {
+    if !matches!(source, '"' | '\'') {
+        return false;
+    }
+    text[index + source.len_utf8()..]
+        .chars()
+        .take_while(|c| !c.is_whitespace())
+        .any(|c| c == source)
+}
+
 fn convert_with(text: &str, map: &CharMap, mode: ConversionMode) -> String {
     let mut out = String::with_capacity(text.len());
-    for source in text.chars() {
-        match mode {
+    let mut at_token_start = true;
+    for (index, source) in text.char_indices() {
+        let target = match mode {
             ConversionMode::Strict => {
                 let target = map.get(source).unwrap_or(source);
-                out.push(apply_case(source, target));
+                apply_case(source, target)
             }
             ConversionMode::Text => {
                 if source.is_alphabetic() {
                     let target = map.get(source).unwrap_or(source);
                     if target.is_alphabetic() {
-                        out.push(apply_case(source, target));
+                        apply_case(source, target)
                     } else {
-                        out.push(source);
+                        source
+                    }
+                } else if at_token_start && !is_paired_quote(text, index, source) {
+                    match map.get(source) {
+                        Some(target) if target != source && is_command_prefix_symbol(target) => {
+                            target
+                        }
+                        _ => source,
                     }
                 } else {
-                    out.push(source);
+                    source
                 }
             }
-        }
+        };
+        out.push(target);
+        at_token_start = source.is_whitespace();
     }
     out
 }
@@ -314,6 +351,16 @@ impl LayoutPair {
             return None;
         };
         map.get(c).map(|target| apply_case(c, target))
+    }
+
+    /// Convert a leading token punctuation character when its key on the
+    /// target layout produces a command-prefix symbol.
+    pub(crate) fn convert_command_prefix(&self, c: char, from: &str) -> Option<char> {
+        if c.is_alphanumeric() {
+            return None;
+        }
+        let target = self.convert_char(c, from)?;
+        (target != c && is_command_prefix_symbol(target)).then_some(target)
     }
 
     /// Convert text from one layout of the pair to the other.
@@ -528,6 +575,44 @@ shifted = QWERTZ
             pair.convert_from("Ghbdtn, vbh!", "en", ConversionMode::Text)
                 .unwrap(),
             "Привет, мир!"
+        );
+    }
+
+    #[test]
+    fn text_mode_converts_leading_command_keys() {
+        let pair = pair();
+        assert_eq!(
+            pair.convert_from(".ьщв", "ru", ConversionMode::Text)
+                .unwrap(),
+            "/mod"
+        );
+        assert_eq!(
+            pair.convert_from(";РЩЬУ", "ru", ConversionMode::Text)
+                .unwrap(),
+            "$HOME"
+        );
+        assert_eq!(
+            pair.convert_from("\"гыук", "ru", ConversionMode::Text)
+                .unwrap(),
+            "@user"
+        );
+        // Paired quotes and trailing punctuation stay prose.
+        assert_eq!(
+            pair.convert_from("\"руддщ\"", "ru", ConversionMode::Text)
+                .unwrap(),
+            "\"hello\""
+        );
+        assert_eq!(
+            pair.convert_from("руддщ.", "ru", ConversionMode::Text)
+                .unwrap(),
+            "hello."
+        );
+        // Reverse conversion does not turn an English symbol into Russian
+        // prose punctuation.
+        assert_eq!(
+            pair.convert_from("$ghbdtn", "en", ConversionMode::Text)
+                .unwrap(),
+            "$привет"
         );
     }
 

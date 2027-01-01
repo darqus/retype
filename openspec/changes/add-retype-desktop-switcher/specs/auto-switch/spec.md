@@ -155,6 +155,12 @@ the original case pattern and any surrounding punctuation or whitespace.
 - **WHEN** it is auto-switched
 - **THEN** the replacement is `привет,`
 
+#### Scenario: Leading command key
+- **GIVEN** the user types `.ьщв` on the Russian layout
+- **WHEN** it is switched to English
+- **THEN** the replacement is `/mod`
+- **AND** a trailing `.` stays a period
+
 ### Requirement: Switch execution order
 
 Retype SHALL verify that the target layout can be activated before rewriting

@@ -1,0 +1,26 @@
+[package]
+name = "retype-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Shared desktop UI, settings, clipboard history, and diary for Retype"
+build = "build.rs"
+
+[dependencies]
+argon2 = "0.5"
+arboard.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+retype-agent = { path = "../retype-agent" }
+retype-config = { path = "../retype-config" }
+retype-core = { path = "../retype-core" }
+retype-platform = { path = "../retype-platform" }
+retype-sound = { path = "../retype-sound" }
+retype-update = { path = "../retype-update" }
+ring = "0.17"
+
+[target.'cfg(unix)'.dependencies]
+retype-startup = { path = "../retype-startup" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Time"] }

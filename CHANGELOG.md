@@ -18,6 +18,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- New shared `retype-desktop` crate used by Linux, Windows, and macOS:
+  egui settings window, clipboard history and diary storage/encryption/CLI,
+  history/diary/search viewers, i18n, and the shared system clipboard helper.
+  Windows and macOS now have `--settings`, `history`, `diary`, `data`, the
+  tray/menu entries, and background clipboard-history/diary capture.
+- `retype-win` and `retype-mac` expose the shared desktop commands and open
+  their settings/history/diary windows; both shells also feed the diary from
+  typed input and run the opt-in clipboard capture threads.
 - macOS shell now supports the configured layout pair, custom/system/user
   dictionaries and learned words, `early-switch`, transliteration tables,
   per-application layout memory, Escape/manual undo, editing-shortcut resets,

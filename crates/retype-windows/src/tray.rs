@@ -33,6 +33,9 @@ const MENU_ELEVATE: usize = 4;
 const MENU_UPDATE: usize = 5;
 const MENU_CONVERT: usize = 6;
 const MENU_SWITCH: usize = 7;
+const MENU_SETTINGS: usize = 8;
+const MENU_HISTORY: usize = 9;
+const MENU_DIARY: usize = 10;
 
 /// Start the tray on a background thread.
 pub fn start() -> Result<()> {
@@ -164,6 +167,9 @@ unsafe fn show_menu(window: HWND) {
     let undo = wide("Undo last switch");
     let convert = wide("Convert last word");
     let switch = wide("Switch layout");
+    let settings = wide("Settings");
+    let history = wide("Clipboard history");
+    let diary = wide("Diary");
     let elevate = wide("Restart as administrator");
     let update = wide("Check for updates");
     let quit = wide("Quit Retype");
@@ -171,6 +177,9 @@ unsafe fn show_menu(window: HWND) {
     AppendMenuW(menu, MF_STRING, MENU_UNDO, undo.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_CONVERT, convert.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_SWITCH, switch.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_SETTINGS, settings.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_HISTORY, history.as_ptr());
+    AppendMenuW(menu, MF_STRING, MENU_DIARY, diary.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_ELEVATE, elevate.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_UPDATE, update.as_ptr());
     AppendMenuW(menu, MF_STRING, MENU_QUIT, quit.as_ptr());
@@ -195,6 +204,9 @@ unsafe fn show_menu(window: HWND) {
         MENU_UNDO => send_action("undo-conversion"),
         MENU_CONVERT => send_action("convert-last-word"),
         MENU_SWITCH => send_action("switch-layout"),
+        MENU_SETTINGS => send_action("open-settings"),
+        MENU_HISTORY => send_action("clipboard-history"),
+        MENU_DIARY => send_action("open-diary"),
         MENU_ELEVATE => send_action("restart-elevated"),
         MENU_UPDATE => send_action("update-check"),
         MENU_QUIT => {

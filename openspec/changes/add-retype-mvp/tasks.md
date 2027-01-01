@@ -132,9 +132,12 @@
 - Windows runtime hardening: key translation uses live modifier/Caps Lock
   state, secure checks combine UIA and Win32 styles, injection is batched with
   rollback, configured pairs/dictionaries/hotkeys/selection tools/sound are
-  wired, and the CLI covers config/rules/snippets/clipboard/sound/search.
-  Windows-target tests run with Wine 10 on Linux; the full EN↔RU switch and
-  layout change still require real Windows hardware verification.
+  wired, and the CLI covers config/rules/snippets/clipboard/history/diary/
+  sound/search/data/settings. The shared `retype-desktop` crate provides the
+  settings and history/diary viewers on Windows and macOS too. Windows-target
+  tests (including all `retype-desktop` tests) run with Wine 10 on Linux; the
+  full EN↔RU switch and layout change still require real Windows hardware
+  verification.
 
 ## M3 - macOS agent
 
@@ -170,8 +173,10 @@
 - A menu bar item is implemented with the Objective-C runtime:
   `Toggle auto-switch` and `Quit Retype`. It runs on the main thread while the
   agent runs on a worker.
-- Settings are available through `retype-mac config ...` and the shared config
-  file. A dedicated GUI settings window is future work.
+- Settings are available through `retype-mac config ...`, the shared config
+  file, and the shared egui settings window (`retype-mac --settings`); the
+  shared `retype-desktop` crate also provides history/diary viewers and CLI on
+  macOS.
 - Runtime testing on macOS is still required.
 
 ## M4 - Hardening

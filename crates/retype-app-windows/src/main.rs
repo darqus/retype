@@ -8,6 +8,8 @@ mod app {
     use std::collections::HashSet;
     use std::error::Error;
     use std::path::Path;
+    use std::sync::atomic::AtomicU64;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use retype_agent::clipboard::ClipboardTool;
@@ -18,6 +20,8 @@ mod app {
     use retype_config::Config;
     use retype_core::layout::LayoutPair;
     use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
+    use retype_desktop::text_history;
+    use retype_desktop::SecureFlag;
     use retype_platform::{
         AppContextProvider, Clipboard as _, HotkeyChord, InputEvent, Key, KeyCapture,
         LayoutController, SecureInputProvider, TextInjector,
@@ -230,6 +234,9 @@ mod app {
         "paste-plain",
         "convert-clipboard",
         "search-selection",
+        "open-settings",
+        "clipboard-history",
+        "open-diary",
     ];
 
     pub fn diagnose(config_path: Option<&Path>) -> Result<(), Box<dyn Error>> {
@@ -371,6 +378,32 @@ mod app {
         let mut editable = true;
         let mut pause_held = false;
         let mut layout_memory = LayoutMemory::default();
+        let mut diary = text_history::load_diary();
+        text_history::configure_diary(&mut diary, &config);
+        let mut diary_capture = text_history::DiaryCapture::default();
+        let secure_flag = SecureFlag::new();
+        // Fail closed until the first foreground check completes.
+        secure_flag.set(true);
+        let capture_pause = Arc::new(AtomicU64::new(0));
+        if config.clipboard_history {
+            let history = Arc::new(Mutex::new(text_history::load_history(&config)));
+            if !config.clipboard_persist {
+                text_history::remove_history_file(text_history::history_path());
+            }
+            text_history::spawn_clipboard_capture(
+                history,
+                secure_flag.clone(),
+                Arc::clone(&capture_pause),
+                config.clipboard_persist,
+            );
+        }
+        if config.diary && config.diary_clipboard {
+            text_history::spawn_clipboard_diary(
+                config.clone(),
+                secure_flag.clone(),
+                Arc::clone(&capture_pause),
+            );
+        }
 
         loop {
             let event = match capture.next_input()? {
@@ -420,6 +453,8 @@ mod app {
                 last_context_check = Instant::now();
                 if let Ok(app) = platform.foreground() {
                     agent.set_context(&app);
+                    diary_capture
+                        .set_context(app.process_name.as_deref(), app.window_title.as_deref());
                     restore_app_layout(
                         &config,
                         &mut layout_memory,
@@ -429,7 +464,9 @@ mod app {
                     );
                 }
                 // Fail closed when secure-input state cannot be read.
-                agent.set_secure(platform.is_secure().unwrap_or(true));
+                let secure_now = platform.is_secure().unwrap_or(true);
+                agent.set_secure(secure_now);
+                secure_flag.set(secure_now);
                 editable = platform.focused_is_editable().unwrap_or(true);
                 if !editable {
                     agent.reset();
@@ -479,6 +516,7 @@ mod app {
                 }
             }
 
+            let key = event.key.clone();
             let action = if event.pressed && event.key == Key::Escape && agent.can_undo() {
                 agent.on_hotkey("undo-conversion")
             } else if event.pressed
@@ -490,7 +528,7 @@ mod app {
             } else {
                 agent.on_key(event)
             };
-            match action {
+            match &action {
                 AgentAction::Switch {
                     target_language,
                     typed,
@@ -499,10 +537,10 @@ mod app {
                     ..
                 } => apply(
                     &mut platform,
-                    &target_language,
-                    &typed,
-                    &converted,
-                    cursor_from_end,
+                    target_language,
+                    typed,
+                    converted,
+                    *cursor_from_end,
                 )?,
                 AgentAction::SwitchLayout { target_language } => {
                     if let Some(layout) = platform
@@ -511,12 +549,21 @@ mod app {
                         .find(|layout| layout.language.as_deref() == Some(target_language.as_str()))
                     {
                         match platform.set_layout(&layout.id) {
-                            Ok(()) => agent.set_active_layout(&target_language),
+                            Ok(()) => agent.set_active_layout(target_language),
                             Err(error) => eprintln!("retype: {error}"),
                         }
                     }
                 }
                 _ => {}
+            }
+            secure_flag.set(agent.is_secure());
+            if agent.is_secure() {
+                diary_capture.reset();
+            } else if diary.enabled()
+                && (!agent.is_excluded() || config.diary_in_excluded)
+                && text_history::feed_diary(&key, &action, &mut diary_capture, &mut diary)
+            {
+                let _ = text_history::save_diary(&diary);
             }
         }
 
@@ -605,6 +652,18 @@ mod app {
         match id {
             "quit" => return Ok(HotkeyOutcome::Quit),
             "restart-elevated" => return Ok(HotkeyOutcome::RestartElevated),
+            "open-settings" => {
+                retype_desktop::open_settings_window(None);
+                return Ok(HotkeyOutcome::Continue);
+            }
+            "clipboard-history" => {
+                retype_desktop::spawn_self(&["history", "view"]);
+                return Ok(HotkeyOutcome::Continue);
+            }
+            "open-diary" => {
+                retype_desktop::spawn_self(&["diary", "view"]);
+                return Ok(HotkeyOutcome::Continue);
+            }
             "input-unavailable" => {
                 // The hook supervisor gave up: stop guessing but keep the tray
                 // and manual actions available.
@@ -1223,6 +1282,41 @@ mod app {
         Ok(())
     }
 
+    pub fn run_data_command(args: &[String]) -> Result<(), Box<dyn Error>> {
+        let paths = retype_desktop::user_data_paths();
+        match args.first().map(String::as_str) {
+            Some("status") => {
+                for path in &paths {
+                    println!(
+                        "{}: {}",
+                        if path.exists() { "present" } else { "absent" },
+                        path.display()
+                    );
+                }
+                Ok(())
+            }
+            Some("delete") | None => {
+                use std::io::Write as _;
+                print!("Delete all Retype data (settings, history, diary)? [y/N]: ");
+                let _ = std::io::stdout().flush();
+                let mut line = String::new();
+                std::io::stdin().read_line(&mut line)?;
+                if matches!(line.trim().to_lowercase().as_str(), "y" | "yes") {
+                    if retype_desktop::remove_user_data(&paths) {
+                        println!("settings return to defaults on the next start");
+                        Ok(())
+                    } else {
+                        Err("could not remove all user data".into())
+                    }
+                } else {
+                    println!("cancelled");
+                    Ok(())
+                }
+            }
+            Some(other) => Err(format!("unknown data action `{other}`").into()),
+        }
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -1260,7 +1354,7 @@ mod app {
             let config = Config::parse(
                 "hotkey-toggle-auto-switch = ctrl-alt-super-k\n\
                  hotkey-undo-conversion = ctrl-alt-super-k\n\
-                 hotkey-open-settings = ctrl-alt-super-o\n",
+                 hotkey-open-search = ctrl-alt-super-o\n",
             )
             .unwrap();
             let hotkeys = configured_hotkeys(&config);
@@ -1275,6 +1369,22 @@ fn main() {
     app::install_panic_hook();
     retype_windows::initialize_com();
     let raw: Vec<String> = std::env::args().skip(1).collect();
+    match raw.first().map(String::as_str) {
+        Some("--ui-text") => {
+            let code = retype_desktop::viewers::run_ui_text_child(&raw[1..]);
+            if code == std::process::ExitCode::SUCCESS {
+                return;
+            }
+            std::process::exit(1);
+        }
+        Some("--ui-confirm") => {
+            if retype_desktop::viewers::run_ui_confirm_child() {
+                return;
+            }
+            std::process::exit(1);
+        }
+        _ => {}
+    }
     let (config_path, args, elevated) = match split_global_args(&raw) {
         Ok(parsed) => parsed,
         Err(error) => {
@@ -1312,6 +1422,38 @@ fn main() {
         Some("clipboard") => app::run_clipboard_command(&args[1..], config_path.as_deref()),
         Some("sound") => app::run_sound_command(&args[1..], config_path.as_deref()),
         Some("search") => app::run_search_command(&args[1..], config_path.as_deref()),
+        Some("history") => {
+            let code = retype_desktop::text_history::run_history_command(
+                &args[1..],
+                config_path.as_deref(),
+            );
+            if code == std::process::ExitCode::SUCCESS {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
+        Some("diary") => {
+            let code =
+                retype_desktop::text_history::run_diary_command(&args[1..], config_path.as_deref());
+            if code == std::process::ExitCode::SUCCESS {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
+        Some("--settings") | Some("settings") => {
+            let code = retype_desktop::settings::run_settings_window(
+                config_path.as_deref(),
+                args.get(1).map(String::as_str),
+            );
+            if code == std::process::ExitCode::SUCCESS {
+                Ok(())
+            } else {
+                std::process::exit(1);
+            }
+        }
+        Some("data") => app::run_data_command(&args[1..]),
         Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -1446,7 +1588,11 @@ USAGE:
     retype-win rules list|add|remove|enable|disable ...
     retype-win snippets list|add|remove|enable|disable ...
     retype-win clipboard convert|translit|case
+    retype-win history list|clear|copy <n>|pick|view|convert <n>
+    retype-win diary list|search <query>|export <path>|pick|save <n>|view|clear
     retype-win sound list|preview <value>|set <event> <value>|reset [event]
+    retype-win --settings [section]  open the settings window
+    retype-win data status|delete
     retype-win search <text>
     retype-win update check|download [dir]|verify <manifest> <file>
     retype-win update keygen <key-file>|sign <manifest> <key-file>

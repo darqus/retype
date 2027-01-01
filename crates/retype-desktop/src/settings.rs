@@ -15,10 +15,12 @@ use retype_config::suggestions::Suggestions;
 use retype_config::{Config, SnippetEntry, SnippetTrigger, UiLanguage};
 use retype_core::prelude::{MatchMode, RuleAction};
 
-use crate::{dialogs, remove_user_data, sound, user_data_paths, BUILD, VERSION};
+use crate::{dialogs, remove_user_data, user_data_paths, BUILD, VERSION};
+use retype_sound as sound;
 
 /// Open the settings window, handing it to a running daemon when there is one.
-pub(crate) fn run_settings(path: Option<&Path>, section: Option<&str>) -> ExitCode {
+pub fn run_settings(path: Option<&Path>, section: Option<&str>) -> ExitCode {
+    #[cfg(unix)]
     if std::env::var_os("RETYPE_SETTINGS_DIRECT").is_none() {
         let command = match section {
             Some(section) => format!("settings {section}"),
@@ -35,7 +37,7 @@ pub(crate) fn run_settings(path: Option<&Path>, section: Option<&str>) -> ExitCo
 }
 
 /// English or Russian text.
-pub(crate) fn t(language: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
+pub fn t(language: UiLanguage, en: &'static str, ru: &'static str) -> &'static str {
     match language {
         UiLanguage::En => en,
         UiLanguage::Ru => ru,
@@ -102,7 +104,7 @@ impl Section {
 }
 
 /// Display label for a settings section id.
-pub(crate) fn section_label(language: UiLanguage, section: &str) -> String {
+pub fn section_label(language: UiLanguage, section: &str) -> String {
     let label = match section {
         "General" => t(language, "General", "Общие"),
         "Layouts and input" => t(language, "Layouts and input", "Раскладки и ввод"),
@@ -123,7 +125,7 @@ pub(crate) fn section_label(language: UiLanguage, section: &str) -> String {
     label.to_string()
 }
 
-pub(crate) fn section_for_key(key: &str) -> &'static str {
+pub fn section_for_key(key: &str) -> &'static str {
     match key {
         k if k.starts_with("layout")
             || k.starts_with("dictionary")
@@ -145,7 +147,7 @@ pub(crate) fn section_for_key(key: &str) -> &'static str {
 }
 
 /// Settings whose key contains the query, as `(section, key)`.
-pub(crate) fn matching_settings(query: &str) -> Vec<(String, String)> {
+pub fn matching_settings(query: &str) -> Vec<(String, String)> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return Vec::new();
@@ -179,7 +181,7 @@ pub(crate) fn matching_settings(query: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-pub(crate) fn rule_line(rule: &retype_config::RuleEntry) -> String {
+pub fn rule_line(rule: &retype_config::RuleEntry) -> String {
     let mode = match rule.mode {
         MatchMode::Exact => "exact",
         MatchMode::Prefix => "prefix",
@@ -201,7 +203,7 @@ pub(crate) fn rule_line(rule: &retype_config::RuleEntry) -> String {
     )
 }
 
-pub(crate) fn snippet_line(snippet: &SnippetEntry) -> String {
+pub fn snippet_line(snippet: &SnippetEntry) -> String {
     format!("{} => {}", snippet.trigger, snippet.replacement)
 }
 
@@ -209,7 +211,7 @@ fn has_display() -> bool {
     dialogs::has_display()
 }
 
-fn run_settings_window(path: Option<&Path>, section: Option<&str>) -> ExitCode {
+pub fn run_settings_window(path: Option<&Path>, section: Option<&str>) -> ExitCode {
     if !has_display() {
         eprintln!("retype: no graphical display; use `retype config set`");
         return ExitCode::FAILURE;
@@ -454,7 +456,7 @@ impl SettingsApp {
                 println!("saved: {}", saved.display());
                 self.original = self.config.clone();
                 if offer_restart {
-                    if retype_startup::instance::send_command("reload") {
+                    if crate::send_daemon_command("reload") {
                         self.modal = Some(Modal::Confirm {
                             text: t(
                                 language,
@@ -516,7 +518,9 @@ impl SettingsApp {
             }
             Action::DiscardAndClose => self.close(ctx),
             Action::Restart => {
-                retype_startup::instance::send_command("restart");
+                if !crate::send_daemon_command("restart") {
+                    eprintln!("retype: restart Retype to apply the settings");
+                }
                 self.close(ctx);
             }
             Action::ResetDefaults => {
@@ -1360,12 +1364,12 @@ impl SettingsApp {
             )
             .clicked()
             {
-                crate::daemon::spawn_self(&["history", "view"]);
+                crate::spawn_self(&["history", "view"]);
             }
             if dialogs::action_button(ui, t(language, "Open diary viewer", "Открыть дневник"))
                 .clicked()
             {
-                crate::daemon::spawn_self(&["diary", "view"]);
+                crate::spawn_self(&["diary", "view"]);
             }
         });
         ui.label(

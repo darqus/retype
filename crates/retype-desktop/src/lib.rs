@@ -1,0 +1,220 @@
+//! Shared desktop UI and user-facing features for every Retype shell.
+//!
+//! This crate contains the egui settings window, clipboard history and diary
+//! storage/viewers, i18n, and authenticated history/diary encryption. The
+//! Linux, Windows, and macOS shells drive the same code so their settings,
+//! history, and diary behavior stays identical.
+
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+pub mod clipboard;
+pub mod dialogs;
+pub mod i18n;
+pub mod secure_text;
+pub mod settings;
+pub mod text_history;
+pub mod viewers;
+
+/// Binary version from the workspace manifest.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Git revision and dirty state injected by `build.rs`.
+pub const BUILD: &str = env!("RETYPE_BUILD");
+
+pub use settings::t;
+
+/// A secure-input state source shared with the clipboard capture threads.
+pub trait SecureState: Send + Sync {
+    /// Whether typing must currently be treated as sensitive.
+    fn get(&self) -> bool;
+}
+
+/// A cheap shared secure-input flag for shells that poll their platform.
+#[derive(Clone, Debug, Default)]
+pub struct SecureFlag(Arc<AtomicBool>);
+
+impl SecureFlag {
+    /// New flag, initially insecure.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Update the current state.
+    pub fn set(&self, secure: bool) {
+        self.0.store(secure, Ordering::Relaxed);
+    }
+
+    /// Read the current state.
+    pub fn value(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl SecureState for SecureFlag {
+    fn get(&self) -> bool {
+        self.value()
+    }
+}
+
+/// Start another copy of this binary with the given arguments.
+pub fn spawn_self(args: &[&str]) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if let Ok(mut child) = Command::new(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        let _ = std::thread::Builder::new()
+            .name("retype-child-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
+    }
+}
+
+/// Send a control command to a running daemon when the platform has IPC.
+pub fn send_daemon_command(command: &str) -> bool {
+    #[cfg(unix)]
+    {
+        retype_startup::instance::send_command(command)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = command;
+        false
+    }
+}
+
+/// Open the settings window in a fresh process, optionally at a section.
+pub fn open_settings_window(section: Option<&str>) {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = Command::new(exe);
+    command
+        .arg("--settings")
+        .env("RETYPE_SETTINGS_DIRECT", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(section) = section {
+        command.env("RETYPE_SETTINGS_SECTION", section);
+    }
+    if let Ok(mut child) = command.spawn() {
+        let _ = std::thread::Builder::new()
+            .name("retype-child-reap".into())
+            .spawn(move || {
+                let _ = child.wait();
+            });
+    }
+}
+
+/// Percent-encode text for a URL query.
+pub fn url_encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char)
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Fill the search URL template with an encoded query.
+pub fn search_url_for(template: &str, text: &str) -> String {
+    template.replace("{query}", &url_encode(text))
+}
+
+/// Open a URL with the platform's default handler.
+pub fn open_url(url: &str) {
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    };
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("rundll32.exe");
+        command.args(["url.dll,FileProtocolHandler", url]);
+        command
+    };
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    match command.spawn() {
+        Ok(mut child) => {
+            let _ = std::thread::Builder::new()
+                .name("retype-url-reap".into())
+                .spawn(move || {
+                    let _ = child.wait();
+                });
+        }
+        Err(error) => eprintln!("retype: cannot open {url}: {error}"),
+    }
+}
+
+/// Open the configured search URL for some selected text.
+pub fn search_for(text: Option<String>, search_url: &str) {
+    let Some(text) = text.filter(|text| !text.trim().is_empty()) else {
+        eprintln!("retype: nothing selected to search");
+        return;
+    };
+    open_url(&search_url_for(search_url, text.trim()));
+}
+
+/// Directories holding Retype user data.
+pub fn user_data_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(config) = retype_config::default_path() {
+        if let Some(dir) = config.parent() {
+            paths.push(dir.to_path_buf());
+        }
+    }
+    if let Some(dir) = retype_config::data_dir() {
+        paths.push(dir);
+    }
+    let cache = std::env::var_os("XDG_CACHE_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache")));
+    if let Some(cache) = cache {
+        paths.push(cache.join("retype"));
+    }
+    paths.sort();
+    paths.dedup();
+    paths
+}
+
+/// Remove the given user data directories.
+pub fn remove_user_data(paths: &[PathBuf]) -> bool {
+    let mut ok = true;
+    for path in paths {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => println!("removed: {}", path.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("retype: {}: {error}", path.display());
+                ok = false;
+            }
+        }
+    }
+    ok
+}

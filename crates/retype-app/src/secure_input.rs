@@ -62,6 +62,12 @@ impl Default for SharedSecureInput {
     }
 }
 
+impl retype_desktop::SecureState for SharedSecureInput {
+    fn get(&self) -> bool {
+        SharedSecureInput::get(self)
+    }
+}
+
 impl SecureInputProvider for SharedSecureInput {
     fn is_secure(&self) -> Result<bool> {
         if self.known.load(Ordering::Relaxed) {

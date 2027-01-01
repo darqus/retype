@@ -70,6 +70,24 @@ unsafe fn run_inner() -> Result<(), String> {
     );
     class_addMethod(
         delegate_class,
+        selector("settings:"),
+        on_settings as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
+        selector("history:"),
+        on_history as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
+        selector("diary:"),
+        on_diary as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
         selector("checkUpdates:"),
         on_check_updates as *const c_void,
         types,
@@ -153,6 +171,45 @@ unsafe fn run_inner() -> Result<(), String> {
     msg1_obj(switch_layout, selector("setTarget:"), delegate);
     msg1_obj(menu, selector("addItem:"), switch_layout);
 
+    let settings = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Settings"),
+            selector("settings:"),
+            string(""),
+        )
+    };
+    msg1_obj(settings, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), settings);
+
+    let history = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Clipboard history"),
+            selector("history:"),
+            string(""),
+        )
+    };
+    msg1_obj(history, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), history);
+
+    let diary = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Diary"),
+            selector("diary:"),
+            string(""),
+        )
+    };
+    msg1_obj(diary, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), diary);
+
     let updates = {
         let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
         send(
@@ -198,6 +255,18 @@ unsafe extern "C" fn on_convert(_this: Id, _cmd: Sel, _sender: Id) {
 
 unsafe extern "C" fn on_switch_layout(_this: Id, _cmd: Sel, _sender: Id) {
     crate::backend::send_hotkey("switch-layout");
+}
+
+unsafe extern "C" fn on_settings(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("open-settings");
+}
+
+unsafe extern "C" fn on_history(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("clipboard-history");
+}
+
+unsafe extern "C" fn on_diary(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("open-diary");
 }
 
 unsafe extern "C" fn on_check_updates(_this: Id, _cmd: Sel, _sender: Id) {

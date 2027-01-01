@@ -50,8 +50,8 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Clipboard history | ✅ | Opt-in polling capture in the X11 and Wayland daemons; bounded, de-duplicated, memory by default; CLI viewer, tray item, and hotkey |
-| Diary | ✅ | Opt-in; records lines on Enter per window; CLI viewer with date/period filters and text/RTF export, tray item, and hotkey; password-shaped lines are skipped (`diary-skip-passwords`) |
+| Clipboard history | ✅ | Opt-in polling capture in the Linux, Windows, and macOS agents; bounded, de-duplicated, memory by default; shared egui viewer, CLI viewer, tray/menu item, and hotkey |
+| Diary | ✅ | Opt-in; records lines on Enter per window on Linux, Windows, and macOS; shared egui/CLI viewer with date/period filters and text/RTF export, tray/menu item, and hotkey; password-shaped lines are skipped (`diary-skip-passwords`) |
 | Diary password / encryption | 🟠 | Argon2 + ChaCha20-Poly1305 when `RETYPE_DIARY_PASSWORD` is set; no settings UI or keyring |
 
 ## UI and system integration
@@ -65,7 +65,7 @@ Legend:
 | Flag-style indicator | ✅ | `indicator-flags = true` draws the RU/EN flags in the floating indicator |
 | Menu bar item | ✅ | macOS, Objective-C runtime |
 | Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`, `scrolllock`; `none` disables an action. The Windows and macOS shells register the configured chords for the actions they support; macOS substitutes its documented fallback when a Mac keyboard lacks the key |
-| Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray toggles |
+| Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray/menu toggles. Shared by Linux, Windows, and macOS through `retype-desktop`; Windows/macOS runtime windows still need real-hardware verification |
 | Sound on switch | ✅ | Linux, Windows, and macOS (`retype-sound`, with `PlaySoundW`/`afplay`); `sound = true` |
 | Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset` on Linux, `retype-win sound list|preview|set|reset` on Windows, and `retype-mac sound list|preview|set|reset` on macOS; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` (XDG desktop entry, LaunchAgent, or Windows Run key) |
@@ -89,10 +89,9 @@ Legend:
 
 1. Runtime verification of the Wayland selection path and of the Windows and
    macOS shells on real hardware (Windows is cross-built, Windows-target tested,
-   and Wine-checked for backend primitives; macOS is cross-built and
-   cross-Clippy checked, with pure key/layout tables tested on Linux). Both
-   Windows and macOS shells lack the egui settings window and clipboard
-   history/diary viewers.
+   and Wine-checked for backend primitives and shared desktop UI startup;
+   macOS is cross-built and cross-Clippy checked, with pure key/layout tables
+   tested on Linux).
 2. Rare input loss under continuous typing: the 24-hour soak re-run stayed
    alive with stable memory but lost 6 of 334365 spaces, so the remaining
    interleaving window is not fully closed.

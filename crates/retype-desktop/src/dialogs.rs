@@ -9,7 +9,10 @@ use eframe::egui;
 ///
 /// Without one, winit can fail or hang instead of failing, so callers check
 /// first and fall back to terminal output.
-pub(crate) fn has_display() -> bool {
+pub fn has_display() -> bool {
+    if cfg!(any(target_os = "windows", target_os = "macos")) {
+        return true;
+    }
     fn present(key: &str) -> bool {
         std::env::var_os(key).is_some_and(|value| !value.is_empty())
     }
@@ -17,7 +20,7 @@ pub(crate) fn has_display() -> bool {
 }
 
 /// Apply the common Retype visual theme (dark, readable sizes and spacing).
-pub(crate) fn apply_style(ctx: &egui::Context) {
+pub fn apply_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         style
             .text_styles
@@ -44,7 +47,7 @@ pub(crate) fn apply_style(ctx: &egui::Context) {
 }
 
 /// A prominent action button (accent fill, comfortable minimum width).
-pub(crate) fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+pub fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let accent = ui.visuals().selection.bg_fill;
     ui.add(
         egui::Button::new(egui::RichText::new(label).color(egui::Color32::WHITE))
@@ -54,12 +57,12 @@ pub(crate) fn primary_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
 }
 
 /// An ordinary action button with a comfortable minimum width.
-pub(crate) fn action_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+pub fn action_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
     ui.add(egui::Button::new(label).min_size(egui::vec2(100.0, 30.0)))
 }
 
 /// Soft card frame for grouping a block of related content.
-pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
         .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
@@ -74,7 +77,7 @@ pub(crate) fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 /// A single-row group of dialog/footer buttons aligned to the right edge.
 /// The outer horizontal row keeps the group compact in height instead of
 /// letting the inner layout fill the remaining vertical space.
-pub(crate) fn right_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+pub fn right_buttons(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add);
     });

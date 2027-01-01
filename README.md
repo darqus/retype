@@ -36,8 +36,9 @@ it in the target language, and switches your keyboard — without breaking your 
   a `|` cursor-position marker.
 - **Per-application memory & exclusions:** restore the last layout per app and
   exclude applications by executable, window title, or folder.
-- **Desktop integration:** tray indicator, single-window settings UI
-  (`retype --settings`), configurable hotkeys, sound feedback, and autostart.
+- **Desktop integration:** tray/menu-bar indicator, single-window settings UI
+  (`retype --settings`) on Linux, Windows, and macOS, configurable hotkeys,
+  sound feedback, and autostart.
 - **Text tools on board:** transliteration, case inversion, paste without
   formatting (`Ctrl+Alt+V`), clipboard layout conversion, opt-in clipboard
   history, and an opt-in diary.
@@ -50,16 +51,16 @@ it in the target language, and switches your keyboard — without breaking your 
 | --- | --- | --- |
 | **Linux / X11** | Native X11 backend | ✅ Working: capture → detect → safe replacement → injected-event suppression, exclusions, hotkeys, tray, floating indicator, autostart, settings, and best-effort secure-input handling |
 | **Linux / Wayland** | Opt-in `evdev`/`uinput` backend; X11/XWayland & portal fallbacks | ✅ Runtime-exercised on GNOME: observation-mode replacement, bounded keyboard grabs with ordered replay, paste or layout-switch injection, terminal detection, and an optional GNOME Shell bridge for exact per-window layout and window identity |
-| **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Cross-built and exercised under Wine 10 (CLI, config/rules/snippets, autostart registry, key capture with Shift/Caps Lock/Russian, Unicode injection/backspace/caret, secure/read-only field checks); shares the tested Rust core, but not yet runtime-tested on real Windows hardware |
-| **macOS 12+** | CGEventTap, TIS, CGEvent injection, AX context | 🟡 Cross-built with `aarch64-apple-darwin`; shares the tested Rust core and now supports configured pairs/dictionaries, sounds, hotkeys, selection tools, menu actions, and the same CLI set as Windows. Not yet runtime-tested on real macOS hardware |
+| **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Cross-built and exercised under Wine 10 (CLI, config/rules/snippets, autostart registry, key capture with Shift/Caps Lock/Russian, Unicode injection/backspace/caret, secure/read-only field checks, shared settings/history/diary UI startup); shares the tested Rust core, but not yet runtime-tested on real Windows hardware |
+| **macOS 12+** | CGEventTap, TIS, CGEvent injection, AX context | 🟡 Cross-built with `aarch64-apple-darwin`; shares the tested Rust core and supports configured pairs/dictionaries, settings UI, clipboard history/diary, sounds, hotkeys, selection tools, menu actions, and the same CLI set as Windows. Not yet runtime-tested on real macOS hardware |
 
 **Honest limitations:**
 
 - Windows and macOS shells still need real-hardware runtime matrices and signed
-  packages. Both support the shared switching loop, hotkeys, selection tools,
-  tray/menu actions, autostart, updates, sounds, and config/rules/snippets
-  CLI; the egui settings window and clipboard history/diary viewers remain
-  Linux-only.
+  packages. All three platforms share the switching core, hotkeys, selection
+  tools, tray/menu actions, autostart, updates, sounds, CLI, and the egui
+  settings/history/diary windows (`retype-desktop`); the floating X11 layout
+  indicator remains X11-only.
 - A 24-hour `xdotool`-driven X11 soak stayed memory-stable but lost 6 of 334,365
   typed spaces; a 300-second physical-typing soak was clean. Closing that rare
   interleaving window is tracked in
@@ -116,10 +117,10 @@ cargo build --release -p retype-app-windows
 
 An Inno Setup script is provided at `packaging/windows/retype.iss`. The binary
 supports `run`, `--diagnose`, `--config <path>`, text tools, `config`,
-`rules`, `snippets`, `clipboard`, `sound`, `search`, `update`, autostart, and
-the tray/hotkey agent. The Windows shell is verified by the Windows-target test
-suite and Wine runtime checks, but is not yet runtime-tested on real Windows
-hardware.
+`rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`, `search`,
+`update`, `data`, `--settings`, autostart, and the tray/hotkey agent. The
+Windows shell is verified by the Windows-target test suite and Wine runtime
+checks, but is not yet runtime-tested on real Windows hardware.
 
 ### macOS (build from source)
 
@@ -131,10 +132,11 @@ hardware.
 On first launch, grant **Accessibility** and **Input Monitoring** in System
 Settings → Privacy & Security. `retype-mac --diagnose` reports their state.
 The binary supports `run`, `--diagnose`, `--config <path>`, text tools,
-`config`, `rules`, `snippets`, `clipboard`, `sound`, `search`, `update`,
-autostart, and the menu bar/hotkey agent. The macOS shell is cross-built and
-cross-Clippy checked, and its pure key/layout tables are tested on Linux, but it
-has not yet been runtime-tested on real macOS hardware.
+`config`, `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`,
+`search`, `update`, `data`, `--settings`, autostart, and the menu bar/hotkey
+agent. The macOS shell is cross-built and cross-Clippy checked, and its pure
+key/layout tables are tested on Linux, but it has not yet been runtime-tested on
+real macOS hardware.
 
 ## Everyday commands
 
@@ -304,7 +306,8 @@ crates/
 ├── retype-config       # shared settings and platform config paths
 ├── retype-startup      # shared autostart (desktop file, LaunchAgent, registry)
 ├── retype-update       # shared signed update checks, downloads, dialogs
-├── retype-sound        # shared feedback sounds (Linux players / Windows PlaySound)
+├── retype-sound        # shared feedback sounds (Linux players / Windows PlaySound / macOS afplay)
+├── retype-desktop      # shared egui settings, history/diary storage and viewers
 ├── retype-platform     # platform traits and shared types
 ├── retype-linux        # X11 backend, Wayland detection
 ├── retype-wayland      # privileged evdev/uinput backend, GlobalShortcuts

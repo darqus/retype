@@ -2759,6 +2759,7 @@ dependencies = [
  "retype-agent",
  "retype-config",
  "retype-core",
+ "retype-desktop",
  "retype-linux",
  "retype-platform",
  "retype-sound",
@@ -2779,6 +2780,7 @@ dependencies = [
  "retype-agent",
  "retype-config",
  "retype-core",
+ "retype-desktop",
  "retype-macos",
  "retype-platform",
  "retype-sound",
@@ -2793,6 +2795,7 @@ dependencies = [
  "retype-agent",
  "retype-config",
  "retype-core",
+ "retype-desktop",
  "retype-platform",
  "retype-sound",
  "retype-startup",
@@ -2812,6 +2815,24 @@ dependencies = [
 [[package]]
 name = "retype-core"
 version = "0.1.1"
+
+[[package]]
+name = "retype-desktop"
+version = "0.1.1"
+dependencies = [
+ "arboard",
+ "argon2",
+ "eframe",
+ "retype-agent",
+ "retype-config",
+ "retype-core",
+ "retype-platform",
+ "retype-sound",
+ "retype-startup",
+ "retype-update",
+ "ring",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "retype-linux"

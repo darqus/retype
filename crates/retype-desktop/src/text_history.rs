@@ -7,15 +7,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::secure_input::SharedSecureInput;
+use crate::clipboard::SystemClipboard;
+use crate::SecureState;
 
 use retype_agent::clipboard::{transform, ClipboardTool};
+use retype_agent::AgentAction;
 use retype_config::Config;
 use retype_core::detect::looks_like_password;
 use retype_core::diary::{Diary, DiaryRecord, SearchOptions};
 use retype_core::history::ClipboardHistory;
-use retype_linux::clipboard::SystemClipboard;
-use retype_platform::Clipboard as _;
+use retype_platform::{Clipboard as _, Key};
 
 /// Path of the persisted clipboard history.
 pub fn history_path() -> Option<PathBuf> {
@@ -47,9 +48,9 @@ pub fn set_history_password(password: String) {
 }
 
 /// Set when a stored file could not be read: saving would destroy it.
-pub(crate) static HISTORY_UNREADABLE: std::sync::atomic::AtomicBool =
+pub static HISTORY_UNREADABLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-pub(crate) static DIARY_UNREADABLE: std::sync::atomic::AtomicBool =
+pub static DIARY_UNREADABLE: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
 /// Remember that a file must not be overwritten, and say why once.
@@ -208,7 +209,7 @@ pub struct DiaryCapture {
 }
 
 impl DiaryCapture {
-    #[cfg(test)]
+    /// Current mirrored line, for tests and diagnostics.
     pub fn text(&self) -> &str {
         &self.text
     }
@@ -300,13 +301,82 @@ pub fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Apply the diary-related settings to an in-memory diary.
+pub fn configure_diary(diary: &mut Diary, config: &Config) {
+    diary.set_enabled(config.diary);
+    diary.set_min_words(config.diary_min_words);
+    diary.set_retention_days(
+        (config.diary_retention_days > 0).then_some(config.diary_retention_days),
+    );
+    diary.set_skip_passwords(config.diary_skip_passwords);
+    diary.retain(now_secs());
+}
+
+/// Mirror one key and the resulting action into the diary. Returns whether a
+/// record was written.
+pub fn feed_diary(
+    key: &Key,
+    action: &AgentAction,
+    capture: &mut DiaryCapture,
+    diary: &mut Diary,
+) -> bool {
+    match key {
+        Key::Char(c) => capture.push(*c),
+        Key::Space => capture.push(' '),
+        Key::Tab => capture.push('\t'),
+        Key::Backspace => capture.backspace(),
+        Key::Enter => {
+            let recorded = capture.commit(diary, now_secs());
+            return recorded;
+        }
+        Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Escape => {
+            capture.reset()
+        }
+        _ => {}
+    }
+    if let AgentAction::Switch {
+        typed, converted, ..
+    } = action
+    {
+        capture.replace_last(typed, converted);
+    }
+    false
+}
+
+/// Poll the clipboard and record changes into the diary in the background.
+pub fn spawn_clipboard_diary<S: SecureState + 'static>(
+    config: Config,
+    secure: S,
+    pause_until: Arc<AtomicU64>,
+) {
+    let _ = std::thread::Builder::new()
+        .name("retype-diary-clipboard".into())
+        .spawn(move || {
+            let mut capture = ClipboardCapture::default();
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                let paused = secure.get() || now_ms() < pause_until.load(Ordering::Relaxed);
+                let text = SystemClipboard::open()
+                    .ok()
+                    .and_then(|mut clipboard| clipboard.get_text().ok().flatten());
+                if let Some(entry) = capture.observe(text.as_deref(), paused) {
+                    let mut diary = load_diary();
+                    configure_diary(&mut diary, &config);
+                    if diary.record(now_secs(), None, None, &entry) {
+                        let _ = save_diary(&diary);
+                    }
+                }
+            }
+        });
+}
+
 /// Poll the clipboard and record changes into the shared history.
 ///
 /// Skips capture while secure input is active or while a replacement is
 /// using the clipboard (`pause_until`, in epoch milliseconds).
-pub fn spawn_clipboard_capture(
+pub fn spawn_clipboard_capture<S: SecureState + 'static>(
     history: Arc<Mutex<ClipboardHistory>>,
-    secure: SharedSecureInput,
+    secure: S,
     pause_until: Arc<AtomicU64>,
     persist: bool,
 ) {
@@ -334,9 +404,9 @@ pub fn spawn_clipboard_capture(
 ///
 /// Used for the diary's optional auto-save. Skips capture while secure input
 /// is active or while a replacement owns the clipboard.
-pub fn spawn_clipboard_events(
+pub fn spawn_clipboard_events<S: SecureState + 'static>(
     sender: std::sync::mpsc::Sender<String>,
-    secure: SharedSecureInput,
+    secure: S,
     pause_until: Arc<AtomicU64>,
 ) {
     let _ = std::thread::Builder::new()
@@ -378,7 +448,7 @@ pub fn remove_history_file(path: Option<PathBuf>) -> bool {
 
 /// Export text for the diary: readable records as RTF for an `.rtf` path,
 /// the plain storage format otherwise.
-pub(crate) fn diary_export(diary: &Diary, path: &str) -> String {
+pub fn diary_export(diary: &Diary, path: &str) -> String {
     if !path.to_lowercase().ends_with(".rtf") {
         return diary.export_text();
     }
@@ -424,7 +494,7 @@ fn rtf_escape(text: &str) -> String {
 ///
 /// The diary holds typed text, so an export must not be world-readable just
 /// because of the umask. An existing file keeps its own mode.
-pub(crate) fn write_export(path: &str, text: &str) -> std::io::Result<()> {
+pub fn write_export(path: &str, text: &str) -> std::io::Result<()> {
     use std::io::Write as _;
 
     let mut options = fs::OpenOptions::new();
@@ -727,7 +797,7 @@ fn print_record(record: &DiaryRecord) {
 }
 
 /// One line of an entry, short enough for a dialog.
-pub(crate) fn preview(text: &str) -> String {
+pub fn preview(text: &str) -> String {
     const MAX: usize = 80;
     let mut line = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if line.chars().count() > MAX {
@@ -740,33 +810,53 @@ pub(crate) fn preview(text: &str) -> String {
     }
 }
 
-/// Local time zone offset in seconds, read once from `date`.
-pub(crate) fn local_offset() -> i64 {
+/// Local time zone offset in seconds, read once.
+pub fn local_offset() -> i64 {
     static OFFSET: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
     *OFFSET.get_or_init(|| {
-        let Ok(output) = std::process::Command::new("date").arg("+%z").output() else {
-            return 0;
-        };
-        let Ok(text) = String::from_utf8(output.stdout) else {
-            return 0;
-        };
-        let text = text.trim();
-        let sign = if text.starts_with('-') { -1 } else { 1 };
-        let digits = text.trim_start_matches(['+', '-']);
-        let hours: i64 = digits
-            .get(0..2)
-            .and_then(|part| part.parse().ok())
-            .unwrap_or(0);
-        let minutes: i64 = digits
-            .get(2..4)
-            .and_then(|part| part.parse().ok())
-            .unwrap_or(0);
-        sign * (hours * 3600 + minutes * 60)
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
+            let mut info: TIME_ZONE_INFORMATION = unsafe {
+                // SAFETY: the struct is a valid zeroed out parameter.
+                std::mem::zeroed()
+            };
+            // SAFETY: `info` is a valid writable local of the expected type.
+            let state = unsafe { GetTimeZoneInformation(&mut info) };
+            // Windows reports UTC = local + bias (in minutes).
+            let bias_minutes = if state == 2 {
+                info.Bias + info.DaylightBias
+            } else {
+                info.Bias
+            };
+            -i64::from(bias_minutes) * 60
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let Ok(output) = std::process::Command::new("date").arg("+%z").output() else {
+                return 0;
+            };
+            let Ok(text) = String::from_utf8(output.stdout) else {
+                return 0;
+            };
+            let text = text.trim();
+            let sign = if text.starts_with('-') { -1 } else { 1 };
+            let digits = text.trim_start_matches(['+', '-']);
+            let hours: i64 = digits
+                .get(0..2)
+                .and_then(|part| part.parse().ok())
+                .unwrap_or(0);
+            let minutes: i64 = digits
+                .get(2..4)
+                .and_then(|part| part.parse().ok())
+                .unwrap_or(0);
+            sign * (hours * 3600 + minutes * 60)
+        }
     })
 }
 
 /// `YYYY-MM-DD HH:MM` in local time.
-pub(crate) fn stamp(timestamp: u64) -> String {
+pub fn stamp(timestamp: u64) -> String {
     let local = (timestamp as i64 + local_offset()).max(0) as u64;
     let seconds = local % 86_400;
     format!(
@@ -778,7 +868,7 @@ pub(crate) fn stamp(timestamp: u64) -> String {
 }
 
 /// Whether `value` is shaped like `YYYY-MM-DD`.
-pub(crate) fn is_date(value: &str) -> bool {
+pub fn is_date(value: &str) -> bool {
     let bytes = value.as_bytes();
     bytes.len() == 10
         && bytes[4] == b'-'
@@ -807,12 +897,12 @@ fn date_string(timestamp: u64) -> String {
 }
 
 /// Local date `YYYY-MM-DD` of a Unix timestamp.
-pub(crate) fn record_date(timestamp: u64) -> String {
+pub fn record_date(timestamp: u64) -> String {
     date_string((timestamp as i64 + local_offset()).max(0) as u64)
 }
 
 /// Case-insensitive substring filter shared by both viewers.
-pub(crate) fn text_matches(text: &str, query: &str) -> bool {
+pub fn text_matches(text: &str, query: &str) -> bool {
     let query = query.trim();
     if query.is_empty() {
         return true;
@@ -824,7 +914,7 @@ pub(crate) fn text_matches(text: &str, query: &str) -> bool {
 ///
 /// A single non-empty date means exactly that day; two dates bound an
 /// inclusive range, and either side may be omitted.
-pub(crate) fn valid_period(from: &str, until: &str) -> bool {
+pub fn valid_period(from: &str, until: &str) -> bool {
     let (from, until) = (from.trim(), until.trim());
     let from_ok = from.is_empty() || is_date(from);
     let until_ok = until.is_empty() || is_date(until);
@@ -838,7 +928,7 @@ pub(crate) fn valid_period(from: &str, until: &str) -> bool {
 }
 
 /// Whether a timestamp falls into the period filter.
-pub(crate) fn date_filter_matches(timestamp: u64, from: &str, until: &str) -> bool {
+pub fn date_filter_matches(timestamp: u64, from: &str, until: &str) -> bool {
     let (from, until) = (from.trim(), until.trim());
     if from.is_empty() && until.is_empty() {
         return true;

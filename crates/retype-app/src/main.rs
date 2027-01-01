@@ -7,18 +7,14 @@
 
 mod commands;
 mod daemon;
-mod dialogs;
 mod field_text;
-mod i18n;
 mod ibus;
 mod input_access;
 mod secure_input;
-mod secure_text;
-mod settings;
 mod sound;
-mod text_history;
 mod tray;
-mod viewers;
+
+pub use retype_desktop::{dialogs, i18n, secure_text, settings, text_history, viewers};
 
 use retype_config::dictionaries;
 

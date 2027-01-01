@@ -11,6 +11,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
+The shared desktop settings/history/diary crate (`retype-desktop`) is tested on
+every target; its 42 unit tests cover settings pages, history/diary storage,
+encryption, filtering, and viewer state without opening a real window.
+
 Cross-target type checks (no runtime):
 
 ```sh
@@ -30,7 +34,7 @@ tables (`retype-windows::keys`) are also tested on the Linux host.
 Build `retype-win` and run the automated checks:
 
 ```powershell
-cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-update -p retype-windows -p retype-sound -p retype-app-windows
+cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p retype-startup -p retype-update -p retype-windows -p retype-sound -p retype-app-windows
 ```
 
 Linux hosts can cross-build and run the Windows-target tests under Wine with
@@ -50,6 +54,10 @@ the `x86_64-pc-windows-gnu` target, `x86_64-w64-mingw32-gcc` as linker, and
 - Secure/read-only field checks (`ES_PASSWORD`/`ES_READONLY`), platform
   context lookup, and clipboard-backed selection copy/restore.
 - Tray creation and the agent loop starting without crashing.
+- All 42 `retype-desktop` tests (settings, clipboard history, diary,
+  encryption, viewers) on the Windows target, plus opening the shared
+  `--settings`, `history view`, and `diary view` egui windows under
+  Xvfb+Wine without errors.
 
 Wine exposes only the active X11 keyboard layout group, so the complete
 EN↔RU automatic switch and OS layout switch still need a real Windows
@@ -85,9 +93,13 @@ machine. Manual matrix on Windows:
 10. Tray:
     - icon is visible
     - Toggle auto-switch changes behavior
+    - Settings opens the egui settings window
+    - Clipboard history and Diary open their egui windows
     - Restart as administrator opens UAC and keeps the current agent running on
       cancel
     - Quit exits the process
+    - Shared desktop CLI: `retype-win --settings`, `history list|view`,
+      `diary list|view`, and `data status` work
 11. Hotkeys (none are bound by default):
     - configure e.g. `retype-win config set hotkey-toggle-auto-switch ctrl-alt-super-k`
     - pressing the chord toggles auto-switch and does not type the chord key
@@ -109,7 +121,7 @@ machine. Manual matrix on Windows:
 Build `retype-mac` and run the macOS-target tests on a Mac:
 
 ```sh
-cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-update -p retype-macos -p retype-sound -p retype-app-macos
+cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p retype-startup -p retype-update -p retype-macos -p retype-sound -p retype-app-macos
 ```
 
 The macOS shell shares the Windows/CLI feature set, but real-hardware runtime
@@ -147,8 +159,13 @@ testing is still required. Manual matrix:
    - `retype-mac sound preview click`
    - `retype-mac config set update-check true` / `config export` / `config import`
    - `retype-mac --autostart-enable` and `--autostart-status`
-9. `retype-mac --version`, `--help`, and `--config <path> ...` work as on
-   Windows.
+9. Shared desktop UI/CLI:
+   - `retype-mac --settings` opens the settings window
+   - `retype-mac history list` / `history view` work
+   - `retype-mac diary list` / `diary view` work
+   - `retype-mac data status` lists the config/data/cache directories
+10. `retype-mac --version`, `--help`, and `--config <path> ...` work as on
+    Windows.
 
 ## Linux
 

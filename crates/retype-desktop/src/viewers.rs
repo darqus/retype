@@ -11,11 +11,11 @@ use std::sync::Arc;
 
 use eframe::egui;
 
+use crate::clipboard::SystemClipboard;
 use retype_agent::clipboard::{transform, ClipboardTool};
 use retype_config::{Config, UiLanguage};
 use retype_core::diary::{Diary, DiaryRecord};
 use retype_core::history::ClipboardHistory;
-use retype_linux::clipboard::SystemClipboard;
 use retype_platform::Clipboard as _;
 
 use crate::dialogs::{
@@ -37,7 +37,7 @@ fn child_language() -> UiLanguage {
 }
 
 /// Internal child process entry: show text read from stdin in an egui window.
-pub(crate) fn run_ui_text_child(args: &[String]) -> ExitCode {
+pub fn run_ui_text_child(args: &[String]) -> ExitCode {
     use std::io::Read as _;
     let mut text = String::new();
     if std::io::stdin().read_to_string(&mut text).is_err() {
@@ -52,7 +52,7 @@ pub(crate) fn run_ui_text_child(args: &[String]) -> ExitCode {
 }
 
 /// Internal child process entry: yes/no egui dialog; exit 0 means Yes.
-pub(crate) fn run_ui_confirm_child() -> bool {
+pub fn run_ui_confirm_child() -> bool {
     use std::io::Read as _;
     let mut prompt = String::new();
     if std::io::stdin().read_to_string(&mut prompt).is_err() {
@@ -354,7 +354,7 @@ struct HistoryApp {
     confirm_clear: bool,
 }
 
-pub(crate) fn run_history_viewer(path: Option<&Path>) -> ExitCode {
+pub fn run_history_viewer(path: Option<&Path>) -> ExitCode {
     let config = Config::load(path).unwrap_or_default();
     let language = config.ui_language;
     let app = HistoryApp::new(config);
@@ -709,7 +709,7 @@ impl eframe::App for HistoryApp {
                         }
                     });
                     if action_button(ui, t(language, "Settings", "Настройки")).clicked() {
-                        crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                        crate::open_settings_window(Some("Clipboard and diary"));
                     }
                 });
                 if let Some(error) = &self.load_error {
@@ -769,7 +769,7 @@ impl eframe::App for HistoryApp {
             if primary {
                 if self.history.is_empty() {
                     if !self.config.clipboard_history {
-                        crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                        crate::open_settings_window(Some("Clipboard and diary"));
                     } else {
                         reload_history_into(self);
                     }
@@ -782,7 +782,7 @@ impl eframe::App for HistoryApp {
                 if self.history.is_empty() && !self.config.clipboard_history {
                     reload_history_into(self);
                 } else {
-                    crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                    crate::open_settings_window(Some("Clipboard and diary"));
                 }
             }
         } else {
@@ -944,7 +944,7 @@ struct DiaryApp {
     export_overwrite: bool,
 }
 
-pub(crate) fn run_diary_viewer(path: Option<&Path>) -> ExitCode {
+pub fn run_diary_viewer(path: Option<&Path>) -> ExitCode {
     let config = Config::load(path).unwrap_or_default();
     let language = config.ui_language;
     let app = DiaryApp::new(config);
@@ -1327,7 +1327,7 @@ impl eframe::App for DiaryApp {
                         }
                     });
                     if action_button(ui, t(language, "Settings", "Настройки")).clicked() {
-                        crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                        crate::open_settings_window(Some("Clipboard and diary"));
                     }
                 });
                 ui.horizontal(|ui| {
@@ -1426,7 +1426,7 @@ impl eframe::App for DiaryApp {
             let (primary, _secondary) = empty_card(ui, title, body, primary_label, secondary_label);
             if primary {
                 if self.diary.is_empty() {
-                    crate::daemon::open_settings_window(Some("Clipboard and diary"));
+                    crate::open_settings_window(Some("Clipboard and diary"));
                 } else {
                     self.query_reset();
                 }
@@ -1570,13 +1570,13 @@ struct SearchPromptApp {
     searcher: fn(&str, &str),
 }
 
-pub(crate) fn run_search_prompt(path: Option<&Path>) -> ExitCode {
+pub fn run_search_prompt(path: Option<&Path>) -> ExitCode {
     let config = Config::load(path).unwrap_or_default();
     let language = config.ui_language;
     let app = SearchPromptApp {
         config,
         query: String::new(),
-        searcher: |query, url| crate::daemon::search_for(Some(query.to_string()), url),
+        searcher: |query, url| crate::search_for(Some(query.to_string()), url),
     };
     run_native(
         t(language, "Search", "Поиск"),
@@ -1630,7 +1630,7 @@ struct TextResultApp {
     copied: bool,
 }
 
-pub(crate) fn run_text_result(heading: String, text: String, language: UiLanguage) -> ExitCode {
+pub fn run_text_result(heading: String, text: String, language: UiLanguage) -> ExitCode {
     let app = TextResultApp {
         heading,
         text,
@@ -1705,7 +1705,7 @@ struct ConfirmApp {
     result: Arc<AtomicBool>,
 }
 
-pub(crate) fn run_confirm_window(prompt: String, language: UiLanguage) -> bool {
+pub fn run_confirm_window(prompt: String, language: UiLanguage) -> bool {
     if !has_display() {
         return false;
     }

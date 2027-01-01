@@ -14,7 +14,10 @@
   [![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-orange.svg)](Cargo.toml)
   ![Platforms](https://img.shields.io/badge/platforms-Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-2d2d30)
 
-  [Features](#features) · [Platform status](#platform-status) · [Install](#install) · [Commands](#everyday-commands) · [Rules](#conversion-rules) · [Docs](#documentation)
+  [![English](https://img.shields.io/badge/Language-English-blue.svg)](README.md)
+  [![Русский](https://img.shields.io/badge/Язык-Русский-red.svg)](README.ru.md)
+
+  [Features](#features) · [Platforms](#platforms) · [Commands](#everyday-commands) · [Rules](#conversion-rules) · [Docs](#documentation)
 
 </div>
 
@@ -45,14 +48,208 @@ it in the target language, and switches your keyboard — without breaking your 
 - **Privacy first:** no network by default, no telemetry, and no typed text in
   logs. Clipboard history and diary are off until you enable them.
 
-## Platform status
+## Platforms
+
+Choose your operating system below. Release assets, build instructions and
+platform-specific notes live in the matching tab.
+
+<details open>
+<summary><b>🐧 Linux</b> — X11 &amp; Wayland</summary>
+
+### Status
 
 | Platform | Backend | Status |
 | --- | --- | --- |
 | **Linux / X11** | Native X11 backend | ✅ Working: capture → detect → safe replacement → injected-event suppression, exclusions, hotkeys, tray, floating indicator, autostart, settings, and best-effort secure-input handling |
 | **Linux / Wayland** | Opt-in `evdev`/`uinput` backend; X11/XWayland & portal fallbacks | ✅ Runtime-exercised on GNOME: observation-mode replacement, bounded keyboard grabs with ordered replay, paste or layout-switch injection, terminal detection, and an optional GNOME Shell bridge for exact per-window layout and window identity |
+
+### Install from a release
+
+Download `retype_<version>_amd64.deb` from
+[GitHub Releases](https://github.com/darqus/retype/releases/latest) and install it
+with your package manager, for example:
+
+```sh
+sudo apt install ./retype_<version>_amd64.deb
+```
+
+### Build and install from source
+
+Requires Rust **1.89+**. Build and install for the current user (binary to
+`~/.local/bin/retype`, desktop entry, icon, man page, and a systemd user unit
+that is installed but not enabled):
+
+```sh
+git clone https://github.com/darqus/retype.git
+cd retype
+packaging/linux/install.sh
+```
+
+To build a Debian package instead, run `packaging/linux/build-deb.sh` (or reuse
+a release binary with
+`RETYPE_BINARY=target/release/retype packaging/linux/build-deb.sh`).
+
+### Start and diagnose
+
+```sh
+retype --diagnose          # session, layouts, config, and backend capabilities
+retype                     # start the desktop agent
+retype --settings          # open the settings window
+retype --autostart-enable  # start Retype at login (optional)
+```
+
+### Wayland input access
+
+For automatic switching in native Wayland apps, grant input access explicitly.
+This installs a udev rule with keylogger-level access for the seat user, so
+review it first:
+
+```sh
+retype input-access request
+# or inspect/remove later:
+retype input-access status
+retype input-access revoke
+```
+
+### Linux and Wayland notes
+
+- A native X11 session gets the full backend, including the floating indicator.
+- `retype` chooses the privileged `evdev`/`uinput` backend on Wayland when input
+  access is granted; otherwise it falls back to X11/XWayland (or `GlobalShortcuts`
+  portals in `retype wayland`). Force a mode with `retype x11` or `retype wayland`.
+- Replacements grab keyboards only for a bounded transaction (1.5 s watchdog);
+  Retype never owns the input path for its lifetime.
+- No AT-SPI listeners or field-text queries run by default. AT-SPI field checks
+  can be enabled explicitly with `RETYPE_FIELD_TEXT=1`.
+- The optional GNOME Shell extension in
+  `packaging/gnome-shell/retype-layout@retype` shares the exact per-window layout
+  and focused window identity with the daemon.
+- For a supervised daemon, `packaging/linux/retype.service` is a systemd user
+  unit (installed, never enabled automatically). Run
+  `systemctl --user enable --now retype.service` to use it.
+- During development, `scripts/dev-sync.sh` rebuilds, installs, and restarts the
+  daemon (reusing an active systemd unit automatically) and verifies the running
+  binary hash. It never enables `RETYPE_DEBUG` on its own.
+- Optional `RETYPE_EVDEV_DEVICES=/dev/input/event3,/dev/input/event5` restricts
+  Wayland capture (and hotplug) to specific devices.
+
+### Limitations
+
+- Wayland restricts global key capture by design. Without input permissions,
+  Retype can bind hotkeys through the `GlobalShortcuts` portal and operate on
+  XWayland clients, but cannot auto-switch native Wayland apps.
+- A 24-hour `xdotool`-driven X11 soak stayed memory-stable but lost 6 of
+  334,365 typed spaces; a 300-second physical-typing soak was clean. Closing that
+  rare interleaving window is tracked in
+  [`openspec/changes/punto-parity/tasks.md`](openspec/changes/punto-parity/tasks.md).
+
+</details>
+
+<details>
+<summary><b>🪟 Windows</b> — Windows 10/11</summary>
+
+### Status
+
+| Platform | Backend | Status |
+| --- | --- | --- |
 | **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Runtime-exercised on a real Windows desktop: CLI, config/rules/snippets, autostart registry, layout enumeration and switching, Unicode injection/backspace/caret, full `ghbdtn` → `привет` replacement on a Win32 Edit control, full agent E2E in both directions (`руддщ ` → `hello ` and `hf,jnftn ` → `работает `) through the real low-level hook with test-tagged synthetic input, clipboard history and diary capture, settings/history/diary/search windows, branded tray icon and menu with live auto-switch state, tray commands, `RegisterHotKey` chords, live `reload`/`restart`/`layout`, elevated restart preserving `--config`, and single-instance guarding. Physical-keyboard automatic switching through the low-level hook still awaits the manual hardware matrix |
+
+### Install from a release
+
+Download `retype-<version>-setup.exe` from
+[GitHub Releases](https://github.com/darqus/retype/releases/latest) and run the
+Inno Setup installer. The installer is unsigned; signing with `signtool` is a
+release step that needs a certificate.
+
+### Build from source
+
+```powershell
+cargo build --release -p retype-app-windows
+# Binary: target\release\retype-win.exe
+```
+
+An Inno Setup script is provided at `packaging/windows/retype.iss`:
+
+```powershell
+iscc /DAppVersion=<version> packaging\windows\retype.iss
+```
+
+The binary supports `run`, `--diagnose`, `--config <path>`, text tools,
+`config`, `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`,
+`search`, `verify`, `layouts`, `suggestions`, `words`, `update`, `data`,
+`--settings`, `reload`, `restart`, `layout`, autostart, and the tray/hotkey
+agent. Settings saved in the shared window can be reloaded into a running agent
+(including detector and hotkey changes); restarting the agent is also available
+from the settings window.
+
+The Windows shell is verified by the Windows-target test suite, Wine runtime
+checks, and the ignored native desktop test:
+
+```powershell
+cargo test -p retype-windows --test windows_runtime -- --ignored --test-threads=1
+```
+
+### Limitations
+
+- Physical-keyboard automatic switching still needs the manual matrix in
+  [`docs/TESTING.md`](docs/TESTING.md).
+- The installer is unsigned and signed packages remain a release step.
+
+</details>
+
+<details>
+<summary><b>🍎 macOS</b> — macOS 12+</summary>
+
+### Status
+
+| Platform | Backend | Status |
+| --- | --- | --- |
 | **macOS 12+** | CGEventTap, TIS, CGEvent injection, AX context | 🟡 Cross-built with `aarch64-apple-darwin`; shares the tested Rust core and supports configured pairs/dictionaries, settings UI, clipboard history/diary, sounds, hotkeys, selection tools, menu actions, and the same CLI set as Windows. Not yet runtime-tested on real macOS hardware |
+
+### Install from a release
+
+Download `Retype-<version>.zip` from
+[GitHub Releases](https://github.com/darqus/retype/releases/latest) and unzip
+`Retype.app`. The current release contains an **Apple Silicon (`arm64`)** app
+and `update-macos-aarch64.txt`; there is no Intel (`x86_64`) build yet. The app
+is ad-hoc signed, not Developer ID signed or notarized, so macOS may ask you to
+confirm the first launch.
+
+On first launch, grant **Accessibility** and **Input Monitoring** in
+System Settings → Privacy & Security. `retype-mac --diagnose` reports their
+state.
+
+### Build from source
+
+```sh
+./packaging/macos/make-app.sh
+# Produces dist/Retype.app (menu bar agent, ad-hoc signed when codesign is available)
+```
+
+The script builds a release `retype-mac` binary, writes `Info.plist` with
+version fields from `Cargo.toml`, and runs `codesign --sign -` when `codesign`
+is available. For distribution, sign with a Developer ID certificate and
+notarize.
+
+The binary supports `run`, `--diagnose`, `--config <path>`, text tools,
+`config`, `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`,
+`search`, `verify`, `layouts`, `suggestions`, `words`, `update`, `data`,
+`--settings`, `reload`, `restart`, `layout`, autostart, and the menu bar/hotkey
+agent.
+
+The macOS shell is cross-built and cross-Clippy checked, and its pure
+key/layout tables are tested on Linux:
+
+```sh
+cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p retype-startup -p retype-update -p retype-macos -p retype-sound -p retype-app-macos
+```
+
+### Limitations
+
+- Not yet runtime-tested on real macOS hardware.
+- The release app is `arm64` only and ad-hoc signed (not notarized).
+
+</details>
 
 **Honest limitations:**
 
@@ -72,87 +269,6 @@ it in the target language, and switches your keyboard — without breaking your 
 - Wayland restricts global key capture by design. Without input permissions,
   Retype can bind hotkeys through the `GlobalShortcuts` portal and operate on
   XWayland clients, but cannot auto-switch native Wayland apps.
-
-## Install
-
-### Linux
-
-Requires Rust **1.89+**. Build and install for the current user (binary to
-`~/.local/bin/retype`, desktop entry, icon, and man page):
-
-```sh
-git clone https://github.com/darqus/retype.git
-cd retype
-packaging/linux/install.sh
-```
-
-Start Retype and run a quick capability check:
-
-```sh
-retype --diagnose          # session, layouts, config, and backend capabilities
-retype                     # start the desktop agent
-retype --settings          # open the settings window
-retype --autostart-enable  # start Retype at login (optional)
-```
-
-To build a Debian package instead, run `packaging/linux/build-deb.sh` (or reuse a
-release binary with `RETYPE_BINARY=target/release/retype packaging/linux/build-deb.sh`).
-
-For **Wayland** automatic switching in native Wayland apps, grant input access
-explicitly — this installs a udev rule with keylogger-level access to the seat
-user, so review it first:
-
-```sh
-retype input-access request
-# or inspect/remove later:
-retype input-access status
-retype input-access revoke
-```
-
-Details and the supervised systemd user setup are in [Linux and Wayland](#linux-and-wayland)
-and [`docs/PACKAGING.md`](docs/PACKAGING.md).
-
-### Windows (build from source)
-
-```powershell
-cargo build --release -p retype-app-windows
-# Binary: target\release\retype-win.exe
-```
-
-An Inno Setup script is provided at `packaging/windows/retype.iss`. The binary
-supports `run`, `--diagnose`, `--config <path>`, text tools, `config`,
-`rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`, `search`,
-`verify`, `layouts`, `suggestions`, `words`, `update`, `data`, `--settings`,
-`reload`, `restart`, `layout`, autostart, and the tray/hotkey agent. Settings
-saved in the shared window can be reloaded into a running agent (including
-detector and hotkey changes); restarting the agent is also available from the
-settings window. The Windows shell is verified
-by the Windows-target test suite, Wine runtime checks, and the ignored native
-desktop test:
-
-```powershell
-cargo test -p retype-windows --test windows_runtime -- --ignored --test-threads=1
-```
-
-Physical-keyboard automatic switching still needs the manual matrix in
-[`docs/TESTING.md`](docs/TESTING.md).
-
-### macOS (build from source)
-
-```sh
-./packaging/macos/make-app.sh
-# Produces dist/Retype.app (menu bar agent, ad-hoc signed when codesign is available)
-```
-
-On first launch, grant **Accessibility** and **Input Monitoring** in System
-Settings → Privacy & Security. `retype-mac --diagnose` reports their state.
-The binary supports `run`, `--diagnose`, `--config <path>`, text tools,
-`config`, `rules`, `snippets`, `clipboard`, `history`, `diary`, `sound`,
-`search`, `verify`, `layouts`, `suggestions`, `words`, `update`, `data`,
-`--settings`, `reload`, `restart`, `layout`, autostart, and the menu bar/hotkey
-agent. The macOS shell is cross-built and cross-Clippy checked, and its pure
-key/layout tables are tested on Linux, but it has not yet been runtime-tested on
-real macOS hardware.
 
 ## Everyday commands
 
@@ -232,28 +348,6 @@ The `no-switch = token` setting remains a backward-compatible exact,
 case-insensitive deny rule. Rules can also be edited from the settings window or
 via `retype rules add|remove|enable|disable`.
 
-## Linux and Wayland
-
-- A native X11 session gets the full backend, including the floating indicator.
-- `retype` chooses the privileged `evdev`/`uinput` backend on Wayland when input
-  access is granted; otherwise it falls back to X11/XWayland (or GlobalShortcuts
-  portals in `retype wayland`). Force a mode with `retype x11` or `retype wayland`.
-- Replacements grab keyboards only for a bounded transaction (1.5 s watchdog);
-  Retype never owns the input path for its lifetime.
-- No AT-SPI listeners or field-text queries run by default. AT-SPI field checks
-  can be enabled explicitly with `RETYPE_FIELD_TEXT=1`.
-- The optional GNOME Shell extension in
-  `packaging/gnome-shell/retype-layout@retype` shares the exact per-window layout
-  and focused window identity with the daemon.
-- For a supervised daemon, `packaging/linux/retype.service` is a systemd user
-  unit (installed, never enabled automatically). Run
-  `systemctl --user enable --now retype.service` to use it.
-- During development, `scripts/dev-sync.sh` rebuilds, installs, and restarts the
-  daemon (reusing an active systemd unit automatically) and verifies the running
-  binary hash. It never enables `RETYPE_DEBUG` on its own.
-- Optional `RETYPE_EVDEV_DEVICES=/dev/input/event3,/dev/input/event5` restricts
-  Wayland capture (and hotplug) to specific devices.
-
 ## Build and test
 
 ```sh
@@ -290,6 +384,9 @@ cargo install cargo-run-script
 
 ## Documentation
 
+The project uses [OpenSpec](https://openspec.dev/docs). With the CLI installed,
+run `openspec validate add-retype-mvp` or `openspec show add-retype-mvp`.
+
 | Document | What it covers |
 | --- | --- |
 | [`docs/FEATURE_MATRIX.md`](docs/FEATURE_MATRIX.md) | Punto Switcher features vs. current implementation |
@@ -300,8 +397,7 @@ cargo install cargo-run-script
 | [`openspec/project.md`](openspec/project.md) | Product context, goals, and non-goals |
 | [`openspec/changes/add-retype-mvp/specs/core/spec.md`](openspec/changes/add-retype-mvp/specs/core/spec.md) | The MVP behavior contract |
 
-The project uses [OpenSpec](https://openspec.dev/docs). With the CLI installed,
-run `openspec validate add-retype-mvp` or `openspec show add-retype-mvp`.
+Russian translation: [`README.ru.md`](README.ru.md).
 
 ## Principles
 

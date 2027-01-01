@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.1.2] - 2027-01-01
+## [0.1.3] - 2027-01-01
 
 ### Fixed
 
@@ -42,11 +42,6 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Windows: `WindowsKeyCapture::replace_hotkeys` waits for the hook thread's actual
   registration result and tracks only successfully registered chords; modifier
   state resets between hook sessions.
-- Leading command-prefix keys follow the target layout, so a Russian-layout
-  slash command `.ьщв` becomes `/mod` instead of `.mod` in automatic,
-  manual last-word, selection, clipboard, and CLI conversion. Trailing prose
-  punctuation and paired quotes stay as typed, and `$`, `@`, `#`, `^`, `&`,
-  `|`, `?`, `%`, `*`, `<`, `>` prefixes map the same way.
 
 ### Added
 
@@ -85,6 +80,19 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Native Windows desktop runtime verification for the CLI, hotkeys, tray commands,
   live reload/restart/layout, elevated restart, shared settings/history/diary/search
   windows, and clipboard history/diary capture (see `docs/TESTING.md`).
+
+## [0.1.2] - 2027-01-01
+
+### Fixed
+
+- Leading command-prefix keys follow the target layout, so a Russian-layout
+  slash command `.ьщв` becomes `/mod` instead of `.mod` in automatic,
+  manual last-word, selection, clipboard, and CLI conversion. Trailing prose
+  punctuation and paired quotes stay as typed, and `$`, `@`, `#`, `^`, `&`,
+  `|`, `?`, `%`, `*`, `<`, `>` prefixes map the same way.
+
+### Added
+
 - The shared settings window now hides Linux/X11/Wayland-only controls on Windows
   and macOS (floating indicator, paste/injection modes, compositor layout
   shortcut, unreachable-paste, selection-layout), including in settings search.

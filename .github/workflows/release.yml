@@ -68,8 +68,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p retype-app-windows --all-targets -- -D warnings
-      - run: cargo test -p retype-app-windows
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
       - name: Build the Windows binary
         env:
           RETYPE_UPDATE_KEY: ${{ secrets.RETYPE_UPDATE_KEY }}

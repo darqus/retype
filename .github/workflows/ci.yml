@@ -79,8 +79,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy -p retype-app-windows --all-targets -- -D warnings
-      - run: cargo test -p retype-core -p retype-agent -p retype-config -p retype-desktop -p retype-startup -p retype-update -p retype-windows -p retype-sound -p retype-app-windows
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
 
   macos:
     runs-on: macos-latest

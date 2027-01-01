@@ -2,13 +2,13 @@
 ;
 ; Build the binary first, then compile this script with Inno Setup 6:
 ;   cargo build --release -p retype-app-windows
-;   iscc /DAppVersion=0.1.3 packaging\windows\retype.iss
+;   iscc /DAppVersion=0.1.4 packaging\windows\retype.iss
 ;
 ; The result is an unsigned installer in dist\. Code signing (signtool) is a
 ; release step that needs a certificate.
 
 #ifndef AppVersion
-  #define AppVersion "0.1.3"
+  #define AppVersion "0.1.4"
 #endif
 #define AppName "Retype"
 #define AppExe "retype-win.exe"

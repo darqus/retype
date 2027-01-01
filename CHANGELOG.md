@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.4] - 2027-01-01
+
+### Added
+
+- README documentation was reorganized into per-system tabs (Linux, Windows,
+  macOS) and a full Russian translation was added in `README.ru.md`.
+- Windows uninstaller now offers a checkbox to also remove Retype settings,
+  clipboard history, and diary (`--purge-data` equivalent in the installer),
+  closes running Retype instances (using the new `retype-win --quit` command
+  plus a taskkill fallback), and removes the login autostart entry.
+- Windows tray menu now follows the system light/dark app theme and keeps its
+  icons visible on both themes.
+- macOS now has a complete packaging toolkit: universal arm64+x86_64 builds,
+  DMG/zip packaging, app icon, optional Developer ID signing and notarization,
+  install and uninstall scripts, and both `update-macos-aarch64.txt` and
+  `update-macos-x86_64.txt` release manifests.
+- macOS onboarding requests Accessibility, Input Monitoring, and event-posting
+  access, shows native alerts when launched from Finder, reports permission
+  status in Settings → Troubleshooting, and supports `retype-mac --quit`.
+- macOS menu bar labels follow `ui-language`, show the active layout and
+  auto-switch state, and quit through the agent instead of exiting immediately.
+
+### Changed
+
+- The desktop settings, history, diary, search, and confirmation windows are
+  now centered and use Windows-style button states: hover and press change only
+  the background subtly, with no bright outline.
+- The settings and viewer UI now uses the system theme and accent color with
+  hover/pressed button fills derived from the active theme.
+
+### Fixed
+
+- macOS cache paths now use `~/Library/Caches/retype` instead of
+  `~/.cache/retype`.
+- Uninstall scripts and documentation now cover removing the macOS LaunchAgent
+  and optional complete user-data removal.
+
 ## [0.1.3] - 2027-01-01
 
 ### Fixed

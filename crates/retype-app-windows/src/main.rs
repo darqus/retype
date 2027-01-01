@@ -1760,6 +1760,13 @@ fn main() {
                 Err("no running instance to reload".into())
             }
         }
+        Some("--quit") | Some("quit") => {
+            if retype_desktop::send_daemon_command("quit") {
+                Ok(())
+            } else {
+                Err("no running instance to quit".into())
+            }
+        }
         Some("restart") => {
             if retype_desktop::send_daemon_command("restart") {
                 Ok(())
@@ -1943,6 +1950,7 @@ USAGE:
     retype-win diary list|search <query>|export <path>|pick|save <n>|view|clear
     retype-win sound list|preview <value>|set <event> <value>|reset [event]
     retype-win --settings [section]  open the settings window
+    retype-win --quit               stop the running Windows agent
     retype-win data status|delete
     retype-win search <text>
     retype-win update check|download [dir]|verify <manifest> <file>

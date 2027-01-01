@@ -8,6 +8,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 pub mod hotkeys;
+pub mod keys;
 
 #[cfg(target_os = "macos")]
 mod backend;

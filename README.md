@@ -51,13 +51,13 @@ it in the target language, and switches your keyboard — without breaking your 
 | **Linux / X11** | Native X11 backend | ✅ Working: capture → detect → safe replacement → injected-event suppression, exclusions, hotkeys, tray, floating indicator, autostart, settings, and best-effort secure-input handling |
 | **Linux / Wayland** | Opt-in `evdev`/`uinput` backend; X11/XWayland & portal fallbacks | ✅ Runtime-exercised on GNOME: observation-mode replacement, bounded keyboard grabs with ordered replay, paste or layout-switch injection, terminal detection, and an optional GNOME Shell bridge for exact per-window layout and window identity |
 | **Windows 10/11** | Keyboard hook, layout control, Unicode injection, shared agent | 🟡 Cross-built and exercised under Wine 10 (CLI, config/rules/snippets, autostart registry, key capture with Shift/Caps Lock/Russian, Unicode injection/backspace/caret, secure/read-only field checks); shares the tested Rust core, but not yet runtime-tested on real Windows hardware |
-| **macOS 12+** | CGEventTap, TIS, CGEvent injection, AX context | 🟡 Type-checked with `aarch64-apple-darwin`; secure-input detection and menu bar agent implemented, but not yet runtime-tested on real machines |
+| **macOS 12+** | CGEventTap, TIS, CGEvent injection, AX context | 🟡 Cross-built with `aarch64-apple-darwin`; shares the tested Rust core and now supports configured pairs/dictionaries, sounds, hotkeys, selection tools, menu actions, and the same CLI set as Windows. Not yet runtime-tested on real macOS hardware |
 
 **Honest limitations:**
 
 - Windows and macOS shells still need real-hardware runtime matrices and signed
-  packages. Windows supports the shared switching loop, hotkeys, selection
-  tools, tray actions, autostart, updates, sounds, and config/rules/snippets
+  packages. Both support the shared switching loop, hotkeys, selection tools,
+  tray/menu actions, autostart, updates, sounds, and config/rules/snippets
   CLI; the egui settings window and clipboard history/diary viewers remain
   Linux-only.
 - A 24-hour `xdotool`-driven X11 soak stayed memory-stable but lost 6 of 334,365
@@ -129,8 +129,12 @@ hardware.
 ```
 
 On first launch, grant **Accessibility** and **Input Monitoring** in System
-Settings → Privacy & Security. `retype-mac --diagnose` reports their state. The
-macOS shell is not yet runtime-tested.
+Settings → Privacy & Security. `retype-mac --diagnose` reports their state.
+The binary supports `run`, `--diagnose`, `--config <path>`, text tools,
+`config`, `rules`, `snippets`, `clipboard`, `sound`, `search`, `update`,
+autostart, and the menu bar/hotkey agent. The macOS shell is cross-built and
+cross-Clippy checked, and its pure key/layout tables are tested on Linux, but it
+has not yet been runtime-tested on real macOS hardware.
 
 ## Everyday commands
 

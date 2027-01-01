@@ -213,7 +213,16 @@ fn play_file(path: &Path) {
             beep();
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        // macOS ships afplay with the base system; it plays WAV and other
+        // Core Audio formats asynchronously.
+        if spawn("afplay", &[path.to_string_lossy().as_ref()]) {
+            return;
+        }
+        beep();
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
         let path = path.to_string_lossy();
         let is_wav = path.to_lowercase().ends_with(".wav");
@@ -247,8 +256,14 @@ fn beep() {
             windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0);
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     {
+        print!("\x07");
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Audible fallback when afplay is unavailable.
         print!("\x07");
         let _ = std::io::Write::flush(&mut std::io::stdout());
     }

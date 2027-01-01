@@ -18,6 +18,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- macOS shell now supports the configured layout pair, custom/system/user
+  dictionaries and learned words, `early-switch`, transliteration tables,
+  per-application layout memory, Escape/manual undo, editing-shortcut resets,
+  sounds (`afplay`), and the same CLI commands as the Windows shell
+  (`--config`, `config`, `rules`, `snippets`, `clipboard`, `sound`, `search`).
+- macOS menu bar gained Convert last word and Switch layout; selection tools
+  and manual hotkeys now check secure input, editability, and wait for
+  modifiers to be released before injecting.
 - Windows shell now supports the configured layout pair, custom/system/user
   dictionaries and learned words (`retype-config::dictionaries`/`words`),
   `early-switch`, transliteration tables, per-application layout memory,
@@ -37,6 +45,26 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- macOS event tap now consumes registered hotkeys (active tap instead of
+  listen-only), handles modifier changes through `kCGEventFlagsChanged`
+  (Shift/Ctrl/Alt/Command/Caps Lock), maps special keys before Unicode text
+  (so Backspace/Enter/Tab/Escape/Space are never mistaken for punctuation),
+  decodes surrogate-pair text, and reports mouse clicks as `PointerClick` so a
+  click resets the pending token.
+- macOS CGEvent injection clears inherited modifier flags, chunks Unicode
+  text on character boundaries (20 UTF-16 units per event), and rolls back a
+  partially typed prefix on failure; replacements wait for the boundary key and
+  abort on pending input.
+- macOS layout detection maps common input-source IDs to language tags
+  (`keys::language_for_id`) instead of only Russian/English, and `--diagnose`
+  reports the config path and focused editability.
+- macOS secure-input detection also checks the focused AX element for
+  `AXSecureTextField`; `focused_is_editable` rejects secure fields.
+- macOS hotkey chords call `Agent::on_hotkey_chord`, so holding Shift/Ctrl/Alt
+  for a chord cannot trigger a bare-modifier layout switch, and the stale
+  "custom hotkeys are not applied" warning was removed.
+- macOS backend now implements `Clipboard` (arboard) and `input_pending`, and
+  `retype-sound` uses `afplay` on macOS.
 - Windows key translation now reads the real modifier and Caps Lock state
   (`GetAsyncKeyState`/`GetKeyState`) instead of the hook thread's stale
   `GetKeyboardState` buffer, so Shift, punctuation, AltGr, and Caps Lock work.

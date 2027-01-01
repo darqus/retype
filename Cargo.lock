@@ -2781,6 +2781,7 @@ dependencies = [
  "retype-core",
  "retype-macos",
  "retype-platform",
+ "retype-sound",
  "retype-startup",
  "retype-update",
 ]
@@ -2827,6 +2828,7 @@ dependencies = [
 name = "retype-macos"
 version = "0.1.1"
 dependencies = [
+ "arboard",
  "retype-platform",
 ]
 

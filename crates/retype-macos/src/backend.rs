@@ -11,11 +11,14 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use retype_platform::{
-    AppContext, AppContextProvider, InputEvent, Key, KeyCapture, KeyEvent, LayoutController,
-    LayoutInfo, Modifier, PlatformError, Result, SecureInputProvider, TextInjector,
+    AppContext, AppContextProvider, Clipboard, InputEvent, KeyCapture, KeyEvent, LayoutController,
+    LayoutInfo, PlatformError, Result, SecureInputProvider, TextInjector,
 };
+
+use crate::keys::{key_for_event, language_for_id, modifier_keycode, K_VK_DELETE, K_VK_LEFT};
 
 type CFTypeRef = *const c_void;
 type CFStringRef = *const c_void;
@@ -54,6 +57,32 @@ static SENDER: Mutex<Option<Sender<InputEvent>>> = Mutex::new(None);
 static TAP_PORT: AtomicUsize = AtomicUsize::new(0);
 static HOTKEYS: Mutex<Vec<HotkeyBinding>> = Mutex::new(Vec::new());
 static ACTIVE_HOTKEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// User key presses / pointer clicks captured but not consumed yet.
+static PENDING: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn input_pending() -> bool {
+    PENDING.load(Ordering::SeqCst) > 0
+}
+
+fn decrement_pending() {
+    let mut current = PENDING.load(Ordering::SeqCst);
+    while current > 0 {
+        match PENDING.compare_exchange(current, current - 1, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return,
+            Err(actual) => current = actual,
+        }
+    }
+}
+
+fn take_event(event: InputEvent) -> InputEvent {
+    if matches!(
+        event,
+        InputEvent::Key(KeyEvent { pressed: true, .. }) | InputEvent::PointerClick
+    ) {
+        decrement_pending();
+    }
+    event
+}
 
 #[derive(Clone, Debug)]
 struct HotkeyBinding {
@@ -70,11 +99,16 @@ const K_AX_ERROR_FAILURE: AXError = -25200;
 const K_CG_HID_EVENT_TAP: CGEventTapLocation = 0;
 const K_CG_SESSION_EVENT_TAP: CGEventTapLocation = 1;
 const K_CG_HEAD_INSERT_EVENT_TAP: u32 = 0;
-const K_CG_EVENT_TAP_OPTION_LISTEN_ONLY: u32 = 1;
+const K_CG_EVENT_TAP_OPTION_DEFAULT: u32 = 0;
+const K_CG_EVENT_LEFT_MOUSE_DOWN: CGEventType = 1;
+const K_CG_EVENT_RIGHT_MOUSE_DOWN: CGEventType = 3;
 const K_CG_EVENT_KEY_DOWN: CGEventType = 10;
 const K_CG_EVENT_KEY_UP: CGEventType = 11;
+const K_CG_EVENT_FLAGS_CHANGED: CGEventType = 12;
+const K_CG_EVENT_OTHER_MOUSE_DOWN: CGEventType = 25;
 const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: CGEventType = 0xffff_fffe;
 const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: CGEventType = 0xffff_ffff;
+const K_CG_EVENT_SOURCE_STATE_HID_SYSTEM: u32 = 1;
 const K_CG_KEYBOARD_EVENT_KEYCODE: CGEventField = 9;
 /// `kCGEventSourceUserData`: a 64-bit field for the event's creator.
 const K_CG_EVENT_SOURCE_USER_DATA: CGEventField = 42;
@@ -84,19 +118,6 @@ const K_CG_EVENT_FLAG_MASK_SHIFT: CGEventFlags = 0x0002_0000;
 const K_CG_EVENT_FLAG_MASK_CONTROL: CGEventFlags = 0x0004_0000;
 const K_CG_EVENT_FLAG_MASK_ALTERNATE: CGEventFlags = 0x0008_0000;
 const K_CG_EVENT_FLAG_MASK_COMMAND: CGEventFlags = 0x0010_0000;
-const K_VK_DELETE: CGKeyCode = 0x33;
-const K_VK_RETURN: CGKeyCode = 0x24;
-const K_VK_TAB: CGKeyCode = 0x30;
-const K_VK_SPACE: CGKeyCode = 0x31;
-const K_VK_ESCAPE: CGKeyCode = 0x35;
-const K_VK_LEFT: CGKeyCode = 0x7b;
-const K_VK_RIGHT: CGKeyCode = 0x7c;
-const K_VK_DOWN: CGKeyCode = 0x7d;
-const K_VK_UP: CGKeyCode = 0x7e;
-const K_VK_SHIFT: [CGKeyCode; 2] = [0x38, 0x3c];
-const K_VK_CONTROL: [CGKeyCode; 2] = [0x3b, 0x3e];
-const K_VK_OPTION: [CGKeyCode; 2] = [0x3a, 0x3d];
-const K_VK_COMMAND: [CGKeyCode; 2] = [0x37, 0x36];
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -179,6 +200,9 @@ unsafe extern "C" {
     fn CGEventGetIntegerValueField(event: CGEventRef, field: CGEventField) -> i64;
     fn CGEventSetIntegerValueField(event: CGEventRef, field: CGEventField, value: i64);
     fn CGEventGetFlags(event: CGEventRef) -> CGEventFlags;
+    fn CGEventSetFlags(event: CGEventRef, flags: CGEventFlags);
+    fn CGEventSourceFlagsState(state_id: u32) -> CGEventFlags;
+    fn CGEventSourceKeyState(state_id: u32, keycode: CGKeyCode) -> bool;
     fn CGPreflightListenEventAccess() -> bool;
     fn CGRequestListenEventAccess() -> bool;
     fn CGPreflightPostEventAccess() -> bool;
@@ -252,6 +276,29 @@ impl MacosPlatform {
         unsafe { CGRequestPostEventAccess() }
     }
 
+    /// Wait until no keyboard modifier is held down, or the timeout expires.
+    pub fn wait_modifiers_released(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            // SAFETY: the query has no pointer arguments and reads the HID
+            // system event flags.
+            let flags = unsafe { CGEventSourceFlagsState(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM) };
+            let held = flags
+                & (K_CG_EVENT_FLAG_MASK_SHIFT
+                    | K_CG_EVENT_FLAG_MASK_CONTROL
+                    | K_CG_EVENT_FLAG_MASK_ALTERNATE
+                    | K_CG_EVENT_FLAG_MASK_COMMAND)
+                != 0;
+            if !held {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Whether the focused element accepts text, when the system knows.
     ///
     /// `None` means the element is not a known text control, so the caller
@@ -263,18 +310,13 @@ impl MacosPlatform {
             let element_value = focused_ui_element()?;
             let element = element_value as AXUIElementRef;
 
-            let mut role_value: CFTypeRef = std::ptr::null();
-            let role_error = copy_attribute(element, "AXRole", &mut role_value);
-            let role = if role_error == 0
-                && !role_value.is_null()
-                && CFGetTypeID(role_value) == CFStringGetTypeID()
+            let role = copy_string_attribute(element, "AXRole");
+            let subrole = copy_string_attribute(element, "AXSubrole");
+            if role.as_deref() == Some("AXSecureTextField")
+                || subrole.as_deref() == Some("AXSecureTextField")
             {
-                cf_string_to_string(role_value as CFStringRef)
-            } else {
-                None
-            };
-            if !role_value.is_null() {
-                CFRelease(role_value);
+                CFRelease(element_value);
+                return Some(false);
             }
 
             let mut settable: Boolean = 0;
@@ -364,6 +406,34 @@ unsafe fn attribute_name(name: &str) -> CFStringRef {
         bytes.len() as isize,
         K_CF_STRING_ENCODING_UTF8,
         false,
+    )
+}
+
+/// Copy a string-valued accessibility attribute, releasing the CF value.
+unsafe fn copy_string_attribute(element: AXUIElementRef, attribute: &str) -> Option<String> {
+    let mut value: CFTypeRef = std::ptr::null();
+    let error = copy_attribute(element, attribute, &mut value);
+    let text = if error == 0 && !value.is_null() && CFGetTypeID(value) == CFStringGetTypeID() {
+        cf_string_to_string(value as CFStringRef)
+    } else {
+        None
+    };
+    if !value.is_null() {
+        CFRelease(value);
+    }
+    text
+}
+
+/// Whether the focused element is a secure text field.
+unsafe fn focused_is_secure_text_field() -> Option<bool> {
+    let element_value = focused_ui_element()?;
+    let element = element_value as AXUIElementRef;
+    let role = copy_string_attribute(element, "AXRole");
+    let subrole = copy_string_attribute(element, "AXSubrole");
+    CFRelease(element_value);
+    Some(
+        role.as_deref() == Some("AXSecureTextField")
+            || subrole.as_deref() == Some("AXSecureTextField"),
     )
 }
 
@@ -482,23 +552,89 @@ impl LayoutController for MacosPlatform {
     }
 }
 
+impl Clipboard for MacosPlatform {
+    fn get_text(&mut self) -> Result<Option<String>> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|error| PlatformError::new(error.to_string()))?;
+        match clipboard.get_text() {
+            Ok(text) => Ok(Some(text)),
+            Err(arboard::Error::ContentNotAvailable) => Ok(None),
+            Err(error) => Err(PlatformError::new(error.to_string())),
+        }
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<()> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|error| PlatformError::new(error.to_string()))?;
+        clipboard
+            .set_text(text.to_string())
+            .map_err(|error| PlatformError::new(error.to_string()))
+    }
+
+    fn clear(&mut self) -> Result<()> {
+        let mut clipboard =
+            arboard::Clipboard::new().map_err(|error| PlatformError::new(error.to_string()))?;
+        clipboard
+            .clear()
+            .map_err(|error| PlatformError::new(error.to_string()))
+    }
+}
+
 impl TextInjector for MacosPlatform {
+    fn prepare_text(&mut self, _text: &str) -> Result<()> {
+        // Let the key that completed the token reach the target application
+        // before injecting Backspace/Unicode events.
+        thread::sleep(Duration::from_millis(10));
+        Ok(())
+    }
+
     fn type_text(&mut self, text: &str) -> Result<()> {
         if text.is_empty() {
             return Ok(());
         }
-        let utf16: Vec<u16> = text.encode_utf16().collect();
-        // SAFETY: the created event is null-checked and released after
-        // posting, and `utf16` outlives the call that reads it.
-        unsafe {
-            let event = CGEventCreateKeyboardEvent(std::ptr::null(), 0, true);
-            if event.is_null() {
-                return Err(PlatformError::new("macOS: cannot create keyboard event"));
+        // CGEventKeyboardSetUnicodeString is bounded (20 UTF-16 code units);
+        // send longer replacements in order on character boundaries and roll
+        // back completed chunks on failure.
+        let chars: Vec<char> = text.chars().collect();
+        let mut index = 0usize;
+        let mut sent_chars = 0usize;
+        while index < chars.len() {
+            let mut chunk: Vec<u16> = Vec::with_capacity(20);
+            let mut chunk_chars = 0usize;
+            while index < chars.len() {
+                let mut units = [0u16; 2];
+                let encoded = chars[index].encode_utf16(&mut units);
+                if !chunk.is_empty() && chunk.len() + encoded.len() > 20 {
+                    break;
+                }
+                chunk.extend_from_slice(encoded);
+                chunk_chars += 1;
+                index += 1;
             }
-            CGEventSetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA, INJECTED_EVENT_MAGIC);
-            CGEventKeyboardSetUnicodeString(event, utf16.len(), utf16.as_ptr());
-            CGEventPost(K_CG_HID_EVENT_TAP, event);
-            CFRelease(event);
+            // SAFETY: the created event is null-checked and released after
+            // posting, and `chunk` outlives the call that reads it.
+            let posted = unsafe {
+                let event = CGEventCreateKeyboardEvent(std::ptr::null(), 0, true);
+                if event.is_null() {
+                    false
+                } else {
+                    CGEventSetFlags(event, 0);
+                    CGEventSetIntegerValueField(
+                        event,
+                        K_CG_EVENT_SOURCE_USER_DATA,
+                        INJECTED_EVENT_MAGIC,
+                    );
+                    CGEventKeyboardSetUnicodeString(event, chunk.len(), chunk.as_ptr());
+                    CGEventPost(K_CG_HID_EVENT_TAP, event);
+                    CFRelease(event);
+                    true
+                }
+            };
+            if !posted {
+                let _ = self.send_backspaces(sent_chars);
+                return Err(PlatformError::new("macOS: cannot inject the text"));
+            }
+            sent_chars += chunk_chars;
         }
         Ok(())
     }
@@ -518,13 +654,23 @@ impl TextInjector for MacosPlatform {
         }
         Ok(())
     }
+
+    fn input_pending(&mut self) -> bool {
+        input_pending()
+    }
 }
 
 impl SecureInputProvider for MacosPlatform {
     fn is_secure(&self) -> Result<bool> {
         // SAFETY: the call takes no arguments and only reads system state.
         let secure = unsafe { IsSecureEventInputEnabled() };
-        Ok(secure != 0)
+        if secure != 0 {
+            return Ok(true);
+        }
+        // SAFETY: the AX element reference is managed by focused_ui_element
+        // and focused_is_secure_text_field releases every CF value.
+        let secure_field = unsafe { focused_is_secure_text_field() };
+        Ok(secure_field.unwrap_or(false))
     }
 }
 
@@ -645,26 +791,11 @@ unsafe fn cf_string_to_string(value: CFStringRef) -> Option<String> {
 }
 
 fn layout_info(id: String) -> LayoutInfo {
-    let language = language_for_id(&id);
+    let language = language_for_id(&id).map(str::to_string);
     LayoutInfo {
         id: id.clone(),
         name: id,
         language,
-    }
-}
-
-fn language_for_id(id: &str) -> Option<String> {
-    let lower = id.to_lowercase();
-    if lower.contains("russian") {
-        Some("ru".into())
-    } else if lower.contains("british")
-        || lower.contains("english")
-        || lower.ends_with(".us")
-        || lower.contains(".us.")
-    {
-        Some("en".into())
-    } else {
-        None
     }
 }
 
@@ -694,6 +825,7 @@ fn post_key(key: CGKeyCode, down: bool) -> Result<()> {
         if event.is_null() {
             return Err(PlatformError::new("macOS: cannot create keyboard event"));
         }
+        CGEventSetFlags(event, 0);
         CGEventSetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA, INJECTED_EVENT_MAGIC);
         CGEventPost(K_CG_HID_EVENT_TAP, event);
         CFRelease(event);
@@ -722,13 +854,19 @@ impl MacosKeyCapture {
             .name("retype-macos-tap".into())
             .spawn(move || {
                 // SAFETY: the tap is checked before use, added to this
-                // thread's run loop, and the callback only reads events.
+                // thread's run loop, and the callback only reads events and
+                // consumes registered hotkeys.
                 unsafe {
-                    let mask = (1u64 << K_CG_EVENT_KEY_DOWN) | (1u64 << K_CG_EVENT_KEY_UP);
+                    let mask = (1u64 << K_CG_EVENT_KEY_DOWN)
+                        | (1u64 << K_CG_EVENT_KEY_UP)
+                        | (1u64 << K_CG_EVENT_FLAGS_CHANGED)
+                        | (1u64 << K_CG_EVENT_LEFT_MOUSE_DOWN)
+                        | (1u64 << K_CG_EVENT_RIGHT_MOUSE_DOWN)
+                        | (1u64 << K_CG_EVENT_OTHER_MOUSE_DOWN);
                     let port = CGEventTapCreate(
                         K_CG_SESSION_EVENT_TAP,
                         K_CG_HEAD_INSERT_EVENT_TAP,
-                        K_CG_EVENT_TAP_OPTION_LISTEN_ONLY,
+                        K_CG_EVENT_TAP_OPTION_DEFAULT,
                         mask,
                         Some(tap_callback),
                         std::ptr::null_mut(),
@@ -789,6 +927,7 @@ impl MacosKeyCapture {
     pub fn next_event(&self) -> Result<InputEvent> {
         self.receiver
             .recv()
+            .map(take_event)
             .map_err(|_| PlatformError::new("macOS: the event tap stopped"))
     }
 }
@@ -850,38 +989,65 @@ unsafe extern "C" fn tap_callback(
             let mut buffer = [0u16; 8];
             let mut length = 0usize;
             CGEventKeyboardGetUnicodeString(event, buffer.len(), &mut length, buffer.as_mut_ptr());
-            let typed = if length > 0 {
-                char::from_u32(buffer[0] as u32)
-            } else {
-                None
-            };
-            let key = if keycode == 0x38 {
-                Key::ShiftLeft
-            } else if keycode == 0x3c {
-                Key::ShiftRight
-            } else if keycode == 0x39 {
-                Key::Modifier(Modifier::CapsLock)
-            } else if K_VK_SHIFT.contains(&keycode) {
-                Key::Modifier(Modifier::Shift)
-            } else if K_VK_CONTROL.contains(&keycode) {
-                Key::Modifier(Modifier::Ctrl)
-            } else if K_VK_OPTION.contains(&keycode) {
-                Key::Modifier(Modifier::Alt)
-            } else if K_VK_COMMAND.contains(&keycode) {
-                Key::Modifier(Modifier::Meta)
-            } else if let Some(c) = typed {
-                Key::Char(c)
-            } else {
-                special_keycode(keycode)
-            };
-            send_event(InputEvent::Key(KeyEvent {
+            let typed = String::from_utf16_lossy(&buffer[..length.min(buffer.len())])
+                .chars()
+                .next();
+            let key = key_for_event(keycode, typed);
+            let pressed = type_ == K_CG_EVENT_KEY_DOWN;
+            if pressed {
+                PENDING.fetch_add(1, Ordering::SeqCst);
+            }
+            let delivered = send_event(InputEvent::Key(KeyEvent {
                 key,
-                pressed: type_ == K_CG_EVENT_KEY_DOWN,
+                pressed,
                 ctrl,
                 alt,
                 shift,
                 meta,
             }));
+            if pressed && !delivered {
+                decrement_pending();
+            }
+        }
+        K_CG_EVENT_FLAGS_CHANGED => {
+            if CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA)
+                == INJECTED_EVENT_MAGIC
+            {
+                return event;
+            }
+            let keycode =
+                CGEventGetIntegerValueField(event, K_CG_KEYBOARD_EVENT_KEYCODE) as CGKeyCode;
+            if let Some(key) = modifier_keycode(keycode) {
+                let flags = CGEventGetFlags(event);
+                // CGEventSourceKeyState reports the physical key, including
+                // Caps Lock, regardless of the modifier flag combination.
+                let pressed = CGEventSourceKeyState(K_CG_EVENT_SOURCE_STATE_HID_SYSTEM, keycode);
+                if pressed {
+                    PENDING.fetch_add(1, Ordering::SeqCst);
+                }
+                let delivered = send_event(InputEvent::Key(KeyEvent {
+                    key,
+                    pressed,
+                    ctrl: flags & K_CG_EVENT_FLAG_MASK_CONTROL != 0,
+                    alt: flags & K_CG_EVENT_FLAG_MASK_ALTERNATE != 0,
+                    shift: flags & K_CG_EVENT_FLAG_MASK_SHIFT != 0,
+                    meta: flags & K_CG_EVENT_FLAG_MASK_COMMAND != 0,
+                }));
+                if pressed && !delivered {
+                    decrement_pending();
+                }
+            }
+        }
+        K_CG_EVENT_LEFT_MOUSE_DOWN | K_CG_EVENT_RIGHT_MOUSE_DOWN | K_CG_EVENT_OTHER_MOUSE_DOWN => {
+            if CGEventGetIntegerValueField(event, K_CG_EVENT_SOURCE_USER_DATA)
+                == INJECTED_EVENT_MAGIC
+            {
+                return event;
+            }
+            PENDING.fetch_add(1, Ordering::SeqCst);
+            if !send_event(InputEvent::PointerClick) {
+                decrement_pending();
+            }
         }
         K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT | K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT => {
             let port = TAP_PORT.load(Ordering::Relaxed) as CFMachPortRef;
@@ -899,25 +1065,11 @@ pub(crate) fn send_hotkey(id: &str) {
     send_event(InputEvent::Hotkey(id.to_string()));
 }
 
-fn send_event(event: InputEvent) {
+fn send_event(event: InputEvent) -> bool {
     if let Ok(sender) = SENDER.lock() {
         if let Some(sender) = sender.as_ref() {
-            let _ = sender.send(event);
+            return sender.send(event).is_ok();
         }
     }
-}
-
-fn special_keycode(code: CGKeyCode) -> Key {
-    match code {
-        K_VK_RETURN => Key::Enter,
-        K_VK_TAB => Key::Tab,
-        K_VK_SPACE => Key::Space,
-        K_VK_DELETE => Key::Backspace,
-        K_VK_ESCAPE => Key::Escape,
-        K_VK_LEFT => Key::ArrowLeft,
-        K_VK_RIGHT => Key::ArrowRight,
-        K_VK_DOWN => Key::ArrowDown,
-        K_VK_UP => Key::ArrowUp,
-        _ => Key::Other,
-    }
+    false
 }

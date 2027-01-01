@@ -17,9 +17,13 @@ Cross-target type checks (no runtime):
 rustup target add x86_64-pc-windows-gnu aarch64-apple-darwin
 cargo check -p retype-app-windows --target x86_64-pc-windows-gnu
 cargo check -p retype-app-macos --target aarch64-apple-darwin
+cargo clippy -p retype-app-windows -p retype-windows -p retype-sound --target x86_64-pc-windows-gnu --all-targets -- -D warnings
+cargo clippy -p retype-app-macos -p retype-macos -p retype-sound --target aarch64-apple-darwin --all-targets -- -D warnings
 ```
 
-CI runs Linux tests plus native Windows and macOS checks.
+CI runs Linux tests plus native Windows and macOS checks. The pure macOS key
+and input-source mapping tables (`retype-macos::keys`) and Windows backend key
+tables (`retype-windows::keys`) are also tested on the Linux host.
 
 ## Windows
 
@@ -102,27 +106,49 @@ machine. Manual matrix on Windows:
 
 ## macOS
 
-Build `retype-mac`, then:
+Build `retype-mac` and run the macOS-target tests on a Mac:
+
+```sh
+cargo test -p retype-core -p retype-agent -p retype-config -p retype-startup -p retype-update -p retype-macos -p retype-sound -p retype-app-macos
+```
+
+The macOS shell shares the Windows/CLI feature set, but real-hardware runtime
+testing is still required. Manual matrix:
 
 1. Grant Accessibility and Input Monitoring in System Settings.
 2. `retype-mac --diagnose`
    - `accessibility: true`
    - `input monitoring: true`
    - `post events: true`
-   - layouts are listed
+   - `secure input: inactive` in a normal window
+   - `focused editable: true` in TextEdit
+   - layouts are listed with language tags
 3. Run `retype-mac` and open TextEdit.
-4. Repeat the wrong-layout, reverse, correct-text, and punctuation cases
-   from the Windows list.
+4. Repeat the wrong-layout, reverse, correct-text, punctuation, Shift, Caps
+   Lock, click-elsewhere, and password cases from the Windows list.
+   - Space/Enter/Tab/Backspace/Escape must map to their special keys, not
+     punctuation characters.
+   - A mouse click must reset the pending token.
 5. Secure input:
-   - trigger a password prompt (for example, lock the screen or use a
-     password field in a native app)
+   - focus a secure text field or trigger a password prompt
    - expected: no switch and `secure input: active` while it lasts
-6. Hotkeys:
-   - `Ctrl+Alt+Cmd+K` toggles auto-switch
-   - `Ctrl+Alt+Cmd+Z` undoes the last switch
-7. Autostart:
-   - `retype-mac --autostart-enable`
-   - `retype-mac --autostart-status`
+6. Modifier taps and hotkeys:
+   - configure e.g. `retype-mac config set hotkey-toggle-auto-switch ctrl-alt-super-k`
+   - pressing the chord toggles auto-switch; the chord key does not reach the
+     app and Shift does not trigger a bare-Shift layout switch
+   - test `undo-conversion`, `convert-last-word`, and a selection tool hotkey;
+     modifiers must be released before injected text
+   - check `Shift`/`Ctrl`/`Alt`/`Cmd`/Caps Lock events arrive through
+     `flagsChanged`
+7. Menu bar:
+   - Toggle auto-switch, Undo last switch, Convert last word, Switch layout,
+     Check for updates, Quit Retype
+8. CLI/autostart/sound:
+   - `retype-mac sound preview click`
+   - `retype-mac config set update-check true` / `config export` / `config import`
+   - `retype-mac --autostart-enable` and `--autostart-status`
+9. `retype-mac --version`, `--help`, and `--config <path> ...` work as on
+   Windows.
 
 ## Linux
 

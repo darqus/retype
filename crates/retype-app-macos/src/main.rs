@@ -5,22 +5,237 @@
 
 #[cfg(target_os = "macos")]
 mod app {
+    use std::collections::HashSet;
     use std::error::Error;
+    use std::path::Path;
     use std::time::{Duration, Instant};
 
+    use retype_agent::clipboard::ClipboardTool;
     use retype_agent::{
-        Agent, AgentAction, ExclusionSet, ReplacementConfig, ReplacementExecutor,
-        ReplacementRequest, SelectionTool,
+        is_editing_chord, Agent, AgentAction, ExclusionSet, LayoutMemory, ReplacementConfig,
+        ReplacementExecutor, ReplacementOutcome, ReplacementRequest, SelectionTool,
     };
+    use retype_config::Config;
+    use retype_core::layout::LayoutPair;
     use retype_core::prelude::{Rule, RuleSet, Snippet, SnippetSet};
     use retype_macos::{MacosKeyCapture, MacosPlatform};
     use retype_platform::{
-        AppContextProvider, HotkeyChord, HotkeyKey, InputEvent, Key, KeyCapture, LayoutController,
-        SecureInputProvider,
+        AppContextProvider, Clipboard as _, HotkeyChord, HotkeyKey, InputEvent, Key, KeyCapture,
+        LayoutController, SecureInputProvider, TextInjector,
     };
+    use retype_sound as sound;
+    use retype_startup::instance::{InstanceError, InstanceGuard};
 
-    pub fn diagnose() -> Result<(), Box<dyn Error>> {
-        println!("retype-mac {}", env!("CARGO_PKG_VERSION"));
+    const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    pub fn install_panic_hook() {
+        std::panic::set_hook(Box::new(|info| {
+            let location = info
+                .location()
+                .map(|location| location.to_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            eprintln!("retype: internal error at {location}");
+            if std::env::var_os("RETYPE_DEBUG_TEXT").is_some() {
+                if let Some(payload) = info.payload().downcast_ref::<&str>() {
+                    eprintln!("retype: {payload}");
+                } else if let Some(payload) = info.payload().downcast_ref::<String>() {
+                    eprintln!("retype: {payload}");
+                }
+            }
+        }));
+    }
+
+    fn load_config(path: Option<&Path>) -> Config {
+        let (config, error, backup) = Config::load_recovering(path);
+        if let Some(error) = error {
+            eprintln!("Retype: invalid configuration; using safe defaults: {error}");
+            if let Some(backup) = backup {
+                eprintln!("retype: the invalid file was moved to {}", backup.display());
+            }
+        }
+        config
+    }
+
+    fn save_config(config: &Config, path: Option<&Path>) -> Result<(), Box<dyn Error>> {
+        let saved = config.save(path)?;
+        println!("saved: {}", saved.display());
+        Ok(())
+    }
+
+    fn configured_pair(config: &Config) -> Result<LayoutPair, String> {
+        let (layouts, _) = retype_config::layouts::load_layouts();
+        let find = |id: &str| layouts.iter().find(|layout| layout.id == id).cloned();
+        let a = find(&config.layout_a)
+            .ok_or_else(|| format!("layout `{}` not found", config.layout_a))?;
+        let b = find(&config.layout_b)
+            .ok_or_else(|| format!("layout `{}` not found", config.layout_b))?;
+        if a.id == b.id {
+            return Err(format!(
+                "layout-a and layout-b are the same layout (`{}`)",
+                a.id
+            ));
+        }
+        if a.key_count() != b.key_count() {
+            return Err(format!(
+                "layouts `{}` and `{}` have different key counts ({} and {})",
+                a.id,
+                b.id,
+                a.key_count(),
+                b.key_count()
+            ));
+        }
+        Ok(LayoutPair::new(a, b))
+    }
+
+    fn pair_for_config(config: &Config) -> LayoutPair {
+        match configured_pair(config) {
+            Ok(pair) => pair,
+            Err(error) => {
+                eprintln!("retype: {error}; using the built-in en/ru pair");
+                retype_core::layout::default_pair()
+            }
+        }
+    }
+
+    fn configure_transliteration(config: &Config) {
+        fn load(path: Option<&str>) -> Vec<(String, String)> {
+            let Some(path) = path else {
+                return Vec::new();
+            };
+            let text = match std::fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(error) => {
+                    eprintln!("retype: {path}: {error}");
+                    return Vec::new();
+                }
+            };
+            match retype_core::text_tools::parse_translit_table(&text) {
+                Ok(table) => table,
+                Err(error) => {
+                    eprintln!("retype: {path}: {error}");
+                    Vec::new()
+                }
+            }
+        }
+        retype_core::text_tools::set_user_transliteration(
+            load(config.translit_ru.as_deref()),
+            load(config.translit_en.as_deref()),
+        );
+    }
+
+    fn configure_sounds(config: &Config) {
+        sound::set_enabled(config.sound);
+        for id in retype_config::SoundSettings::EVENTS {
+            if let Some(event) = sound::SoundEvent::from_id(id) {
+                sound::set_event(event, &config.sounds.get(id));
+            }
+        }
+    }
+
+    fn layout_sound(target_language: &str) -> Option<sound::SoundEvent> {
+        match target_language {
+            "ru" | "uk" | "be" | "bg" | "sr" | "mk" | "kk" | "ky" | "mn" => {
+                Some(sound::SoundEvent::ToRu)
+            }
+            "en" | "de" | "fr" | "es" | "it" | "pt" | "pl" | "nl" | "tr" | "sv" | "cs" | "ro"
+            | "hu" | "fi" | "da" => Some(sound::SoundEvent::ToEn),
+            _ => None,
+        }
+    }
+
+    fn play_feedback(target_language: &str, layout_changed: bool) {
+        if !layout_changed {
+            sound::play(sound::SoundEvent::Typo);
+            return;
+        }
+        sound::play(sound::SoundEvent::Switch);
+        if let Some(event) = layout_sound(target_language) {
+            sound::play(event);
+        }
+    }
+
+    fn configure_agent(agent: &mut Agent, config: &Config, pair: &LayoutPair) {
+        agent.set_pair(pair.clone());
+        agent.set_rules(RuleSet::new(
+            config
+                .rules
+                .iter()
+                .map(|rule| {
+                    let mut entry = Rule::new(rule.pattern.clone(), rule.mode, rule.action)
+                        .with_priority(rule.priority);
+                    if rule.case_sensitive {
+                        entry = entry.case_sensitive();
+                    }
+                    if !rule.enabled {
+                        entry = entry.disabled();
+                    }
+                    entry
+                })
+                .collect(),
+        ));
+        agent.set_no_switch(&config.no_switch);
+        agent.set_learning(config.learn_suggestions, config.learn_threshold);
+        agent.set_short_press(
+            config.short_press_switch,
+            Duration::from_millis(config.short_press_ms),
+        );
+        agent.set_autocorrect(config.autocorrect);
+        agent.set_autocorrect_caps(config.autocorrect_caps);
+        agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
+        agent.set_autocorrect_nearest(config.autocorrect_nearest);
+        agent.set_snippets(SnippetSet::new(
+            config
+                .snippets
+                .iter()
+                .map(|snippet| {
+                    let mut entry =
+                        Snippet::new(snippet.trigger.clone(), snippet.replacement.clone());
+                    entry.enabled = snippet.enabled;
+                    entry
+                })
+                .collect(),
+        ));
+        agent.set_snippet_trigger(config.snippet_trigger);
+        agent.set_snippet_terminators(HashSet::from([' ']));
+        agent.set_shift_switch(config.shift_switch);
+        agent.set_alt_tap_undo(config.alt_tap_undo);
+        agent.set_arrow_undo(config.arrow_undo);
+        agent.set_ignore_hotkeys_when_paused(config.ignore_hotkeys_paused);
+        agent.set_learn_words(config.learn_words);
+        agent.set_early_switch(config.early_switch);
+    }
+
+    fn install_agent(config: &Config, exclusions: ExclusionSet, pair: &LayoutPair) -> Agent {
+        let detector = retype_config::dictionaries::detector_for_config(config);
+        let mut agent =
+            Agent::new_with_detector(exclusions, detector).with_auto_switch(config.auto_switch);
+        configure_agent(&mut agent, config, pair);
+        agent
+    }
+
+    /// Actions the macOS shell can perform as global hotkeys.
+    const SHELL_HOTKEYS: &[&str] = &[
+        "toggle-auto-switch",
+        "undo-conversion",
+        "convert-last-word",
+        "convert-selection",
+        "case-selection",
+        "transliterate-selection",
+        "number-selection",
+        "expand-snippet",
+        "paste-plain",
+        "convert-clipboard",
+        "search-selection",
+    ];
+
+    pub fn diagnose(config_path: Option<&Path>) -> Result<(), Box<dyn Error>> {
+        println!("retype-mac {VERSION}");
+        if let Some(path) = config_path
+            .map(Path::to_path_buf)
+            .or_else(retype_config::default_path)
+        {
+            println!("config path: {}", path.display());
+        }
         println!(
             "autostart: {}",
             if retype_startup::is_enabled() {
@@ -29,7 +244,7 @@ mod app {
                 "disabled"
             }
         );
-        let config = retype_config::Config::load(None)?;
+        let config = load_config(config_path);
         println!(
             "config: auto-switch={} exclusions={}",
             config.auto_switch,
@@ -58,6 +273,14 @@ mod app {
                 Err(_) => "unknown",
             }
         );
+        println!(
+            "focused editable: {}",
+            match platform.focused_is_editable() {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "unknown",
+            }
+        );
         for layout in platform.layouts()? {
             println!(
                 "layout {}: {} [{}]",
@@ -73,6 +296,11 @@ mod app {
         Ok(())
     }
 
+    enum HotkeyOutcome {
+        Continue,
+        Quit,
+    }
+
     /// Open a System Settings privacy pane, where possible.
     fn open_privacy_pane(anchor: &str) {
         let _ = std::process::Command::new("open")
@@ -82,24 +310,28 @@ mod app {
             .spawn();
     }
 
-    pub fn run() -> Result<(), Box<dyn Error>> {
+    fn open_url(url: &str) {
+        if let Err(error) = std::process::Command::new("open").arg(url).spawn() {
+            eprintln!("retype: cannot open {url}: {error}");
+        }
+    }
+
+    pub fn run(config_path: Option<&Path>) -> Result<(), Box<dyn Error>> {
         // One agent per session: a second copy would install a second tap.
-        let _instance = match retype_startup::instance::InstanceGuard::acquire() {
+        let instance = match InstanceGuard::acquire() {
             Ok(guard) => guard,
-            Err(retype_startup::instance::InstanceError::AlreadyRunning) => {
+            Err(InstanceError::AlreadyRunning) => {
                 eprintln!("retype: another instance is already running");
                 return Ok(());
             }
             Err(error) => return Err(error.into()),
         };
-        let config = match retype_config::Config::load(None) {
-            Ok(config) => config,
-            Err(error) => {
-                eprintln!("Retype: invalid configuration; using defaults: {error}");
-                retype_config::Config::default()
-            }
-        };
+        let config = load_config(config_path);
         let exclusions = ExclusionSet::new(config.exclusions.clone(), config.hard_exclusions);
+        let pair = pair_for_config(&config);
+        configure_transliteration(&config);
+        configure_sounds(&config);
+        let mut agent = install_agent(&config, exclusions, &pair);
         let mut platform = MacosPlatform::new();
         if !platform.accessibility_trusted() {
             eprintln!(
@@ -127,65 +359,28 @@ mod app {
             .into());
         }
         // Startup check only; off unless `update-check = true`, no timer.
-        retype_update::spawn_auto_check(env!("CARGO_PKG_VERSION"), None);
+        retype_update::spawn_auto_check(VERSION, None);
         let mut capture = MacosKeyCapture::start()?;
         for (id, keycode, ctrl, alt, shift, meta) in configured_hotkeys(&config) {
             if let Err(error) = capture.register_hotkey(&id, keycode, ctrl, alt, shift, meta) {
                 eprintln!("retype: hotkey `{id}` is unavailable: {error}");
             }
         }
-        let mut agent = Agent::new(exclusions).with_auto_switch(config.auto_switch);
-        agent.set_rules(RuleSet::new(
-            config
-                .rules
-                .iter()
-                .map(|rule| {
-                    let mut entry = Rule::new(rule.pattern.clone(), rule.mode, rule.action)
-                        .with_priority(rule.priority);
-                    if rule.case_sensitive {
-                        entry = entry.case_sensitive();
-                    }
-                    if !rule.enabled {
-                        entry = entry.disabled();
-                    }
-                    entry
-                })
-                .collect(),
-        ));
-        agent.set_no_switch(&config.no_switch);
-        agent.set_learning(config.learn_suggestions, config.learn_threshold);
-        agent.set_short_press(
-            config.short_press_switch,
-            std::time::Duration::from_millis(config.short_press_ms),
-        );
-        agent.set_autocorrect(config.autocorrect);
-        agent.set_autocorrect_caps(config.autocorrect_caps);
-        agent.set_autocorrect_abbreviations(config.autocorrect_abbreviations);
-        agent.set_autocorrect_nearest(config.autocorrect_nearest);
-        agent.set_snippets(SnippetSet::new(
-            config
-                .snippets
-                .iter()
-                .map(|snippet| {
-                    let mut entry =
-                        Snippet::new(snippet.trigger.clone(), snippet.replacement.clone());
-                    entry.enabled = snippet.enabled;
-                    entry
-                })
-                .collect(),
-        ));
-        agent.set_snippet_trigger(config.snippet_trigger);
-        agent.set_snippet_terminators(std::collections::HashSet::from([' ']));
-        agent.set_shift_switch(config.shift_switch);
-        agent.set_alt_tap_undo(config.alt_tap_undo);
-        agent.set_arrow_undo(config.arrow_undo);
-        agent.set_ignore_hotkeys_when_paused(config.ignore_hotkeys_paused);
-        agent.set_learn_words(config.learn_words);
         if config.hotkeys != retype_config::default_hotkeys() {
-            eprintln!(
-                "retype: custom hotkeys are not applied on this platform yet; \
-                 using the built-in set"
-            );
+            let unavailable: Vec<String> = config
+                .hotkeys
+                .iter()
+                .filter_map(|(id, chord)| {
+                    let chord = (*chord)?;
+                    (!SHELL_HOTKEYS.contains(&id.as_str())).then(|| format!("{id} ({chord})"))
+                })
+                .collect();
+            if !unavailable.is_empty() {
+                eprintln!(
+                    "retype: hotkeys not supported by the macOS shell yet: {}",
+                    unavailable.join(", ")
+                );
+            }
         }
         if let Ok(active) = platform.active_layout() {
             if let Some(language) = active.language {
@@ -193,56 +388,18 @@ mod app {
             }
         }
 
-        let mut last_context = Instant::now() - Duration::from_secs(1);
+        let mut last_context_check = Instant::now() - Duration::from_secs(1);
+        let mut editable = true;
+        let mut layout_memory = LayoutMemory::default();
+
         loop {
             let event = match capture.next_input()? {
                 InputEvent::Key(event) => event,
                 InputEvent::Hotkey(id) => {
-                    if id == "update-check" {
-                        // Explicit menu bar click: the check runs off the input
-                        // thread and only downloads after a user confirmation.
-                        retype_update::spawn_manual_check(env!("CARGO_PKG_VERSION"), None);
-                        continue;
+                    match handle_hotkey(&id, &mut platform, &mut agent, &config, &pair)? {
+                        HotkeyOutcome::Continue => continue,
+                        HotkeyOutcome::Quit => break,
                     }
-                    if let Some(tool) = SelectionTool::from_hotkey(&id) {
-                        let selection = platform.selected_text();
-                        let from = platform
-                            .active_layout()
-                            .ok()
-                            .and_then(|layout| layout.language);
-                        match selection {
-                            Some(selection) => match tool.apply(&selection, from.as_deref()) {
-                                Ok(Some(converted)) => {
-                                    if let Err(error) = platform.set_selected_text(&converted) {
-                                        eprintln!("retype: {error}");
-                                    }
-                                }
-                                Ok(None) => {}
-                                Err(error) => eprintln!("retype: {error}"),
-                            },
-                            None => eprintln!("retype: no selected text"),
-                        }
-                        continue;
-                    }
-                    if let AgentAction::Switch {
-                        target_language,
-                        typed,
-                        converted,
-                        cursor_from_end,
-                        ..
-                    } = agent.on_hotkey(&id)
-                    {
-                        if editable(&platform) {
-                            apply(
-                                &mut platform,
-                                &target_language,
-                                &typed,
-                                &converted,
-                                cursor_from_end,
-                            )?;
-                        }
-                    }
-                    continue;
                 }
                 InputEvent::IndicatorClicked => continue,
                 InputEvent::PointerClick => {
@@ -251,15 +408,29 @@ mod app {
                 }
             };
 
-            if last_context.elapsed() >= Duration::from_millis(250) {
-                last_context = Instant::now();
+            if last_context_check.elapsed() >= Duration::from_millis(250) {
+                last_context_check = Instant::now();
                 if let Ok(app) = platform.foreground() {
                     agent.set_context(&app);
+                    restore_app_layout(
+                        &config,
+                        &mut layout_memory,
+                        app.process_id,
+                        &mut platform,
+                        &mut agent,
+                    );
                 }
                 agent.set_secure(platform.is_secure().unwrap_or(true));
+                editable = platform.focused_is_editable() != Some(false);
+                if !editable {
+                    agent.reset();
+                }
+            }
+            if !editable {
+                continue;
             }
 
-            if matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
+            if event.pressed && matches!(event.key, Key::Space | Key::Enter | Key::Tab) {
                 if let Ok(active) = platform.active_layout() {
                     if let Some(language) = active.language {
                         agent.set_active_layout(&language);
@@ -267,58 +438,281 @@ mod app {
                 }
             }
 
-            match agent.on_key(event) {
+            let action = if event.pressed && event.key == Key::Escape && agent.can_undo() {
+                agent.on_hotkey("undo-conversion")
+            } else if event.pressed
+                && is_editing_chord(&event.key, event.ctrl, event.alt, event.meta)
+            {
+                agent.on_editing_shortcut();
+                AgentAction::None
+            } else {
+                agent.on_key(event)
+            };
+            match action {
                 AgentAction::Switch {
                     target_language,
                     typed,
                     converted,
                     cursor_from_end,
                     ..
-                } => {
-                    if editable(&platform) {
-                        apply(
-                            &mut platform,
-                            &target_language,
-                            &typed,
-                            &converted,
-                            cursor_from_end,
-                        )?;
-                    }
-                }
+                } => apply(
+                    &mut platform,
+                    &target_language,
+                    &typed,
+                    &converted,
+                    cursor_from_end,
+                )?,
                 AgentAction::SwitchLayout { target_language } => {
                     if let Some(layout) = platform
                         .layouts()?
                         .into_iter()
                         .find(|layout| layout.language.as_deref() == Some(target_language.as_str()))
                     {
-                        let _ = platform.set_layout(&layout.id);
+                        match platform.set_layout(&layout.id) {
+                            Ok(()) => {
+                                agent.set_active_layout(&target_language);
+                                if let Some(event) = layout_sound(&target_language) {
+                                    sound::play(event);
+                                }
+                            }
+                            Err(error) => eprintln!("retype: {error}"),
+                        }
                     }
                 }
                 _ => {}
             }
         }
+
+        drop(capture);
+        drop(instance);
+        Ok(())
     }
 
-    /// Whether the focused element accepts text; unknown elements pass.
-    fn editable(platform: &MacosPlatform) -> bool {
-        let editable = platform.focused_is_editable();
-        if editable == Some(false) {
-            eprintln!("retype: the focused element is not editable; skipping replacement");
+    fn restore_app_layout(
+        config: &Config,
+        memory: &mut LayoutMemory,
+        process_id: Option<u32>,
+        platform: &mut MacosPlatform,
+        agent: &mut Agent,
+    ) {
+        if !config.per_app_layout {
+            return;
         }
-        editable.unwrap_or(true)
+        let Some(process_id) = process_id else {
+            return;
+        };
+        if memory.is_current(process_id) {
+            return;
+        }
+        let Ok(active) = platform.active_layout() else {
+            return;
+        };
+        if let Some(remembered) = memory.focus(process_id, &active.id) {
+            if remembered != active.id {
+                let _ = platform.set_layout(&remembered);
+                if let Some(layout) = platform
+                    .layouts()
+                    .ok()
+                    .and_then(|layouts| layouts.into_iter().find(|layout| layout.id == remembered))
+                {
+                    if let Some(language) = layout.language {
+                        agent.set_active_layout(&language);
+                    }
+                }
+            }
+        }
     }
 
-    /// Actions the macOS shell can actually perform.
-    const SHELL_HOTKEYS: &[&str] = &[
-        "toggle-auto-switch",
-        "undo-conversion",
-        "convert-last-word",
-        "convert-selection",
-        "case-selection",
-        "transliterate-selection",
-        "number-selection",
-        "expand-snippet",
-    ];
+    fn switch_to_next_layout(platform: &mut MacosPlatform, agent: &mut Agent) {
+        let Ok(layouts) = platform.layouts() else {
+            return;
+        };
+        if layouts.is_empty() {
+            return;
+        }
+        let active = platform.active_layout().ok();
+        let next = active
+            .as_ref()
+            .and_then(|active| layouts.iter().position(|layout| layout.id == active.id))
+            .map(|index| (index + 1) % layouts.len())
+            .unwrap_or(0);
+        let layout = &layouts[next];
+        match platform.set_layout(&layout.id) {
+            Ok(()) => {
+                if let Some(language) = &layout.language {
+                    agent.set_active_layout(language);
+                    if let Some(event) = layout_sound(language) {
+                        sound::play(event);
+                    }
+                }
+            }
+            Err(error) => eprintln!("retype: could not switch layout: {error}"),
+        }
+    }
+
+    fn handle_hotkey(
+        id: &str,
+        platform: &mut MacosPlatform,
+        agent: &mut Agent,
+        config: &Config,
+        pair: &LayoutPair,
+    ) -> Result<HotkeyOutcome, Box<dyn Error>> {
+        // A hotkey modifier must not be mistaken for a bare modifier tap.
+        agent.on_hotkey_chord();
+        match id {
+            "quit" => return Ok(HotkeyOutcome::Quit),
+            "update-check" => {
+                retype_update::spawn_manual_check(VERSION, None);
+                return Ok(HotkeyOutcome::Continue);
+            }
+            "switch-layout" => {
+                switch_to_next_layout(platform, agent);
+                return Ok(HotkeyOutcome::Continue);
+            }
+            "search-selection" => {
+                let text = search_selection_text(platform);
+                let Some(text) = text else {
+                    eprintln!("retype: nothing selected or copied to search");
+                    return Ok(HotkeyOutcome::Continue);
+                };
+                let url = config
+                    .search_url
+                    .replace("{query}", &url_encode(text.trim()));
+                open_url(&url);
+                return Ok(HotkeyOutcome::Continue);
+            }
+            "paste-plain" => {
+                if platform.is_secure().unwrap_or(true) {
+                    eprintln!("retype: not while secure input is active");
+                    return Ok(HotkeyOutcome::Continue);
+                }
+                let text = platform.get_text()?;
+                match text {
+                    Some(text) if !text.is_empty() => {
+                        if platform.wait_modifiers_released(Duration::from_millis(1500)) {
+                            if let Err(error) = platform.type_text(&text) {
+                                eprintln!("retype: {error}");
+                            }
+                        }
+                    }
+                    _ => eprintln!("retype: the clipboard has no text"),
+                }
+                return Ok(HotkeyOutcome::Continue);
+            }
+            "convert-clipboard" => {
+                let Some(text) = platform.get_text()? else {
+                    eprintln!("retype: the clipboard has no text");
+                    return Ok(HotkeyOutcome::Continue);
+                };
+                let from = platform
+                    .active_layout()
+                    .ok()
+                    .and_then(|layout| layout.language);
+                match retype_agent::clipboard::transform_with_pair(
+                    ClipboardTool::Convert,
+                    &text,
+                    from.as_deref(),
+                    pair,
+                ) {
+                    Ok(converted) => platform.set_text(&converted)?,
+                    Err(error) => eprintln!("retype: {error}"),
+                }
+                return Ok(HotkeyOutcome::Continue);
+            }
+            _ => {}
+        }
+
+        if let Some(tool) = SelectionTool::from_hotkey(id) {
+            if platform.is_secure().unwrap_or(true) {
+                eprintln!("retype: selection tools are disabled while secure input is active");
+                return Ok(HotkeyOutcome::Continue);
+            }
+            if platform.focused_is_editable() == Some(false) {
+                eprintln!("retype: the focused element is not editable");
+                return Ok(HotkeyOutcome::Continue);
+            }
+            if !platform.wait_modifiers_released(Duration::from_millis(1500)) {
+                return Ok(HotkeyOutcome::Continue);
+            }
+            let selection = platform.selected_text();
+            let from = platform
+                .active_layout()
+                .ok()
+                .and_then(|layout| layout.language);
+            match selection {
+                Some(selection) => match tool.apply_with_pair(&selection, from.as_deref(), pair) {
+                    Ok(Some(converted)) => match platform.set_selected_text(&converted) {
+                        Ok(()) => sound::play(sound::SoundEvent::Selection),
+                        Err(error) => eprintln!("retype: {error}"),
+                    },
+                    Ok(None) => {}
+                    Err(error) => eprintln!("retype: {error}"),
+                },
+                None => eprintln!("retype: no selected text"),
+            }
+            return Ok(HotkeyOutcome::Continue);
+        }
+
+        if matches!(
+            id,
+            "undo-conversion" | "convert-last-word" | "expand-snippet"
+        ) {
+            if platform.is_secure().unwrap_or(true) {
+                return Ok(HotkeyOutcome::Continue);
+            }
+            if !platform.wait_modifiers_released(Duration::from_millis(1500)) {
+                return Ok(HotkeyOutcome::Continue);
+            }
+        }
+        if let AgentAction::Switch {
+            target_language,
+            typed,
+            converted,
+            cursor_from_end,
+            ..
+        } = agent.on_hotkey(id)
+        {
+            apply(
+                platform,
+                &target_language,
+                &typed,
+                &converted,
+                cursor_from_end,
+            )?;
+        } else if id == "toggle-auto-switch" {
+            eprintln!(
+                "retype: automatic switching {}",
+                if agent.auto_switch() { "on" } else { "off" }
+            );
+        }
+        Ok(HotkeyOutcome::Continue)
+    }
+
+    fn search_selection_text(platform: &mut MacosPlatform) -> Option<String> {
+        if !platform.is_secure().unwrap_or(true)
+            && platform.focused_is_editable() != Some(false)
+            && platform.wait_modifiers_released(Duration::from_millis(1500))
+        {
+            if let Some(selection) = platform.selected_text() {
+                return Some(selection);
+            }
+        }
+        platform.get_text().ok().flatten()
+    }
+
+    fn url_encode(text: &str) -> String {
+        let mut out = String::new();
+        for byte in text.bytes() {
+            match byte {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.push(byte as char)
+                }
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{byte:02X}")),
+            }
+        }
+        out
+    }
 
     /// Chord used when the configured key does not exist on a Mac keyboard.
     fn fallback_chord(id: &str) -> Option<HotkeyChord> {
@@ -337,13 +731,7 @@ mod app {
     }
 
     /// Register the configured hotkeys this shell supports.
-    ///
-    /// A key a Mac keyboard lacks (Pause, Scroll Lock) falls back to the
-    /// documented platform chord, and anything still unrepresentable is
-    /// reported instead of failing silently.
-    fn configured_hotkeys(
-        config: &retype_config::Config,
-    ) -> Vec<(String, u16, bool, bool, bool, bool)> {
+    fn configured_hotkeys(config: &Config) -> Vec<(String, u16, bool, bool, bool, bool)> {
         let mut hotkeys = Vec::new();
         for (id, chord) in &config.hotkeys {
             if !SHELL_HOTKEYS.contains(&id.as_str()) {
@@ -403,6 +791,10 @@ mod app {
         let Some(target_layout) = target_layout else {
             return Ok(());
         };
+        let previous_language = platform
+            .active_layout()
+            .ok()
+            .and_then(|layout| layout.language);
         let request = ReplacementRequest {
             target_layout,
             typed: typed.to_string(),
@@ -410,20 +802,449 @@ mod app {
             cursor_from_end,
         };
         let mut executor = ReplacementExecutor::new(platform, ReplacementConfig::default());
-        let _ = executor.execute(&request);
+        match executor.execute(&request) {
+            ReplacementOutcome::Replaced => {
+                let layout_changed = previous_language.as_deref() != Some(target_language);
+                play_feedback(target_language, layout_changed);
+            }
+            ReplacementOutcome::Skipped(_) => {}
+            ReplacementOutcome::PrepareFailed(error)
+            | ReplacementOutcome::LayoutReadFailed(error)
+            | ReplacementOutcome::LayoutSwitchFailed(error)
+            | ReplacementOutcome::DeleteFailed { error, .. }
+            | ReplacementOutcome::TypeFailed { error, .. } => {
+                eprintln!("retype: replacement failed: {error}");
+            }
+        }
         Ok(())
+    }
+
+    pub fn run_text_command(
+        convert: bool,
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        let config = Config::load(config_path).unwrap_or_default();
+        let pair = pair_for_config(&config);
+        let expected = format!("{} or {}", config.layout_a, config.layout_b);
+        let Some(from) = args.first() else {
+            return Err(format!("expected a layout ({expected}) and text").into());
+        };
+        let text = args[1..].join(" ");
+        if text.is_empty() {
+            return Err("expected text".into());
+        }
+        let output = if convert {
+            retype_agent::text::convert_with_pair(&pair, from, &text)
+        } else {
+            let detector = retype_config::dictionaries::detector_for_config(&config);
+            retype_agent::text::detect_with(&pair, &detector, from, &text)
+        };
+        match output {
+            Ok(output) => {
+                println!("{output}");
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    pub fn run_tool_command(
+        kind: &str,
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        if kind == "translit" {
+            configure_transliteration(&Config::load(config_path).unwrap_or_default());
+        }
+        match retype_agent::text::run_tool(kind, args) {
+            Ok(output) => {
+                println!("{output}");
+                Ok(())
+            }
+            Err(error) => Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error).into()),
+        }
+    }
+
+    pub fn run_config_command(
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut config = Config::load(config_path)?;
+        match args.first().map(String::as_str) {
+            Some("list") | None => {
+                print!("{}", config.to_text());
+                Ok(())
+            }
+            Some("get") => {
+                let key = args.get(1).ok_or_else(|| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, "config get needs a key")
+                })?;
+                match config.get(key) {
+                    Some(value) => {
+                        println!("{value}");
+                        Ok(())
+                    }
+                    None => Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        format!("`{key}` is not a scalar setting; use `config list`"),
+                    )
+                    .into()),
+                }
+            }
+            Some("set") => {
+                let (Some(key), Some(_)) = (args.get(1), args.get(2)) else {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "config set needs a key and a value",
+                    )
+                    .into());
+                };
+                let value = args[2..].join(" ");
+                config.set(key, &value)?;
+                save_config(&config, config_path)
+            }
+            Some("export") => {
+                let text = config.to_text();
+                match args.get(1) {
+                    Some(path) => {
+                        std::fs::write(path, &text)?;
+                        println!("exported: {path}");
+                    }
+                    None => print!("{text}"),
+                }
+                Ok(())
+            }
+            Some("import") => {
+                let Some(file) = args.get(1) else {
+                    return Err("config import needs a file".into());
+                };
+                let imported = Config::parse(&std::fs::read_to_string(file)?)?;
+                imported.save(config_path)?;
+                println!(
+                    "imported into: {}",
+                    config_path
+                        .map(Path::to_path_buf)
+                        .or_else(retype_config::default_path)
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| "<default>".into())
+                );
+                Ok(())
+            }
+            Some(other) => Err(format!("unknown config command `{other}`").into()),
+        }
+    }
+
+    pub fn run_rules_command(
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut config = Config::load(config_path)?;
+        match args.first().map(String::as_str) {
+            Some("list") | None => {
+                if config.rules.is_empty() {
+                    println!("no rules");
+                }
+                for rule in &config.rules {
+                    let mode = match rule.mode {
+                        retype_core::MatchMode::Exact => "exact",
+                        retype_core::MatchMode::Prefix => "prefix",
+                        retype_core::MatchMode::Contains => "contains",
+                    };
+                    let action = match rule.action {
+                        retype_core::RuleAction::Convert => "convert",
+                        retype_core::RuleAction::DoNotConvert => "deny",
+                    };
+                    let case = if rule.case_sensitive {
+                        "sensitive"
+                    } else {
+                        "insensitive"
+                    };
+                    println!(
+                        "{} {} => {}, {}, {}, priority={}",
+                        if rule.enabled { "on " } else { "off" },
+                        rule.pattern,
+                        action,
+                        mode,
+                        case,
+                        rule.priority
+                    );
+                }
+                Ok(())
+            }
+            Some("add") => {
+                let text = args[1..].join(" ");
+                if text.is_empty() || !text.contains("=>") {
+                    return Err(
+                        "expected `rules add <pattern> => deny|convert, exact|prefix|contains, ...`"
+                            .into(),
+                    );
+                }
+                config.set("rule", &text)?;
+                save_config(&config, config_path)
+            }
+            Some(command) if matches!(command, "remove" | "enable" | "disable") => {
+                let Some(pattern) = args.get(1) else {
+                    return Err(format!("`rules {command}` needs a pattern").into());
+                };
+                let wanted = pattern.to_lowercase();
+                let Some(index) = config
+                    .rules
+                    .iter()
+                    .position(|rule| rule.pattern.to_lowercase() == wanted)
+                else {
+                    return Err(format!("no rule `{pattern}`").into());
+                };
+                match command {
+                    "remove" => {
+                        config.rules.remove(index);
+                    }
+                    "enable" => config.rules[index].enabled = true,
+                    "disable" => config.rules[index].enabled = false,
+                    _ => unreachable!(),
+                }
+                save_config(&config, config_path)
+            }
+            Some(other) => Err(format!("unknown rules command `{other}`").into()),
+        }
+    }
+
+    pub fn run_snippets_command(
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut config = Config::load(config_path)?;
+        let find = |config: &Config, trigger: &str| {
+            let wanted = trigger.to_lowercase();
+            config
+                .snippets
+                .iter()
+                .position(|snippet| snippet.trigger.to_lowercase() == wanted)
+        };
+        match args.first().map(String::as_str) {
+            Some("list") | None => {
+                if config.snippets.is_empty() {
+                    println!("no snippets");
+                }
+                for snippet in &config.snippets {
+                    println!(
+                        "{} {} => {}",
+                        if snippet.enabled { "on " } else { "off" },
+                        snippet.trigger,
+                        snippet.replacement
+                    );
+                }
+                Ok(())
+            }
+            Some("add") => {
+                let text = args[1..].join(" ");
+                let Some((trigger, replacement)) = text.split_once("=>") else {
+                    return Err("expected `snippets add <trigger> => <replacement>`".into());
+                };
+                let (trigger, replacement) = (trigger.trim(), replacement.trim());
+                if trigger.is_empty() || replacement.is_empty() {
+                    return Err("the snippet trigger and replacement cannot be empty".into());
+                }
+                if find(&config, trigger).is_some() {
+                    return Err(format!("snippet `{trigger}` already exists").into());
+                }
+                config.snippets.push(retype_config::SnippetEntry {
+                    trigger: trigger.to_string(),
+                    replacement: replacement.to_string(),
+                    enabled: true,
+                });
+                save_config(&config, config_path)
+            }
+            Some(command) if matches!(command, "remove" | "enable" | "disable") => {
+                let Some(trigger) = args.get(1) else {
+                    return Err(format!("`snippets {command}` needs a trigger").into());
+                };
+                let Some(index) = find(&config, trigger) else {
+                    return Err(format!("no snippet `{trigger}`").into());
+                };
+                match command {
+                    "remove" => {
+                        config.snippets.remove(index);
+                    }
+                    "enable" => config.snippets[index].enabled = true,
+                    "disable" => config.snippets[index].enabled = false,
+                    _ => unreachable!(),
+                }
+                save_config(&config, config_path)
+            }
+            Some(other) => Err(format!("unknown snippets command `{other}`").into()),
+        }
+    }
+
+    pub fn run_clipboard_command(
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        let tool = match args.first().map(String::as_str) {
+            Some("convert") => ClipboardTool::Convert,
+            Some("translit") => {
+                configure_transliteration(&Config::load(config_path).unwrap_or_default());
+                ClipboardTool::Transliterate
+            }
+            Some("case") => ClipboardTool::Case,
+            _ => return Err("clipboard needs convert, translit, or case".into()),
+        };
+        let config = Config::load(config_path).unwrap_or_default();
+        let pair = pair_for_config(&config);
+        let mut platform = MacosPlatform::new();
+        let Some(text) = platform.get_text()? else {
+            return Err("clipboard has no text".into());
+        };
+        let from = platform
+            .active_layout()
+            .ok()
+            .and_then(|layout| layout.language);
+        let converted =
+            retype_agent::clipboard::transform_with_pair(tool, &text, from.as_deref(), &pair)?;
+        platform.set_text(&converted)?;
+        println!("{converted}");
+        Ok(())
+    }
+
+    pub fn run_sound_command(
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        use retype_config::SoundSettings;
+
+        let mut config = Config::load(config_path)?;
+        let event_known = |event: &str| SoundSettings::EVENTS.contains(&event);
+        match args.first().map(String::as_str) {
+            Some("list") | None => match args.get(1) {
+                Some(event) if event_known(event) => {
+                    println!("{}", config.sounds.get(event));
+                    Ok(())
+                }
+                Some(event) => Err(format!("unknown sound event `{event}`").into()),
+                None => {
+                    println!("available:");
+                    println!("  off");
+                    println!("  beep");
+                    for builtin in sound::Builtin::ALL {
+                        println!("  {}", builtin.name());
+                    }
+                    println!("current:");
+                    for event in SoundSettings::EVENTS {
+                        println!("  {event} = {}", config.sounds.get(event));
+                    }
+                    Ok(())
+                }
+            },
+            Some("preview") => {
+                let value = args[1..].join(" ");
+                if value.is_empty() {
+                    return Err("`sound preview` needs a value".into());
+                }
+                sound::preview(&value);
+                Ok(())
+            }
+            Some("set") => {
+                let (Some(event), Some(_)) = (args.get(1), args.get(2)) else {
+                    return Err("`sound set` needs an event and a value".into());
+                };
+                if !event_known(event) {
+                    return Err(format!("unknown sound event `{event}`").into());
+                }
+                let value = args[2..].join(" ");
+                config.set(&format!("sound-{event}"), &value)?;
+                save_config(&config, config_path)
+            }
+            Some("reset") => {
+                let events: Vec<&str> = match args.get(1) {
+                    Some(event) if event_known(event) => vec![event.as_str()],
+                    Some(event) => return Err(format!("unknown sound event `{event}`").into()),
+                    None => SoundSettings::EVENTS.to_vec(),
+                };
+                let defaults = SoundSettings::default();
+                for event in events {
+                    config.set(&format!("sound-{event}"), &defaults.get(event))?;
+                }
+                save_config(&config, config_path)
+            }
+            Some(other) => Err(format!("unknown sound action `{other}`").into()),
+        }
+    }
+
+    pub fn run_search_command(
+        args: &[String],
+        config_path: Option<&Path>,
+    ) -> Result<(), Box<dyn Error>> {
+        let config = Config::load(config_path).unwrap_or_default();
+        let text = args.join(" ");
+        if text.trim().is_empty() {
+            return Err("search needs text".into());
+        }
+        let url = config
+            .search_url
+            .replace("{query}", &url_encode(text.trim()));
+        open_url(&url);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn url_encoding_matches_the_search_template() {
+            assert_eq!(
+                url_encode("привет мир"),
+                "%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82+%D0%BC%D0%B8%D1%80"
+            );
+            assert_eq!(url_encode("a-b_c.d~"), "a-b_c.d~");
+        }
+
+        #[test]
+        fn default_pair_is_configured() {
+            let pair = configured_pair(&Config::default()).expect("default pair");
+            assert_eq!(pair.a.id, "en");
+            assert_eq!(pair.b.id, "ru");
+        }
+
+        #[test]
+        fn hotkey_mapping_uses_mac_codes_and_fallbacks() {
+            let config = Config::parse(
+                "hotkey-toggle-auto-switch = ctrl-alt-super-k\n\
+                 hotkey-convert-last-word = ctrl-alt-super-pause\n",
+            )
+            .unwrap();
+            let hotkeys = configured_hotkeys(&config);
+            assert_eq!(hotkeys.len(), 2);
+            let pause = hotkeys
+                .iter()
+                .find(|(id, ..)| id == "convert-last-word")
+                .unwrap();
+            assert_eq!(
+                pause.1,
+                retype_macos::hotkeys::macos_keycode(HotkeyKey::Char('p')).unwrap()
+            );
+        }
     }
 }
 
 #[cfg(target_os = "macos")]
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    app::install_panic_hook();
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let (config_path, args) = match split_global_args(&raw) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            eprintln!("retype-mac: {error}");
+            std::process::exit(2);
+        }
+    };
     let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {
         None | Some("run") => {
+            let config_path = config_path.clone();
             std::thread::Builder::new()
                 .name("retype-macos-agent".into())
-                .spawn(|| {
-                    if let Err(error) = app::run() {
+                .spawn(move || {
+                    if let Err(error) = app::run(config_path.as_deref()) {
                         eprintln!("retype: {error}");
                         std::process::exit(1);
                     }
@@ -434,41 +1255,34 @@ fn main() {
                 Err(error) => Err(std::io::Error::other(error).into()),
             }
         }
-        Some("--diagnose") | Some("diagnose") => app::diagnose(),
+        Some("--diagnose") | Some("diagnose") => app::diagnose(config_path.as_deref()),
         Some("convert") | Some("detect") => {
             let convert = args.first().map(String::as_str) == Some("convert");
-            match retype_agent::text::run(convert, &args[1..]) {
-                Ok(output) => {
-                    println!("{output}");
-                    Ok(())
-                }
-                Err(error) => {
-                    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error).into())
-                }
-            }
+            app::run_text_command(convert, &args[1..], config_path.as_deref())
         }
-        Some("translit") | Some("case") | Some("number") => {
+        Some("translit") => app::run_tool_command("translit", &args[1..], config_path.as_deref()),
+        Some("case") | Some("number") => {
             let command = args.first().map(String::as_str).unwrap_or_default();
-            match retype_agent::text::run_tool(command, &args[1..]) {
-                Ok(output) => {
-                    println!("{output}");
-                    Ok(())
-                }
-                Err(error) => {
-                    Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, error).into())
-                }
-            }
+            app::run_tool_command(command, &args[1..], config_path.as_deref())
         }
+        Some("config") => app::run_config_command(&args[1..], config_path.as_deref()),
+        Some("rules") => app::run_rules_command(&args[1..], config_path.as_deref()),
+        Some("snippets") => app::run_snippets_command(&args[1..], config_path.as_deref()),
+        Some("clipboard") => app::run_clipboard_command(&args[1..], config_path.as_deref()),
+        Some("sound") => app::run_sound_command(&args[1..], config_path.as_deref()),
+        Some("search") => app::run_search_command(&args[1..], config_path.as_deref()),
         Some("update") => {
-            let code =
-                retype_update::run_update_command(&args[1..], None, env!("CARGO_PKG_VERSION"));
+            let code = retype_update::run_update_command(
+                &args[1..],
+                config_path.as_deref(),
+                env!("CARGO_PKG_VERSION"),
+            );
             if code == std::process::ExitCode::SUCCESS {
                 Ok(())
             } else {
                 std::process::exit(1);
             }
         }
-        Some("config") => run_config(&args[1..]),
         Some("--autostart-enable") | Some("autostart-enable") => match retype_startup::enable() {
             Ok(location) => {
                 println!("autostart enabled: {location}");
@@ -522,56 +1336,37 @@ fn main() {
     }
 }
 
+/// Separate global `--config <path>` / `--config=<path>` from the command.
 #[cfg(target_os = "macos")]
-fn run_config(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
-    let mut config = retype_config::Config::load(None)?;
-    match args.first().map(String::as_str) {
-        Some("list") | None => {
-            print!("{}", config.to_text());
-            Ok(())
-        }
-        Some("get") => {
-            let key = args.get(1).ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::InvalidInput, "config get needs a key")
-            })?;
-            match config.get(key) {
-                Some(value) => {
-                    println!("{value}");
-                    Ok(())
-                }
-                None => Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("`{key}` is not a scalar setting; use `config list`"),
-                )
-                .into()),
-            }
-        }
-        Some("set") => {
-            let (Some(key), Some(value)) = (args.get(1), args.get(2)) else {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "config set needs a key and a value",
-                )
-                .into());
+fn split_global_args(raw: &[String]) -> Result<(Option<std::path::PathBuf>, Vec<String>), String> {
+    let mut config_path = None;
+    let mut args = Vec::new();
+    let mut index = 0;
+    while index < raw.len() {
+        let token = raw[index].as_str();
+        if token == "--config" {
+            index += 1;
+            let Some(path) = raw.get(index) else {
+                return Err("`--config` needs a path".to_string());
             };
-            config.set(key, value)?;
-            let saved = config.save(None)?;
-            println!("saved: {}", saved.display());
-            Ok(())
+            config_path = Some(std::path::PathBuf::from(path));
+        } else if let Some(path) = token.strip_prefix("--config=") {
+            if path.is_empty() {
+                return Err("`--config` needs a path".to_string());
+            }
+            config_path = Some(std::path::PathBuf::from(path));
+        } else {
+            args.push(raw[index].clone());
         }
-        Some(other) => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("unknown config command `{other}`"),
-        )
-        .into()),
+        index += 1;
     }
+    Ok((config_path, args))
 }
 
 #[cfg(target_os = "macos")]
 fn print_help() {
     println!(
         "retype-mac {}
-
 USAGE:
     retype-mac [run]                start the macOS agent
     retype-mac --diagnose           print layouts, permissions, and config
@@ -580,16 +1375,22 @@ USAGE:
     retype-mac translit <ru|en> <text>
     retype-mac case <text>
     retype-mac number <number|N-M>
-    retype-mac config list|get <key>|set <key> <value>
+    retype-mac config list|get <key>|set <key> <value>|export [file]|import <file>
+    retype-mac rules list|add|remove|enable|disable ...
+    retype-mac snippets list|add|remove|enable|disable ...
+    retype-mac clipboard convert|translit|case
+    retype-mac sound list|preview <value>|set <event> <value>|reset [event]
+    retype-mac search <text>
     retype-mac update check|download [dir]|verify <manifest> <file>
     retype-mac update keygen <key-file>|sign <manifest> <key-file>
     retype-mac --autostart-enable   start at login
     retype-mac --autostart-disable  remove the login entry
     retype-mac --autostart-status   print the login entry state
     retype-mac --version
-    retype-mac --help",
+    retype-mac --help
+    Global option: --config <path>",
         env!("CARGO_PKG_VERSION")
-    );
+    )
 }
 
 #[cfg(not(target_os = "macos"))]

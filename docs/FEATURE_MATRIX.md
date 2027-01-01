@@ -37,9 +37,9 @@ Legend:
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| Transliteration RU↔EN | 🟠 | Core, `translit` CLI on all shells, and a selection hotkey on Linux, macOS, and Windows (Windows Ctrl+C/type with secure-input checks; not real-hardware tested) |
-| Case inversion | 🟠 | Core, `case` CLI on all shells, and a selection hotkey on Linux, macOS, and Windows (Windows Ctrl+C/type with secure-input checks; not real-hardware tested) |
-| Number to words / currency | 🟠 | Core, `number` CLI on all shells, and a selection hotkey on Linux, macOS, and Windows (Windows Ctrl+C/type with secure-input checks; not real-hardware tested) |
+| Transliteration RU↔EN | 🟠 | Core, `translit` CLI on all shells, and a selection hotkey on Linux, macOS (AX), and Windows (Ctrl+C/type with secure-input checks; not real-hardware tested) |
+| Case inversion | 🟠 | Core, `case` CLI on all shells, and a selection hotkey on Linux, macOS (AX), and Windows (Ctrl+C/type with secure-input checks; not real-hardware tested) |
+| Number to words / currency | 🟠 | Core, `number` CLI on all shells, and a selection hotkey on Linux, macOS (AX), and Windows (Ctrl+C/type with secure-input checks; not real-hardware tested) |
 | Paste without formatting | ✅ | Linux: `Ctrl+Alt+V` re-owns the clipboard as plain text and pastes it (both Linux daemons) |
 | Clear formatting on copy | ❌ | |
 | Clipboard layout conversion | ✅ | `retype clipboard convert\|translit\|case`, the `Ctrl+Alt+Super+X` hotkey, and a tray item for conversion |
@@ -66,10 +66,10 @@ Legend:
 | Menu bar item | ✅ | macOS, Objective-C runtime |
 | Configurable global hotkeys | ✅ | Config and settings section; characters, `f1`–`f24`, `pause`, `scrolllock`; `none` disables an action. The Windows and macOS shells register the configured chords for the actions they support; macOS substitutes its documented fallback when a Mac keyboard lacks the key |
 | Settings UI | ✅ | Single-window settings app (`retype --settings [section]`): a section sidebar, a page per feature area, search, and keyboard navigation in one egui window, plus CLI and tray toggles |
-| Sound on switch | ✅ | Linux and Windows (`retype-sound`); `sound = true` |
-| Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset` on Linux and `retype-win sound list|preview|set|reset` on Windows; the settings editor lists the choices |
+| Sound on switch | ✅ | Linux, Windows, and macOS (`retype-sound`, with `PlaySoundW`/`afplay`); `sound = true` |
+| Per-event sounds | ✅ | `sound-<event>`: off, beep, four synthesized sounds, `system:<theme>/<name>`, or a file; `retype sound list|preview|set|import|reset` on Linux, `retype-win sound list|preview|set|reset` on Windows, and `retype-mac sound list|preview|set|reset` on macOS; the settings editor lists the choices |
 | Autostart | ✅ | Shared `retype-startup` (XDG desktop entry, LaunchAgent, or Windows Run key) |
-| Search selected text | ✅ | Linux: `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11. Windows wires `search-selection` and `retype-win search`; macOS shell not wired |
+| Search selected text | ✅ | Linux: `Super+S` opens `search-url` with the primary selection (clipboard fallback); `retype search [text]`; a double click searches the selected word on X11. Windows and macOS wire `search-selection` and their `search` CLI command |
 | Automatic search bar | ❌ | Out of scope: the spec marks it optional, no UI toolkit is present, and the core search features above already cover the requirement |
 | Multi-user mode | ❌ | Single user by design |
 
@@ -81,7 +81,7 @@ Legend:
 | Wayland privileged evdev/uinput backend | ✅ | `retype wayland`; runtime-exercised on GNOME and covered by an isolated uinput E2E test (`scripts/wayland-e2e.sh`) with filtered device capture, EN↔RU conversion, focus-change guard, modifier autorepeat, burst input fidelity, and clean SIGTERM shutdown |
 | Wayland without privileges | 🟠 | Detected and explained; XWayland clients only |
 | Windows backend | 🟡 | Hook with async modifier/Caps Lock-aware translation, layout control, batched Unicode/Backspace injection, tray, configured hotkeys, autostart, elevation check, clipboard/selection tools, sound, config/rules/snippets CLI. Exercised under Wine 10 for CLI and backend primitives; real-hardware matrix still open |
-| macOS backend | 🟡 | Event tap, TIS, CGEvent, AX, secure input, hotkeys, menu bar |
+| macOS backend | 🟡 | Event tap (keys, modifier flag changes, mouse clicks, consumed hotkeys), TIS layout control with expanded language mapping, batched CGEvent Unicode injection and rollback, AX foreground/selection/editability/secure-field checks, clipboard, hotkeys, menu bar, sound, and the shared CLI. Cross-built for `aarch64-apple-darwin`; real-hardware matrix still open |
 | Runtime tests on Windows/macOS | ❌ | Needs real machines |
 | 24-hour soak test | 🟠 | The first 24 h run lost input (X11 injection waited for the server after every key); fixed by batching the burst. The re-run lasted the full 24 h with stable RSS (9–22 MB, no growth) but still lost 6 of 334365 typed spaces. The run typed with `xdotool`, which remaps keycodes while the layout changes; with the testbed's XTEST physical typer, 300 s and 600 s soaks, a 30-minute 1 ms burst (597621/597621 characters, flat RSS), and 0–1 ms bursts (character and space counts, plus exact text with auto-switch off) were clean. A 24 h physical-typing run is the remaining gate |
 
@@ -89,8 +89,10 @@ Legend:
 
 1. Runtime verification of the Wayland selection path and of the Windows and
    macOS shells on real hardware (Windows is cross-built, Windows-target tested,
-   and Wine-checked for backend primitives; macOS is type-checked). The Windows
-   shell lacks the egui settings window and clipboard history/diary viewers.
+   and Wine-checked for backend primitives; macOS is cross-built and
+   cross-Clippy checked, with pure key/layout tables tested on Linux). Both
+   Windows and macOS shells lack the egui settings window and clipboard
+   history/diary viewers.
 2. Rare input loss under continuous typing: the 24-hour soak re-run stayed
    alive with stable memory but lost 6 of 334365 spaces, so the remaining
    interleaving window is not fully closed.

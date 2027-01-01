@@ -8,3 +8,6 @@ description = "macOS backend for Retype"
 
 [dependencies]
 retype-platform = { path = "../retype-platform" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+arboard.workspace = true

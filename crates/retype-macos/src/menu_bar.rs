@@ -58,6 +58,18 @@ unsafe fn run_inner() -> Result<(), String> {
     );
     class_addMethod(
         delegate_class,
+        selector("convert:"),
+        on_convert as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
+        selector("switchLayout:"),
+        on_switch_layout as *const c_void,
+        types,
+    );
+    class_addMethod(
+        delegate_class,
         selector("checkUpdates:"),
         on_check_updates as *const c_void,
         types,
@@ -115,6 +127,32 @@ unsafe fn run_inner() -> Result<(), String> {
     msg1_obj(undo, selector("setTarget:"), delegate);
     msg1_obj(menu, selector("addItem:"), undo);
 
+    let convert = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Convert last word"),
+            selector("convert:"),
+            string(""),
+        )
+    };
+    msg1_obj(convert, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), convert);
+
+    let switch_layout = {
+        let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
+        send(
+            msg0(class("NSMenuItem"), selector("alloc")),
+            selector("initWithTitle:action:keyEquivalent:"),
+            string("Switch layout"),
+            selector("switchLayout:"),
+            string(""),
+        )
+    };
+    msg1_obj(switch_layout, selector("setTarget:"), delegate);
+    msg1_obj(menu, selector("addItem:"), switch_layout);
+
     let updates = {
         let send: Msg3Obj = std::mem::transmute(objc_msgSend as *const ());
         send(
@@ -154,11 +192,20 @@ unsafe extern "C" fn on_undo(_this: Id, _cmd: Sel, _sender: Id) {
     crate::backend::send_hotkey("undo-conversion");
 }
 
+unsafe extern "C" fn on_convert(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("convert-last-word");
+}
+
+unsafe extern "C" fn on_switch_layout(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("switch-layout");
+}
+
 unsafe extern "C" fn on_check_updates(_this: Id, _cmd: Sel, _sender: Id) {
     crate::backend::send_hotkey("update-check");
 }
 
 unsafe extern "C" fn on_quit(_this: Id, _cmd: Sel, _sender: Id) {
+    crate::backend::send_hotkey("quit");
     std::process::exit(0);
 }
 

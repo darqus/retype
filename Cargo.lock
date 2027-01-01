@@ -2739,7 +2739,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "retype-agent"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "retype-core",
  "retype-platform",
@@ -2748,7 +2748,7 @@ dependencies = [
 
 [[package]]
 name = "retype-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "argon2",
  "atspi 0.24.0",
@@ -2775,7 +2775,7 @@ dependencies = [
 
 [[package]]
 name = "retype-app-macos"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "retype-agent",
  "retype-config",
@@ -2790,7 +2790,7 @@ dependencies = [
 
 [[package]]
 name = "retype-app-windows"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "retype-agent",
  "retype-config",
@@ -2806,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "retype-config"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "retype-agent",
  "retype-core",
@@ -2815,11 +2815,11 @@ dependencies = [
 
 [[package]]
 name = "retype-core"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "retype-desktop"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "argon2",
@@ -2839,7 +2839,7 @@ dependencies = [
 
 [[package]]
 name = "retype-linux"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "retype-core",
@@ -2850,7 +2850,7 @@ dependencies = [
 
 [[package]]
 name = "retype-macos"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "retype-platform",
@@ -2858,11 +2858,11 @@ dependencies = [
 
 [[package]]
 name = "retype-platform"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "retype-sound"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "retype-config",
  "windows-sys 0.61.2",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "retype-startup"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -2878,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "retype-testbed"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "evdev",
@@ -2888,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "retype-update"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "ed25519-dalek",
  "retype-config",
@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "retype-wayland"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "evdev",
@@ -2912,7 +2912,7 @@ dependencies = [
 
 [[package]]
 name = "retype-windows"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "arboard",
  "retype-agent",

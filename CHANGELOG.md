@@ -4,6 +4,28 @@ All notable changes to this project are documented here. The format is based
 on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.5] - 2027-01-02
+
+### Changed
+
+- The Windows installer now requires administrator rights, installs to
+  `Program Files\Retype`, and offers to launch Retype after installation.
+- Windows autostart is now a Task Scheduler logon task with the highest
+  privileges when enabled from an elevated process, with the per-user `Run`
+  registry key kept as a non-elevated fallback. This lets Retype work in
+  windows that run as administrator without a manual restart.
+- The "Restart as administrator" tray item and the elevated-restart path were
+  removed because Retype now starts elevated from the installer/logon task.
+
+### Fixed
+
+- The Windows installer task list is localized in Russian: `Дополнительно:`,
+  `Запускать Retype при входе в систему`, and `Создать ярлык на рабочем столе`.
+- The Windows tray agent now detaches from its console with `FreeConsole`
+  instead of only hiding the console window, so the Windows Terminal window/tab
+  created for a shortcut or autostart launch closes on Windows 11 ConPTY while
+  terminal-launched runs keep their console.
+
 ## [0.1.4] - 2027-01-01
 
 ### Added

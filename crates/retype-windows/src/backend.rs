@@ -56,19 +56,20 @@ pub fn initialize_com() {
     });
 }
 
-/// Hide the console window when this process is its only user.
+/// Detach from the console when this process is its only user.
 ///
 /// Started from Explorer, the Start Menu, or autostart, Windows creates a
-/// console window just for Retype; hiding it keeps the tray agent without a
-/// console on screen. When launched from a terminal the console belongs to the
-/// shell too, so the window and its log output stay visible.
+/// console window just for Retype; detaching closes it, including the Windows
+/// Terminal window/tab used as the default terminal on Windows 11. When
+/// launched from a terminal the console belongs to the shell too, so the
+/// window and its log output stay visible.
 pub fn hide_owned_console() {
-    use windows_sys::Win32::System::Console::{GetConsoleProcessList, GetConsoleWindow};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
+    use windows_sys::Win32::System::Console::{
+        FreeConsole, GetConsoleProcessList, GetConsoleWindow,
+    };
 
-    // SAFETY: both calls only inspect the console attached to this process;
-    // the buffer is valid for the length passed and the window handle is
-    // checked before use.
+    // SAFETY: all calls only inspect or detach this process's console and use
+    // a valid local buffer of the length passed.
     unsafe {
         let window = GetConsoleWindow();
         if window.is_null() {
@@ -76,9 +77,109 @@ pub fn hide_owned_console() {
         }
         let mut processes = [0u32; 2];
         let count = GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32);
-        if count == 1 {
-            ShowWindow(window, SW_HIDE);
+        let owned = match count {
+            // On Windows 11 ConPTY (Windows Terminal) GetConsoleProcessList
+            // reports no processes at all; fall back to the parent process to
+            // tell a shortcut/autostart launch from a shell inside a terminal.
+            0 => !parent_is_terminal(),
+            1 => true,
+            _ => false,
+        };
+        if owned {
+            FreeConsole();
         }
+    }
+}
+
+/// Whether this process was started from an existing terminal shell.
+fn parent_is_terminal() -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    fn exe_name(entry: &PROCESSENTRY32W) -> String {
+        let end = entry
+            .szExeFile
+            .iter()
+            .position(|&unit| unit == 0)
+            .unwrap_or(entry.szExeFile.len());
+        String::from_utf16_lossy(&entry.szExeFile[..end]).to_lowercase()
+    }
+
+    fn find(snapshot: windows_sys::Win32::Foundation::HANDLE, pid: u32) -> Option<String> {
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the snapshot handle comes from CreateToolhelp32Snapshot and
+        // the entry is a valid local structure with dwSize initialized.
+        unsafe {
+            if Process32FirstW(snapshot, &mut entry) == 0 {
+                return None;
+            }
+            loop {
+                if entry.th32ProcessID == pid {
+                    return Some(exe_name(&entry));
+                }
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    return None;
+                }
+            }
+        }
+    }
+
+    let current = std::process::id();
+    // SAFETY: the snapshot handle is checked before use and closed on every path.
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let parent = find(snapshot, current).and_then(|_| {
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Process32FirstW(snapshot, &mut entry) == 0 {
+                return None;
+            }
+            let parent_id = loop {
+                if entry.th32ProcessID == current {
+                    break entry.th32ParentProcessID;
+                }
+                if Process32NextW(snapshot, &mut entry) == 0 {
+                    return None;
+                }
+            };
+            find(snapshot, parent_id)
+        });
+        CloseHandle(snapshot);
+        parent.is_some_and(|name| {
+            matches!(
+                name.as_str(),
+                "cmd.exe"
+                    | "powershell.exe"
+                    | "pwsh.exe"
+                    | "bash.exe"
+                    | "sh.exe"
+                    | "zsh.exe"
+                    | "fish.exe"
+                    | "mintty.exe"
+                    | "wt.exe"
+                    | "windowsterminal.exe"
+                    | "openconsole.exe"
+                    | "conhost.exe"
+                    | "code.exe"
+                    | "code - insiders.exe"
+                    | "cursor.exe"
+                    | "far.exe"
+                    | "totalcmd.exe"
+                    | "totalcmd64.exe"
+            )
+        })
     }
 }
 

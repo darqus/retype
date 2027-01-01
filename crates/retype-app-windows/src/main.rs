@@ -1708,7 +1708,8 @@ fn main() {
     retype_desktop::set_config_path(config_path.as_deref());
     if matches!(args.first().map(String::as_str), None | Some("run")) {
         // Started from a shortcut, Start Menu, or autostart there is no
-        // terminal to keep; hide the console that Windows created for us.
+        // terminal to keep; detach from the console Windows created for us so
+        // its window (including a Windows Terminal tab) closes.
         retype_windows::hide_owned_console();
     }
     let result: Result<(), Box<dyn std::error::Error>> = match args.first().map(String::as_str) {

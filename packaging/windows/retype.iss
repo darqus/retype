@@ -39,8 +39,10 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 
 [Tasks]
-Name: "autostart"; Description: "Start {#AppName} at login"; GroupDescription: "Additional:"; Flags: unchecked
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional:"; Flags: unchecked
+Name: "autostart"; Description: "Start {#AppName} at login"; GroupDescription: "Additional:"; Flags: unchecked; Languages: english
+Name: "autostart"; Description: "Запускать {#AppName} при входе в систему"; GroupDescription: "Дополнительно:"; Flags: unchecked; Languages: russian
+Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional:"; Flags: unchecked; Languages: english
+Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительно:"; Flags: unchecked; Languages: russian
 
 [Files]
 Source: {#SourceExe}; DestDir: "{app}"; Flags: ignoreversion
